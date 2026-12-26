@@ -1068,6 +1068,8 @@ const tests = [
       check("un geste partagé forgé, refusé", forgedGesture === "409 false" && (await strokes("wall", r)) === 4, seen.forgedWall);
       // 8. Envoyé : le prénom et la signature partent ; holo serve range le dessin tel que le moteur
       // l'écrit. Un dessin forgé est refusé par le serveur, en JSON comme sans JavaScript.
+      // L'autre onglet a pris la place : à l'arrière-plan, Chrome retient chaque mouvement des secondes.
+      await b.send("Page.bringToFront");
       await q.type('input[data-bind="name"]', "Ada");
       await pointer("signature", straight([0.1, 0.7], [0.9, 0.3], 25));
       await q.click('[data-name="Sign"]');
@@ -1101,6 +1103,7 @@ const tests = [
       // feuille) est refusé : la feuille est vide. (Avec holo serve aussi, depuis la
       // correction de #275.)
       const home = `/exemples/lecons/${lesson}`;
+      await b.send("Page.bringToFront");
       await p.open(home);
       await p.until(`document.querySelectorAll(".holo-Sketch[data-sketch-ready]").length === 3`, 20000);
       await pointer("drawing", straight([0.2, 0.2], [0.8, 0.6], 20), "mouse", p);
