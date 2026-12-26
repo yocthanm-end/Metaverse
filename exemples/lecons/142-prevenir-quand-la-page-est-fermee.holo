@@ -45,7 +45,7 @@ Page(
 
     Hr(),
     Row(gap: 16px, align: between, children: [
-      A("← Leçon 124 : une citation courte, le titre d'une œuvre", to: "124-une-citation-courte.holo"),
+      A("← Leçon 141 : un module venu d'ailleurs", to: "141-un-module-venu-d-ailleurs.holo"),
       A("Leçon 1 : une page →", to: "01-page.holo"),
     ]),
   ],
