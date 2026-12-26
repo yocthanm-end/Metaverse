@@ -963,6 +963,33 @@ pub fn resume(source: &str, kept: &str) -> String {
     write_all(&program, &state::resume(&program, kept), &texts, &lists)
 }
 
+/// L'état qu'un serveur a écrit dans la page (`data-visit`, ADR-074), avec par-dessus ce que ce
+/// navigateur a gardé (`keep`), relu avec la même méfiance que `resume`. Seules les valeurs
+/// vraiment gardées passent : les autres, et celles que `keep` ne nomme pas, restent au serveur.
+pub fn resume_over(source: &str, state: &str, kept: &str) -> String {
+    let Ok(program) = check_page(source) else { return String::new() };
+    let names = state::kept_values(&program).unwrap_or_default();
+    let found: Vec<&str> = kept.split(';').filter_map(|chunk| chunk.split_once('=')).map(|(name, _)| name).filter(|name| names.iter().any(|known| known == name)).collect();
+    if found.is_empty() {
+        return state.to_string();
+    }
+    fn over<T>(mut base: Vec<(String, T)>, back: Vec<(String, T)>, found: &[&str]) -> Vec<(String, T)> {
+        for (name, value) in back.into_iter().filter(|(name, _)| found.contains(&name.as_str())) {
+            if let Some((_, place)) = base.iter_mut().find(|(known, _)| *known == name) {
+                *place = value;
+            }
+        }
+        base
+    }
+    let back = resume(source, kept);
+    write_all(
+        &program,
+        &over(state::reread(&program, state), state::reread(&program, &back), &found),
+        &over(state::reread_texts(&program, state), state::reread_texts(&program, &back), &found),
+        &over(lists::reread(&program, state), lists::reread(&program, &back), &found),
+    )
+}
+
 /// Les valeurs que la page retient le temps de la visite (ADR-113) : `prenom,personnes`. Vide
 /// si elle n'en retient aucune.
 pub fn visit_names(source: &str) -> String {
