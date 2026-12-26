@@ -6,6 +6,22 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-26 — La chaise dans le moteur (étape 5 du plan 3D)
+
+![La chaise grise dans Chrome : complète, d'en haut, et au niveau d'un téléphone modeste](images/2026-12-26-chaise-dans-chrome.png)
+
+- Contexte : « On passe au 5 » (Yocthan). Même branche, `claude/laughing-davinci-6f1ly8`.
+- Fait : `/mondes/big-bang.holo?solid=chair` télécharge `chaise.holo3d`, le vérifie en entier, et pose la chaise grise, qu'on tourne et qu'on approche comme le cube. `&level=0` à `3` choisit le niveau de détail (il se choisira seul à l'étape 8). Aucun mot nouveau dans le langage.
+- L'essai Chrome des objets pleins regarde aussi la chaise : la forme de face ; d'en haut, l'assise doit cacher les pieds et les barreaux ; un niveau absent est refusé. Contre-épreuve : sans la profondeur, il échoue bien sur la chaise.
+- Erreurs de l'étape 4, vues seulement en regardant la chaise dans Chrome :
+  - Au niveau 3, celui d'un téléphone modeste, des barreaux viraient au noir. La simplification gardait la forme, pas le côté vers lequel la surface regarde, donc pas la lumière. Elle compte maintenant les deux.
+  - Le journal annonçait un « écart en mètres » juste. C'est une **estimation** de meshoptimizer : mesuré à part, l'ancien niveau 4 s'écartait jusqu'à 110 mm, pour 20 annoncés. Ce niveau a disparu avec la correction. À reprendre à l'étape 8, qui choisit le niveau d'après cet écart.
+- La chaise refaite pèse 217 Ko : 11 866, 5 933, 2 966 et 1 482 triangles. L'image et le tableau de l'entrée suivante montrent la version d'avant.
+- Pas vu : WebGPU (Chrome, ici, retombe sur WebGL 2) et un vrai téléphone. Pas de mesure de vitesse non plus : le dessin est fait sans carte graphique.
+- Reste : l'étape 6, la matière et le ciel, avec une capture pour Yocthan.
+
+---
+
 ## 2026-12-26 — `holo prepare` : la chaise devient un fichier `.holo3d` (étape 4 du plan 3D)
 
 ![La chaise en cinq niveaux de détail, de face et de dos](images/2026-12-26-chaise-niveaux.png)

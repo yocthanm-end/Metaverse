@@ -53,7 +53,19 @@ pub async fn start_engine(canvas: HtmlCanvasElement, source: &str, zoom_initial:
 #[wasm_bindgen]
 pub async fn start_solid(canvas: HtmlCanvasElement, shape: &str) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
-    let mesh = crate::solid::trial(shape).ok_or_else(|| JsValue::from_str("forme d'essai inconnue : cube, sphere ou both"))?;
+    let mesh = crate::solid::trial(shape).ok_or_else(|| JsValue::from_str("forme d'essai inconnue : cube, sphere, both ou chair"))?;
+    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(mesh)).await
+}
+
+/// Un objet préparé, lu dans un fichier `.holo3d` (PLAN-3D, étape 5). `level` : son niveau de détail,
+/// 0 pour l'objet complet. Le fichier est vérifié en entier avant d'arriver à la carte graphique.
+#[wasm_bindgen]
+pub async fn start_model(canvas: HtmlCanvasElement, bytes: &[u8], level: usize) -> Result<(), JsValue> {
+    console_error_panic_hook::set_once();
+    let model = crate::holo3d::Model::read(bytes).map_err(|e| JsValue::from_str(&e))?;
+    let mesh = model.mesh(level).ok_or_else(|| JsValue::from_str(&format!("pas de niveau {level} : cet objet en a {}, à partir de 0", model.levels.len())))?;
+    // Le fichier lu ne reste pas en mémoire à côté de l'objet.
+    drop(model);
     launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(mesh)).await
 }
 

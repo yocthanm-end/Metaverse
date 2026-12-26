@@ -23,6 +23,10 @@ const FEWEST: usize = 100;
 /// L'écart le plus grand permis au niveau le plus simple, en part de la taille de l'objet.
 const WORST: f32 = 0.02;
 
+/// Ce que pèse le côté d'une surface face à sa place, quand on simplifie. Sans lui, la forme reste
+/// juste mais des barreaux virent au noir : vu sur la chaise à 1 500 triangles.
+const WEIGHT: f32 = 0.5;
+
 const IDENTITY: Mat4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
 /// Les triangles du modèle, posés dans le monde : trois sommets chacun (place, côté).
@@ -334,8 +338,11 @@ fn build(corners: &Corners, rights: &str) -> Result<Model, String> {
         return Err(format!("ce modèle a {} sommets différents : {MAX_VERTICES} au plus", vertices.len()));
     }
     let places: Vec<Vec3> = vertices.iter().map(|v| frame.place(v)).collect();
+    let sides: Vec<Vec3> = vertices.iter().map(|v| crate::holo3d::direction(v[3], v[4])).collect();
+    let unlocked = vec![false; vertices.len()];
     let adapter = VertexDataAdapter::new(bytemuck::cast_slice(&places), 12, 0).map_err(|e| e.to_string())?;
-    // Chaque niveau part de l'objet complet : son écart, en mètres, se mesure à lui, pas au niveau d'avant.
+    // Chaque niveau part de l'objet complet : son écart se compte depuis lui, pas depuis le niveau d'avant.
+    // C'est l'estimation de meshoptimizer, en mètres ; elle compte aussi les côtés changés.
     let mut shapes = vec![(finest, 0.0f32)];
     while shapes.len() < MAX_LEVELS {
         let (previous, least) = shapes.last().map(|(indices, error)| (indices.len(), *error)).unwrap_or_default();
@@ -344,7 +351,7 @@ fn build(corners: &Corners, rights: &str) -> Result<Model, String> {
             break;
         }
         let mut error = 0.0;
-        let simpler = meshopt::simplify(&shapes[0].0, &adapter, target, side * WORST, SimplifyOptions::ErrorAbsolute | SimplifyOptions::Prune, Some(&mut error));
+        let simpler = meshopt::simplify_with_attributes_and_locks(&shapes[0].0, &adapter, bytemuck::cast_slice(&sides), &[WEIGHT; 3], 12, &unlocked, target, side * WORST, SimplifyOptions::ErrorAbsolute | SimplifyOptions::Prune, Some(&mut error));
         if simpler.is_empty() || simpler.len() as f32 > previous as f32 * WORTH {
             break;
         }
@@ -547,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ball_gets_levels_of_detail_with_a_true_error_in_metres() {
+    fn a_ball_gets_levels_of_detail_with_their_error_in_metres() {
         let folder = Folder::new("ball");
         let (description, data) = gltf(&sphere(0.5, 96, 64, [0.0; 3]));
         let (model, notes) = prepared(&folder, &description, &data).unwrap();

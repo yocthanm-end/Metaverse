@@ -68,7 +68,7 @@ fn octahedron(n: Vec3) -> [f32; 2] {
     if n[2] >= 0.0 { [x, y] } else { [(1.0 - y.abs()) * 1f32.copysign(x), (1.0 - x.abs()) * 1f32.copysign(y)] }
 }
 
-fn direction(u: u16, v: u16) -> Vec3 {
+pub(crate) fn direction(u: u16, v: u16) -> Vec3 {
     let [x, y] = [u, v].map(|c| (f32::from(c as i16) / 32767.0).max(-1.0));
     let z = 1.0 - x.abs() - y.abs();
     let fold = (-z).max(0.0);
@@ -76,7 +76,8 @@ fn direction(u: u16, v: u16) -> Vec3 {
 }
 
 /// Un niveau de détail : ses triangles, les sommets dont il a besoin (les premiers de la liste), et
-/// de combien de mètres sa surface s'écarte de celle de l'objet complet.
+/// son écart estimé avec
+/// l'objet complet, en mètres : une estimation, qu'un point isolé peut dépasser.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Level {
     pub indices: Vec<u32>,

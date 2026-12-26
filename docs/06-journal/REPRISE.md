@@ -17,20 +17,22 @@ Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusion
 | 5 | `langage/zone-de-dessin` | `ADR-115`, leçon 138 | fini |
 | 6 | `langage/notifications` | `ADR-119`, leçon 142 | fini |
 | 7 | `trois-d/premier-objet-plein` | la 3D, étapes 1 à 3 | fini |
-| pas encore ouverte | `claude/laughing-davinci-6f1ly8` | la 3D, étape 4 : `holo prepare`, la chaise en `.holo3d` | fini |
+| pas encore ouverte | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 et 5 : `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`) | fini |
 
 Les PR 2 à 6 sont vertes. La PR 7 est rouge pour un seul essai, « comptes : QR local relu », sans lien avec la 3D et réussi cinq fois sur cinq dans le nuage : **à relancer**.
 
 ## La prochaine étape
 
-**L'étape 5 de [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md)** : lire `.holo3d` dans le moteur et poser la chaise grise dans le monde d'essai. Pas encore commencée.
+**L'étape 6 de [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md)** : la matière (couleur, rugosité, métal, le modèle de glTF) et l'éclairage par une image du ciel. Pas encore commencée.
 
-- La lecture vérifiée existe : `holo3d::Model::read`, puis `Model::mesh(niveau)` rend le `Mesh` que `renderer.rs` pose (`place_solid`).
-- Il reste à télécharger `moteur/mondes/chaise.holo3d` depuis la page (`?solid=chair`, sans mot nouveau dans le langage) et à écrire l'essai Chrome : de dos, les barreaux arrière sont cachés.
+- `holo prepare` ne garde aujourd'hui que la forme : il faudra une section de plus dans le `.holo3d` pour la matière, et les coordonnées de texture à l'étape 7.
+- La chaise n'a qu'une matière, dont la couleur vient de ses textures : sans l'étape 7, une couleur de bois unie.
+- L'étape finit par une capture pour Yocthan : « est-ce que ça fait réel ? »
+- À l'étape 8, l'écart écrit dans le fichier est une estimation : le mesurer avant de choisir un niveau d'après lui.
 - Refaire la chaise : télécharger le glTF de Poly Haven, puis `holo prepare Rockingchair_01_1k.gltf chaise.holo3d --rights "…"`.
 - Au retour du PC : vérifier que `cargo build` passe sous Windows (`meshopt` compile du C++).
 
-Ensuite : étapes 6 à 10, puis le paiement (#252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo`).
+Ensuite : étapes 7 à 10, puis le paiement (#252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo`).
 
 ## Les règles de Yocthan
 
