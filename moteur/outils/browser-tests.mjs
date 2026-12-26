@@ -3405,6 +3405,9 @@ const tests = [
       await pause(400);
     };
     const same = (name, found, wanted) => { if (found.join() !== wanted.join()) faults.push(`${name} : ${found} au lieu de ${wanted}`); };
+    // La fenêtre sans écran n'a pas exactement la hauteur demandée : on la fixe, pour viser juste.
+    if (!phone) await b.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    try {
     for (const query of ["solid=both", "solid=both&webgl"]) {
       await p.open(`/mondes/big-bang.holo?${query}`, 300);
       if (!(await p.until("window.__holo?.triangles > 0", 20000))) { faults.push(`${query} : rien n'est dessiné ; ${await p.value(`document.getElementById("error")?.textContent ?? "aucune erreur"`)}`); continue; }
@@ -3434,6 +3437,9 @@ const tests = [
     await p.open("/mondes/big-bang.holo?solid=chaise", 300);
     const refused = await p.until(`document.getElementById("error")?.textContent.includes("forme d'essai inconnue")`, 10000);
     if (!refused) faults.push("une forme inconnue n'est pas refusée");
+    } finally {
+      if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
+    }
     return [faults.length === 0, faults.length ? faults.join(" ; ") : seen.join(" · ")];
   }],
   ["sans JavaScript, holo serve fait marcher les boutons (serve)", async (_, b) => {
