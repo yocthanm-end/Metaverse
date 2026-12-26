@@ -2446,6 +2446,31 @@ Page(
 
 La leçon est `137-un-mot-de-passe.holo`, avec sa suite, `137-mot-de-passe/annuler.holo`.
 
+## 6 sexquinquagies. La zone de dessin du visiteur : `Sketch`
+
+Laisser le visiteur dessiner : un dessin d'enfant, une signature, un croquis (`ADR-115`). Toi, tu n'écris aucun code de dessin.
+
+```holo
+Page(
+  title: "Draw a cat",
+  state: State(drawing: ""),
+  keep: [drawing],
+  children: [
+    Sketch(value: drawing, label: "Your drawing: a cat", export: [svg, png]),
+  ],
+)
+```
+
+- **`Sketch(value: drawing, label: "…")`** : une feuille où l'on dessine au doigt, à la souris, au stylet ou au clavier. `value:` nomme un texte de la page, déclaré vide ; `label:` est obligatoire, le lecteur d'écran le dit.
+- **Les outils sont là d'office** : la couleur, l'épaisseur, « Annuler », « Effacer ». `colors: ["navy", "#1a1a1a"]` et `thickness: [3, 6]` disent ce qui est proposé ; `width: 600, height: 200` change la feuille (400 sur 300 sinon) ; `export: [svg, png]` permet d'enregistrer l'image.
+- **Chaque trait est une donnée**, que le moteur lisse, simplifie et borne. Le dessin se garde (`keep: [drawing]`), s'envoie dans un `Form` (`required: true` : un trait au moins), se partage par un toucher (`On(Wall.tap, effect: wall.set(drawing))`, avec `shared: Shared(wall: "")`), et se teste (`If(drawing, not: "")`). `drawing.set("")` l'efface.
+- **Au téléphone**, la page défile à côté de la feuille, et à deux doigts dessus.
+- **Au clavier** : Tab jusqu'à la feuille, les flèches déplacent la pointe, Entrée pose puis lève le crayon, Échap oublie le trait, Ctrl+Z annule. Le lecteur d'écran entend ce qui est dessiné : « 3 traits (2 en noir, 1 en rouge), en haut à gauche. »
+- Refusés, avec la raison : une couleur trop claire pour la feuille blanche, une zone sans `label:`, `required: true` hors d'un formulaire, et tout ce qui écrirait dans un dessin autrement qu'en dessinant (un `Input`, un appareil, un module, un import).
+- **Sans JavaScript**, le dessin gardé se voit ; dessiner demande JavaScript.
+
+La leçon est `138-une-zone-de-dessin.holo`.
+
 ## 6 septemquinquagies. Les données d'un autre site : `Data(from: "https://…")`
 
 Une page montre les données d'un autre site : la météo, un cours, le résumé d'un article. C'est son serveur, `holo serve`, qui va les chercher, jamais le navigateur du visiteur (`ADR-116`).
@@ -3057,6 +3082,7 @@ Toutes les limites, telles que le moteur les applique (chacune refusée avec un 
 | Les modules | 8 par page ; un fichier de 4 Mo, refusé dès qu'il dépasse ; un temps de 10 ms à 5 s ; une mémoire de 64 Ko à 16 Mo |
 | Un fichier envoyé par un formulaire | 10 Mo au plus (`max:` de 1 KB à 10 MB) |
 | Un mot de passe (`ADR-114`) | un par formulaire ; un nouveau de 12 à 128 caractères, celui du compte 128 au plus, comptés lettre à lettre, jamais coupés ; cinq essais ratés, puis une attente qui double (une heure au plus) ; trente envois par minute et par adresse, comme les comptes |
+| Un dessin du visiteur (`ADR-115`) | 200 traits, 500 points par trait, 12 000 octets ; 4 zones par page ; une feuille de 100 à 2000 unités de côté ; 12 couleurs et 5 épaisseurs proposées au plus |
 | La vue points | 200 000 points à l'écran |
 
 ## 9. Les unités
@@ -3209,6 +3235,7 @@ Tout ce que le moteur sait faire doit avoir son mot dans le langage. Voici où l
 | Un compte, une page réservée aux membres | `Page(access: members)`, `signedIn`, `{account}`, `A(to: "/account/signin")` | fait, avec `holo serve` (`ADR-081`) |
 | Une clé d'accès, un QR, des codes de secours, effacer son compte | rien à écrire : les pages de compte de `holo serve` | fait (`ADR-082`, `ADR-083`) |
 | Un mot de passe que la page ne lit jamais : confirmer avec celui de son compte, ou en choisir un | `Input(type: password, label:)`, `new: true`, dans un `Form` | fait, avec `holo serve` (`ADR-114`) |
+| Laisser le visiteur dessiner : un croquis, une signature | `Sketch(value:, label:)`, `colors:`, `thickness:`, `export: [svg, png]` | fait (`ADR-115`) |
 | Chercher, filtrer, trier ; une page d'une liste | `computed: [ Filter(…, offset:, limit:, total:) ]` | fait (`ADR-062`, `ADR-084`) |
 | Un fichier de ses valeurs, exporté puis importé | `Transfer(file:, values:)`, `export`, `import` | fait (`ADR-093`) |
 | L'appareil : la position, le presse-papiers, la caméra, le microphone | `Device(kind:)`, `request`, `write`, `stop` | fait (`ADR-094`) |
@@ -3245,6 +3272,7 @@ L'exemple le plus complet : [`exemples/boutique-comparee/boutique.holo`](../../e
 - Pour les valeurs partagées (`ADR-080`) : un champ qui change un nombre ou une liste partagés (seul un texte partagé se prépare, puis se confirme) ; une condition sur l'élément d'une ligne partagée, que le serveur ne vérifie pas encore ; une valeur « une fois par compte ».
 - Pour les comptes (`ADR-081` à `ADR-083`) : changer son mot de passe ; un compte créé par une clé d'accès seule ; de nouveaux codes de secours sans retirer le code à 6 chiffres ; la clé d'accès essayée sur un vrai téléphone, en HTTPS.
 - Pour le champ mot de passe (`ADR-114`) : la liste des mots de passe courants ou volés ; le bouton « Montrer » sur les pages de compte ; vérifier plus tard un mot de passe choisi (`new: true`) ; un mot de passe qui se vérifie sans `holo serve`.
+- Pour la zone de dessin (`ADR-115`) : des calques, une gomme, un remplissage, une image de fond, la pression du stylet ; dessiner à plusieurs sur la même feuille, trait par trait.
 - Pour les capacités du navigateur (`ADR-093` à `ADR-096`) : la caméra ne prend pas de photo, le microphone ne donne pas de son ; pas de rappel après la fermeture de la page (il faudrait un serveur de « push ») ; pas d'import en CSV ni par glisser-déposer ; pas de copie hors-ligne d'une page qui a un compte, un formulaire ou des valeurs partagées, ni d'envoi mis en attente.
 - Pour les listes de définitions (`ADR-097`) : pas de liste de termes qui change pendant la visite (`Repeat(over:)`), ni de définition faite de plusieurs paragraphes.
 - Pour les nombres négatifs (`ADR-102`) : une glissière, une valeur partagée, l'adresse et un fichier exporté ne prennent pas encore de nombre négatif.
