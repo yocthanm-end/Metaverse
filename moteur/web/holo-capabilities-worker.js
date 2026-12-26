@@ -13,7 +13,7 @@ async function bounded(r,left){
 async function save(data){
  const page=new URL(data.page);
  if(page.origin!==self.location.origin||page.search||page.hash||!page.pathname.endsWith(".holo")||page.pathname.startsWith("/account"))throw Error("Une page publique .holo de ce site est attendue.");
- const urls=[...new Set(data.urls)],required=[page.href,...["/page-engine.js","/capabilities.js","/pkg-light/holo_engine.js","/pkg-light/holo_engine_bg.wasm"].map(p=>new URL(p,page).href)];
+ const urls=[...new Set(data.urls)],required=[page.href,...["/page-engine.js","/capabilities.js","/sketch.js","/pkg-light/holo_engine.js","/pkg-light/holo_engine_bg.wasm"].map(p=>new URL(p,page).href)];
  if(urls.length>MAX_URLS||required.some(u=>!urls.includes(u)))throw Error("La liste des ressources est incomplète ou trop longue.");
  if(urls.some(u=>{const p=new URL(u);return p.origin!==page.origin||p.search||p.hash||p.pathname.startsWith("/account")||(!required.includes(u)&&(p.pathname.endsWith(".holo")||p.pathname.endsWith(".html")||p.pathname.endsWith(".js")||p.pathname.endsWith(".wasm")));}))throw Error("Ressource hors du contrat.");
  const name=keyFor(page.href),existing=(await caches.keys()).filter(k=>k.startsWith(PREFIX));
