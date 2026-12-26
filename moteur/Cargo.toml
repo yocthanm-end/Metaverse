@@ -64,6 +64,11 @@ ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
 # holo serve seulement, jamais dans le WebAssembly.
 ring = { version = "=0.17.14", default-features = false }
 
+# Préparer un modèle 3D (ADR-049, § 2), `holo prepare` : meshoptimizer simplifie les surfaces et
+# range leurs triangles ; serde_json lit le glTF, borné en profondeur. Seulement pour le PC.
+meshopt = "=0.7.0"
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
+
 [profile.release]
 opt-level = "s"
 lto = true

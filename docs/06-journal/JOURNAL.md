@@ -6,6 +6,33 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-26 — `holo prepare` : la chaise devient un fichier `.holo3d` (étape 4 du plan 3D)
+
+![La chaise en cinq niveaux de détail, de face et de dos](images/2026-12-26-chaise-niveaux.png)
+
+- Contexte : le PC éteint, la session du nuage reprend, au feu vert de Yocthan (« Oui, le PC est éteint, commence l'étape 4 »). Branche `claude/laughing-davinci-6f1ly8`, posée sur `trois-d/premier-objet-plein`.
+- Fait :
+  - **Le format `.holo3d`, version 1** (`holo3d.rs`) : des données, jamais du code ; des sections, dont une inconnue est sautée si elle est facultative, refusée si elle est obligatoire. 10 octets par sommet. Les niveaux partagent leurs sommets, ceux du plus simple en premier : un appareil modeste n'en charge que le début. Le poids attendu est comparé au poids réel avant d'allouer.
+  - **L'outil** (`prepare.rs`) : lit `.gltf` et `.glb`, pose chaque objet à sa place, réunit les sommets communs, simplifie avec meshoptimizer (nommé par `ADR-049`). Il refuse : un modèle sans droits, un fichier hors du dossier du modèle, une taille fausse, une boucle, trop de triangles, un squelette, un modèle compressé.
+- **La chaise** (`moteur/mondes/chaise.holo3d`, 223 Ko, budget léger : 300) :
+
+  | Niveau | Triangles | Écart |
+  |---|---|---|
+  | 0 | 11 866 | 0 |
+  | 1 | 5 932 | 1,1 mm |
+  | 2 | 2 966 | 2,5 mm |
+  | 3 | 1 483 | 8,7 mm |
+  | 4 | 962 | 19,6 mm |
+
+- Vérifié : 372 essais Rust, dont onze nouveaux (chaque octet d'un fichier abîmé de plusieurs façons, des modèles hostiles) ; la compilation pour le navigateur, où l'outil n'entre pas ; l'essai Chrome des objets pleins. L'image ci-dessus vient d'un petit lecteur écrit à part, en Python : le format se relit donc sans le moteur.
+- Deux bibliothèques ajoutées, pour le PC seulement : `meshopt` et `serde_json`. `meshopt` compile du C++ : à vérifier sur le Windows de Yocthan.
+- Pas fait, par rapport à `ADR-049` : la géométrie n'est pas compressée par meshoptimizer (le fichier tient déjà dans le budget, et il faudrait un décodeur dans le navigateur) ; la version en points attend l'étape 8.
+- Erreur commise : l'écart permis au dernier niveau était de 5 % de l'objet ; les chiffres semblaient bons, l'image montrait des accoudoirs tordus. Ramené à 2 %. La leçon : regarder l'objet, pas seulement les nombres.
+- Les PR 5 et 6 sont vertes. La PR 7 est rouge pour un seul essai, celui du QR des comptes, sans lien avec la 3D : un champ cherché avant d'être là. Rejoué cinq fois dans le nuage : cinq réussites. À relancer, et à rendre plus patient s'il recommence.
+- Reste : l'étape 5, lire `chaise.holo3d` dans le moteur et poser la chaise grise dans le monde d'essai.
+
+---
+
 ## 2026-12-26 — La première 3D : la profondeur, les conventions, une boule devant un cube (étapes 1 à 3 du plan)
 
 ![Une boule dorée devant un cube vert, éclairés, sur un fond sombre](images/2026-12-26-premiere-3d.png)

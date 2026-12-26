@@ -1,0 +1,364 @@
+//! Le fichier `.holo3d`, version 1 (ADR-049, § 2) : un objet 3D préparé à l'avance par
+//! `holo prepare`. Des données, jamais du code. Du calcul seul : il se vérifie sur le PC, et la
+//! même lecture servira dans le navigateur.
+//!
+//! Tout est en petit-boutiste, rangé ainsi, sans rien entre les morceaux :
+//! - l'en-tête : `HOLO3D\r\n`, la version, le poids total, le nombre de sections ;
+//! - la table : pour chaque section, son nom (4 lettres), 1 si elle est obligatoire, son début, son poids ;
+//! - les sections, dans l'ordre de la table, chacune complétée par des zéros jusqu'à un multiple de 4.
+//!
+//! Une section inconnue est sautée si elle est facultative, refusée si elle est obligatoire : un
+//! ancien moteur lit un fichier récent quand il le peut, et ne devine jamais.
+//!
+//! - `RGHT` (facultative à la lecture ; `holo prepare` l'écrit toujours) : l'auteur et la licence.
+//! - `GEOM` (obligatoire) : le coin et le côté du cube qui contient l'objet, en mètres ; les
+//!   sommets ; les niveaux de détail, du plus fin au plus simple.
+//!
+//! **Les niveaux partagent leurs sommets**, ceux du plus simple rangés les premiers : un appareil
+//! modeste n'envoie à sa carte graphique que le début de la liste.
+
+use crate::solid::{Mesh, Vec3, Vertex};
+
+const MAGIC: &[u8; 8] = b"HOLO3D\r\n";
+pub const VERSION: u32 = 1;
+/// Les bornes, vérifiées avant de réserver la moindre place. Elles laissent vingt fois la chaise
+/// (12 000 triangles) et tiennent dans une quinzaine de mégaoctets une fois lues.
+pub const MAX_VERTICES: usize = 1 << 18;
+pub const MAX_TRIANGLES: usize = 1 << 18;
+pub const MAX_LEVELS: usize = 8;
+pub const MAX_RIGHTS: usize = 2000;
+/// Un objet, pas un pays : dix kilomètres au plus, et pas plus loin que cela de son origine.
+pub const MAX_METRES: f32 = 10_000.0;
+const MAX_SECTIONS: usize = 16;
+const HEADER: usize = 20;
+const ENTRY: usize = 16;
+const GEOMETRY_HEADER: usize = 28;
+const LEVEL: usize = 12;
+const VERTEX: usize = 10;
+
+/// La couleur d'un objet sans matière : un gris moyen, en linéaire. La matière est l'étape 6.
+const GREY: Vec3 = [0.4, 0.4, 0.4];
+
+/// Un sommet rangé sur 10 octets : sa place dans le cube de l'objet (65 535 pas par côté), et son
+/// côté, projeté sur un octaèdre.
+pub type Packed = [u16; 5];
+
+/// Le cube qui contient l'objet : son coin bas et son côté, en mètres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub corner: Vec3,
+    pub side: f32,
+}
+
+impl Frame {
+    pub fn pack(&self, position: Vec3, normal: Vec3) -> Packed {
+        let step = |axis: usize| ((position[axis] - self.corner[axis]) / self.side * 65535.0).round().clamp(0.0, 65535.0) as u16;
+        let [u, v] = octahedron(normal).map(|c| (c.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16);
+        [step(0), step(1), step(2), u, v]
+    }
+    pub fn place(&self, packed: &Packed) -> Vec3 {
+        [0, 1, 2].map(|axis| self.corner[axis] + f32::from(packed[axis]) / 65535.0 * self.side)
+    }
+}
+
+/// Une direction sur deux nombres : la sphère dépliée en carré.
+fn octahedron(n: Vec3) -> [f32; 2] {
+    let sum = n[0].abs() + n[1].abs() + n[2].abs();
+    let (x, y) = (n[0] / sum, n[1] / sum);
+    if n[2] >= 0.0 { [x, y] } else { [(1.0 - y.abs()) * 1f32.copysign(x), (1.0 - x.abs()) * 1f32.copysign(y)] }
+}
+
+fn direction(u: u16, v: u16) -> Vec3 {
+    let [x, y] = [u, v].map(|c| (f32::from(c as i16) / 32767.0).max(-1.0));
+    let z = 1.0 - x.abs() - y.abs();
+    let fold = (-z).max(0.0);
+    crate::solid::normalize([x - fold.copysign(x), y - fold.copysign(y), z])
+}
+
+/// Un niveau de détail : ses triangles, les sommets dont il a besoin (les premiers de la liste), et
+/// de combien de mètres sa surface s'écarte de celle de l'objet complet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Level {
+    pub indices: Vec<u32>,
+    pub vertices: usize,
+    pub error: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    pub rights: String,
+    pub frame: Frame,
+    pub vertices: Vec<Packed>,
+    /// Du plus fin au plus simple.
+    pub levels: Vec<Level>,
+}
+
+impl Model {
+    /// Un niveau, prêt à dessiner.
+    pub fn mesh(&self, level: usize) -> Option<Mesh> {
+        let level = self.levels.get(level)?;
+        let vertices = self.vertices[..level.vertices].iter().map(|v| Vertex { position: self.frame.place(v), normal: direction(v[3], v[4]), color: GREY }).collect();
+        Some(Mesh { vertices, indices: level.indices.clone() })
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        let mut geometry = Vec::new();
+        for number in self.frame.corner.into_iter().chain([self.frame.side]) {
+            geometry.extend(number.to_le_bytes());
+        }
+        let width = index_width(self.vertices.len());
+        for number in [self.vertices.len(), width, self.levels.len()] {
+            geometry.extend((number as u32).to_le_bytes());
+        }
+        for level in &self.levels {
+            geometry.extend((level.vertices as u32).to_le_bytes());
+            geometry.extend((level.indices.len() as u32).to_le_bytes());
+            geometry.extend(level.error.to_le_bytes());
+        }
+        geometry.extend(self.vertices.iter().flatten().flat_map(|n| n.to_le_bytes()));
+        for index in self.levels.iter().flat_map(|level| &level.indices) {
+            geometry.extend(&index.to_le_bytes()[..width]);
+        }
+        assemble(&[(*b"RGHT", false, self.rights.as_bytes()), (*b"GEOM", true, &geometry)])
+    }
+
+    /// Lit un fichier venu de n'importe où : tout est vérifié, les tailles avant d'allouer.
+    pub fn read(bytes: &[u8]) -> Result<Model, String> {
+        if bytes.get(..8) != Some(MAGIC) {
+            return Err("ce n'est pas un fichier .holo3d".into());
+        }
+        let short = || "fichier .holo3d coupé".to_string();
+        let version = number(bytes, 8).ok_or_else(short)?;
+        if version != VERSION {
+            return Err(format!("ce fichier .holo3d est à la version {version} ; ce moteur lit la version {VERSION}"));
+        }
+        let (total, count) = (number(bytes, 12).ok_or_else(short)?, number(bytes, 16).ok_or_else(short)? as usize);
+        if total as usize != bytes.len() {
+            return Err(format!("le fichier .holo3d annonce {total} octets et en a {}", bytes.len()));
+        }
+        if count > MAX_SECTIONS {
+            return Err(format!("{count} sections : {MAX_SECTIONS} au plus"));
+        }
+        let (mut rights, mut geometry) = (None, None);
+        let mut next = HEADER + count * ENTRY;
+        for entry in (0..count).map(|i| HEADER + i * ENTRY) {
+            let name = bytes.get(entry..entry + 4).ok_or_else(short)?;
+            let shown = String::from_utf8_lossy(name).escape_debug().to_string();
+            let [required, start, length] = [4, 8, 12].map(|at| number(bytes, entry + at));
+            let (required, start, length) = (required.ok_or_else(short)?, start.ok_or_else(short)? as usize, length.ok_or_else(short)? as usize);
+            // Les sections se suivent exactement : ni chevauchement, ni octets cachés entre elles.
+            let end = start.checked_add(length).filter(|_| start == next).ok_or_else(|| format!("la section « {shown} » n'est pas à sa place"))?;
+            let content = bytes.get(start..end).ok_or_else(short)?;
+            next = end.next_multiple_of(4);
+            let slot = match name {
+                b"RGHT" => &mut rights,
+                b"GEOM" => &mut geometry,
+                _ if required != 0 => return Err(format!("la section « {shown} » est obligatoire, et ce moteur ne la connaît pas : il faut un moteur plus récent")),
+                _ => continue,
+            };
+            if slot.replace(content).is_some() {
+                return Err(format!("la section « {shown} » est écrite deux fois"));
+            }
+        }
+        if next != bytes.len() {
+            return Err("des octets de trop à la fin du fichier .holo3d".into());
+        }
+        let rights = rights.unwrap_or_default();
+        if rights.len() > MAX_RIGHTS {
+            return Err(format!("les droits : {MAX_RIGHTS} octets au plus"));
+        }
+        let rights = std::str::from_utf8(rights).map_err(|_| "les droits ne sont pas du texte".to_string())?.to_string();
+        read_geometry(geometry.ok_or("pas de géométrie dans ce fichier .holo3d")?, rights)
+    }
+}
+
+/// Deux octets par numéro de sommet quand cela suffit.
+fn index_width(vertices: usize) -> usize {
+    if vertices <= 1 << 16 { 2 } else { 4 }
+}
+
+fn number(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
+}
+
+fn assemble(sections: &[([u8; 4], bool, &[u8])]) -> Vec<u8> {
+    let mut table = Vec::new();
+    let mut body = Vec::new();
+    let first = HEADER + sections.len() * ENTRY;
+    for (name, required, content) in sections {
+        table.extend(name);
+        for value in [u32::from(*required), (first + body.len()) as u32, content.len() as u32] {
+            table.extend(value.to_le_bytes());
+        }
+        body.extend(*content);
+        body.resize(body.len().next_multiple_of(4), 0);
+    }
+    let mut out = MAGIC.to_vec();
+    for value in [VERSION, (first + body.len()) as u32, sections.len() as u32] {
+        out.extend(value.to_le_bytes());
+    }
+    out.extend(table);
+    out.extend(body);
+    out
+}
+
+fn read_geometry(bytes: &[u8], rights: String) -> Result<Model, String> {
+    let short = || "la géométrie est coupée".to_string();
+    let field = |at: usize| number(bytes, at).ok_or_else(short);
+    let metres = |at: usize| field(at).map(f32::from_bits);
+    let frame = Frame { corner: [metres(0)?, metres(4)?, metres(8)?], side: metres(12)? };
+    // Écrit ainsi, un nombre qui n'en est pas un (NaN) est refusé aussi.
+    if !(frame.side > 0.0 && frame.side <= MAX_METRES && frame.corner.iter().all(|c| c.abs() <= MAX_METRES)) {
+        return Err("la taille ou la place de l'objet n'a pas de sens".into());
+    }
+    let (count, width, level_count) = (field(16)? as usize, field(20)? as usize, field(24)? as usize);
+    if !(3..=MAX_VERTICES).contains(&count) || !(1..=MAX_LEVELS).contains(&level_count) || width != index_width(count) {
+        return Err(format!("{count} sommets, {level_count} niveaux : hors des bornes ({MAX_VERTICES} et {MAX_LEVELS} au plus)"));
+    }
+    // Les niveaux d'abord, sans rien réserver : le poids attendu se compare au poids réel.
+    let mut shapes: Vec<(usize, usize, f32)> = Vec::new();
+    for at in (0..level_count).map(|i| GEOMETRY_HEADER + i * LEVEL) {
+        let (vertices, indices, error) = (field(at)? as usize, field(at + 4)? as usize, metres(at + 8)?);
+        let (most_vertices, most_indices, least_error) = shapes.last().copied().unwrap_or((count, MAX_TRIANGLES * 3, 0.0));
+        let fits = (3..=most_vertices).contains(&vertices) && (3..=most_indices).contains(&indices) && indices.is_multiple_of(3) && error >= least_error && error <= MAX_METRES;
+        if !fits {
+            return Err(format!("le niveau {} n'a pas de sens : {vertices} sommets, {indices} numéros, {error} m d'écart", shapes.len()));
+        }
+        shapes.push((vertices, indices, error));
+    }
+    let first_vertex = GEOMETRY_HEADER + level_count * LEVEL;
+    let first_index = first_vertex + count * VERTEX;
+    if bytes.len() != first_index + shapes.iter().map(|shape| shape.1).sum::<usize>() * width {
+        return Err("le poids de la géométrie n'est pas celui qu'elle annonce".into());
+    }
+    let vertices = bytes[first_vertex..first_index].chunks_exact(VERTEX).map(|v| std::array::from_fn(|i| u16::from_le_bytes([v[2 * i], v[2 * i + 1]]))).collect();
+    let mut rest = &bytes[first_index..];
+    let mut levels = Vec::with_capacity(level_count);
+    for (used, indices, error) in shapes {
+        let (mine, others) = rest.split_at(indices * width);
+        rest = others;
+        let indices: Vec<u32> = mine.chunks_exact(width).map(|i| i.iter().rev().fold(0, |value, byte| value << 8 | u32::from(*byte))).collect();
+        if indices.iter().any(|i| *i as usize >= used) {
+            return Err(format!("le niveau {} nomme un sommet qu'il n'a pas", levels.len()));
+        }
+        levels.push(Level { indices, vertices: used, error });
+    }
+    Ok(Model { rights, frame, vertices, levels })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::solid::dot;
+
+    fn small() -> Model {
+        let frame = Frame { corner: [-1.0, 0.0, 2.0], side: 2.0 };
+        let up = [0.0, 1.0, 0.0];
+        let vertices = [[-1.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 2.0, 2.0], [0.0, 0.0, 4.0]].map(|p| frame.pack(p, up)).to_vec();
+        Model { rights: "Essai, CC0 — é".into(), frame, vertices, levels: vec![Level { indices: vec![0, 1, 2, 1, 3, 2], vertices: 4, error: 0.0 }, Level { indices: vec![0, 1, 2], vertices: 3, error: 0.5 }] }
+    }
+
+    /// Le début de la géométrie dans le fichier d'essai.
+    fn geometry_start(bytes: &[u8]) -> usize {
+        number(bytes, HEADER + ENTRY + 8).unwrap() as usize
+    }
+
+    #[test]
+    fn what_is_written_is_read_back() {
+        let model = small();
+        let bytes = model.write();
+        assert_eq!(Model::read(&bytes).unwrap(), model);
+        assert_eq!(model.mesh(0).unwrap().triangles(), 2);
+        let simple = model.mesh(1).unwrap();
+        assert_eq!((simple.vertices.len(), simple.triangles()), (3, 1), "le niveau simple ne prend que ses sommets");
+        assert!(model.mesh(2).is_none());
+        for (vertex, wanted) in simple.vertices.iter().zip([[-1.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 2.0, 2.0]]) {
+            assert!(vertex.position.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-4), "{:?}", vertex.position);
+        }
+    }
+
+    #[test]
+    fn a_direction_survives_on_four_bytes() {
+        let ball = crate::solid::sphere(1.0, 48, 24, [0.0; 3]);
+        let frame = Frame { corner: [-1.0; 3], side: 2.0 };
+        for v in &ball.vertices {
+            let packed = frame.pack(v.position, v.normal);
+            assert!(dot(direction(packed[3], packed[4]), v.normal) > 0.999_999, "{:?}", v.normal);
+        }
+    }
+
+    #[test]
+    fn a_cut_or_altered_file_never_breaks_the_reader() {
+        let bytes = small().write();
+        for end in 0..bytes.len() {
+            assert!(Model::read(&bytes[..end]).is_err(), "coupé à {end}");
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert!(Model::read(&longer).is_err());
+        // Chaque octet, changé de toutes les façons utiles : une erreur ou un objet sain, jamais une panique.
+        for at in 0..bytes.len() {
+            for value in [0, 1, 2, 0x7F, 0x80, 0xFF] {
+                let mut altered = bytes.clone();
+                altered[at] = value;
+                if let Ok(model) = Model::read(&altered) {
+                    for level in 0..model.levels.len() {
+                        let mesh = model.mesh(level).unwrap();
+                        assert!(mesh.indices.iter().all(|i| (*i as usize) < mesh.vertices.len()));
+                        assert!(mesh.vertices.iter().all(|v| v.position.iter().chain(&v.normal).all(|n| n.is_finite())));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn huge_sizes_are_refused_before_any_allocation() {
+        let bytes = small().write();
+        let start = geometry_start(&bytes);
+        // Le nombre de sommets, de niveaux, puis de numéros du premier niveau.
+        for at in [start + 16, start + 24, start + GEOMETRY_HEADER + 4] {
+            let mut hostile = bytes.clone();
+            hostile[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert!(Model::read(&hostile).is_err());
+        }
+        for not_a_size in [f32::NAN, f32::INFINITY, 0.0, -1.0] {
+            let mut hostile = bytes.clone();
+            hostile[start + 12..start + 16].copy_from_slice(&not_a_size.to_le_bytes());
+            assert!(Model::read(&hostile).unwrap_err().contains("n'a pas de sens"));
+        }
+        let mut stranger = bytes.clone();
+        let last = bytes.len() - 4;
+        stranger[last..last + 2].copy_from_slice(&3u16.to_le_bytes());
+        assert!(Model::read(&stranger).unwrap_err().contains("nomme un sommet"), "le niveau simple n'a que trois sommets");
+    }
+
+    #[test]
+    fn the_chair_is_within_the_budgets() {
+        // Les budgets d'ADR-049 : 300 Ko au palier léger, 1 500 à 2 000 triangles ; 5 000 à 7 000 au
+        // palier normal ; environ 12 000 au palier haut.
+        let bytes = include_bytes!("../mondes/chaise.holo3d");
+        assert!(bytes.len() < 300 * 1024);
+        let chair = Model::read(bytes).unwrap();
+        assert!(chair.rights.contains("Jorge Camacho") && chair.rights.contains("CC0"));
+        let triangles: Vec<usize> = chair.levels.iter().map(|level| level.indices.len() / 3).collect();
+        assert_eq!(triangles[0], 11_866);
+        assert!((5_000..=7_000).contains(&triangles[1]) && triangles.iter().any(|t| (1_400..=2_000).contains(t)), "{triangles:?}");
+        assert!((0.9..1.2).contains(&chair.frame.side), "une chaise fait un mètre : {}", chair.frame.side);
+    }
+
+    #[test]
+    fn an_unknown_section_is_skipped_or_refused_as_it_says() {
+        let bytes = small().write();
+        let geometry = &bytes[geometry_start(&bytes)..];
+        let geometry = &geometry[..number(&bytes, HEADER + ENTRY + 12).unwrap() as usize];
+        let known = Model::read(&assemble(&[(*b"WOOD", false, b"plus tard"), (*b"GEOM", true, geometry)])).unwrap();
+        assert_eq!(known.levels, small().levels);
+        assert!(Model::read(&assemble(&[(*b"WOOD", true, b"plus tard"), (*b"GEOM", true, geometry)])).unwrap_err().contains("« WOOD » est obligatoire"));
+        assert!(Model::read(&assemble(&[(*b"GEOM", true, geometry), (*b"GEOM", true, geometry)])).unwrap_err().contains("deux fois"));
+        assert!(Model::read(&assemble(&[])).unwrap_err().contains("pas de géométrie"));
+        let mut newer = bytes.clone();
+        newer[8] = 2;
+        assert!(Model::read(&newer).unwrap_err().contains("version 2"));
+    }
+}

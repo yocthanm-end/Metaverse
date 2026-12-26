@@ -2,7 +2,7 @@
 
 Pour la session qui prend la suite (le PC de Yocthan peut s'éteindre, faute de courant). Cette note est tenue à jour sur la dernière branche de la chaîne. Le détail est dans le [journal](JOURNAL.md).
 
-**Au 2026-12-26, 18 h : Yocthan continue sur son téléphone, la session du PC ne touche plus à rien** — dépôt `yocthanm-end/Metaverse`.
+**Au 2026-12-26, au soir : le PC est éteint, la session du nuage (téléphone de Yocthan) a repris la 3D. Le PC, à son retour, ne reprend pas la 3D sans que Yocthan la lui rende** — dépôt `yocthanm-end/Metaverse`.
 
 ## Où on en est
 
@@ -17,19 +17,20 @@ Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusion
 | 5 | `langage/zone-de-dessin` | `ADR-115`, leçon 138 | fini |
 | 6 | `langage/notifications` | `ADR-119`, leçon 142 | fini |
 | 7 | `trois-d/premier-objet-plein` | la 3D, étapes 1 à 3 | fini |
+| pas encore ouverte | `claude/laughing-davinci-6f1ly8` | la 3D, étape 4 : `holo prepare`, la chaise en `.holo3d` | fini |
 
-Les PR 2, 3 et 4 sont vertes. Sur les PR 5 et 6, la suite complète avait trouvé deux essais ratés, une seule cause : la copie hors-ligne refusait `sketch.js` (« Ressource hors du contrat »). Corrigé dans la PR 5 et remonté dans les 6 et 7. **À faire en arrivant : regarder que la suite complète des PR 5, 6 et 7 est verte.**
+Les PR 2 à 6 sont vertes. La PR 7 est rouge pour un seul essai, « comptes : QR local relu », sans lien avec la 3D et réussi cinq fois sur cinq dans le nuage : **à relancer**.
 
 ## La prochaine étape
 
-**L'étape 4 de [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md)** : `holo prepare chaise.gltf` écrit `chaise.holo3d`. Pas encore commencée. Une nouvelle branche, posée sur `trois-d/premier-objet-plein`.
+**L'étape 5 de [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md)** : lire `.holo3d` dans le moteur et poser la chaise grise dans le monde d'essai. Pas encore commencée.
 
-- Les règles du fichier : `ADR-049`, § 2 (des données, jamais du code ; versionné ; toutes les tailles vérifiées avant d'allouer).
-- La géométrie seule d'abord, avec plusieurs niveaux de détail. La matière et les textures viennent aux étapes 6 et 7.
-- `solid.rs` a déjà les conventions, la caméra et `Mesh` ; `renderer.rs` sait poser un `Mesh` (`place_solid`).
-- La chaise : « Rockingchair 01 », Jorge Camacho, Poly Haven, CC0 ; 11 866 triangles ; 1,7 Mo en 2K. Ses fichiers : `https://api.polyhaven.com/files/Rockingchair_01`.
+- La lecture vérifiée existe : `holo3d::Model::read`, puis `Model::mesh(niveau)` rend le `Mesh` que `renderer.rs` pose (`place_solid`).
+- Il reste à télécharger `moteur/mondes/chaise.holo3d` depuis la page (`?solid=chair`, sans mot nouveau dans le langage) et à écrire l'essai Chrome : de dos, les barreaux arrière sont cachés.
+- Refaire la chaise : télécharger le glTF de Poly Haven, puis `holo prepare Rockingchair_01_1k.gltf chaise.holo3d --rights "…"`.
+- Au retour du PC : vérifier que `cargo build` passe sous Windows (`meshopt` compile du C++).
 
-Ensuite : étapes 5 à 10, puis le paiement (#252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo`).
+Ensuite : étapes 6 à 10, puis le paiement (#252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo`).
 
 ## Les règles de Yocthan
 

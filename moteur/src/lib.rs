@@ -63,6 +63,8 @@ pub mod shared;
 pub mod sketch;
 /// Les objets pleins (ADR-049) : la caméra, les formes, les couleurs.
 pub mod solid;
+/// Le fichier d'un objet 3D préparé, `.holo3d` (ADR-049) : écrit et relu, tout vérifié.
+pub mod holo3d;
 pub mod styles;
 // Travailler un texte (ADR-103) : {code:upper}, {message:length}, {bio:max40}, Split ; et la table
 // des lettres d'Unicode, pour les compter comme une personne.
@@ -95,6 +97,9 @@ pub mod remote;
 // fois par holo serve. Sur le PC seulement (l'empreinte y est calculée avec sha2).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod copies;
+// Préparer un modèle glTF (ADR-049), `holo prepare` : sur le PC seulement, jamais chez le visiteur.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod prepare;
 // Prévenir un visiteur quand sa page est fermée (ADR-119) : les clés VAPID du site, le chiffrement
 // des messages, les abonnements et leur envoi. Seulement holo serve, sur le PC (ring).
 #[cfg(not(target_arch = "wasm32"))]
