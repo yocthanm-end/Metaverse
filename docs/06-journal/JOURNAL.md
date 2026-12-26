@@ -30,7 +30,7 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
   - WebGL 2 refusait un choix entre entiers ; WebGPU lisait un « < » comme le début d'un type. Le premier donnait un écran noir, le second un écran blanc.
   - Une vue immobile dormait à l'arrivée des images : la chaise restait unie jusqu'au premier toucher.
 - Limites : le budget léger (300 Ko) n'est pas tenu, un téléphone modeste télécharge tout le fichier : à régler avec les paliers (étape 9). Pas vu sur un vrai téléphone, et `basis-universal`, comme `meshopt`, compile du C++ : à vérifier sous Windows. Refusés avec leur raison : une image déplacée par le modèle (`KHR_texture_transform`), deux façons de poser les images dans une matière.
-- Vérifié : 380 essais Rust ; l'essai Chrome des objets pleins compare les quatre formats entre eux et essaie une image abîmée ; la suite Chrome entière, en cours au moment de cet envoi.
+- Vérifié : 380 essais Rust ; l'essai Chrome des objets pleins compare les quatre formats entre eux et essaie une image abîmée ; la suite Chrome entière, 103 réussis.
 - Reste : l'étape 8, les niveaux de détail et le lointain.
 
 ---
