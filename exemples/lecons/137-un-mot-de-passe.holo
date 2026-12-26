@@ -43,7 +43,7 @@ Page(
     Hr(),
     Row(gap: 16px, align: between, children: [
       A("← Leçon 136 : se souvenir le temps d'une visite", to: "136-se-souvenir-le-temps-d-une-visite.holo"),
-      A("Leçon 139 : les données d'un autre site →", to: "139-les-donnees-d-un-autre-site.holo"),
+      A("Leçon 138 : une zone de dessin →", to: "138-une-zone-de-dessin.holo"),
     ]),
   ],
   rules: [
