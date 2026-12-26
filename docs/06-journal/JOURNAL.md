@@ -6,6 +6,24 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-26 — La première 3D : la profondeur, les conventions, une boule devant un cube (étapes 1 à 3 du plan)
+
+![Une boule dorée devant un cube vert, éclairés, sur un fond sombre](images/2026-12-26-premiere-3d.png)
+
+- Contexte : Yocthan a approuvé l'ordre de travail (« Oui, vas-y. Tu fais comme tu l'as dit ») après le résumé du plan : le web restant, puis la 3D, étapes 1 à 10, des captures aux étapes 3 et 6 sans lui demander d'essai.
+- Fait (branche `trois-d/premier-objet-plein`) :
+  - **Étape 1, la profondeur** : une étape de dessin des objets pleins, avec un tampon de profondeur, séparée de celle des points. Elle n'est fabriquée que si un objet est posé : un monde de points se dessine exactement comme avant.
+  - **Étape 2, les conventions** (`solid.rs`, du Rust pur) : 1 unité = 1 mètre, les axes de glTF, une caméra en perspective qui tourne autour de l'objet sans y entrer ni passer tête en bas, les couleurs calculées en lumière linéaire, puis « Khronos PBR Neutral » à la sortie. Cinq essais chiffrés, dont celui des matrices.
+  - **Étape 3, un premier objet plein** : `/mondes/big-bang.holo?solid=cube`, `sphere` ou `both`. On le tourne au doigt ou à la souris, on s'en approche en pinçant ou à la molette ; immobile, il ne se redessine plus. Aucun mot nouveau dans le langage (étape 11).
+- Vu sur le PC de Yocthan (Intel UHD, Chrome 159) : la même image en WebGPU et avec `?webgl` ; de dos, le cube cache la boule ([capture](images/2026-12-26-premiere-3d-de-dos.png)).
+- L'essai Chrome lit les couleurs de l'écran à des endroits calculés d'après la caméra. La boule est dessinée la première exprès : sans la profondeur, le cube la recouvrirait.
+- Erreurs commises :
+  - Le moteur se reposait avant d'avoir annoncé sa première image : deux captures sur quatre ne trouvaient pas ses mesures. Il l'annonce maintenant tout de suite.
+  - L'essai de la zone de dessin durait 384 secondes : un second onglet laissait le premier à l'arrière-plan, où Chrome retient les mouvements de souris. Il le remet devant.
+- Reste : l'étape 4, `holo prepare`, qui transforme un modèle glTF en `.holo3d` ; le modèle de la chaise (Poly Haven, CC0) est à télécharger.
+
+---
+
 ## 2026-12-26 — Le dessin réparé sur les appareils modestes, `keep` avec `holo serve`, et les trois fonctions en pause terminées
 
 - **La méthode de Yocthan, à partir d'aujourd'hui** : on code tout d'abord, on essaie quand il dit « test » (PC, Chrome, téléphone, une seule fois, avec la 3D) ; rien n'entre dans `main` avant. Le travail est une seule chaîne de branches, chacune posée sur la précédente. Les essais automatiques tournent sur les machines de GitHub, ce qui ne prend ni la batterie ni la connexion du PC.
