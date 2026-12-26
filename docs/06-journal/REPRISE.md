@@ -17,24 +17,22 @@ Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusion
 | 5 | `langage/zone-de-dessin` | `ADR-115`, leçon 138 | fini |
 | 6 | `langage/notifications` | `ADR-119`, leçon 142 | fini |
 | 7 | `trois-d/premier-objet-plein` | la 3D, étapes 1 à 3 | fini |
-| pas encore ouverte | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 7 : `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images | fini |
+| pas encore ouverte | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 9 : `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images ; le lointain en points et les paliers | suite Chrome entière en cours |
 
 Les PR 2 à 6 sont vertes. La PR 7 est rouge pour un seul essai, « comptes : QR local relu », sans lien avec la 3D et réussi cinq fois sur cinq dans le nuage : **à relancer**.
 
 ## La prochaine étape
 
-**L'étape 8 de [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md)** : les niveaux de détail et le lointain. Pas commencée.
+**L'étape 10 de [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md)** : les mesures, avec Yocthan et ses téléphones, quand il dira « test ». L'étape 11 (les mots du langage) est sa décision.
 
-- Yocthan a confirmé le ciel calculé (`sky.rs`). Les réparations se feront à son « test ».
-- La chaise a besoin de ses trois images (couleur, relief, `arm`), dans `textures/` à côté du glTF.
-- À l'étape 9 : ne télécharger qu'une partie du `.holo3d` sur un appareil modeste (728 Ko aujourd'hui, budget léger de 300).
-- À mesurer sur un téléphone : le calcul du ciel (0,11 s en natif dans le nuage), le décodage des images.
+- À mesurer : `/mondes/big-bang.holo?solid=chair&measures=1`, en WebGPU, puis avec `&webgl`. `&tier=high`, `normal` ou `light` fixe le palier.
+- À régler d'après ces mesures : les seuils du garde (`WINDOW`, `CALM`, dans `src/detail.rs`), qui sont des paris. `outils/mesures/duree.js` fait zoomer sans arrêt : il convient aussi à la chaise.
+- À mesurer aussi : le calcul du ciel (0,11 s en natif dans le nuage), le décodage des images, la mémoire de l'onglet par le câble.
 - WebGPU se vérifie dans le nuage : les réglages de Chrome sont dans le journal, à l'étape 7.
-- À l'étape 8, l'écart écrit dans le fichier est une estimation : le mesurer avant de choisir un niveau d'après lui.
-- Refaire la chaise : télécharger le glTF de Poly Haven avec ses images, puis `holo prepare Rockingchair_01_1k.gltf chaise.holo3d --rights "…"`.
+- Refaire la chaise : télécharger le glTF de Poly Haven avec ses images, puis `holo prepare Rockingchair_01_1k.gltf chaise.holo3d --rights "…"` ; puis la légère, avec `--pixels 512 --triangles 2000`, dans `chaise-legere.holo3d`. Les images du modèle vont dans `textures/`, à côté.
 - Au retour du PC : vérifier que `cargo build` passe sous Windows (`meshopt` et `basis-universal` compilent du C++).
 
-Ensuite : étapes 9 et 10, puis le paiement (#252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo`).
+Ensuite : le paiement (#252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo`).
 
 ## Les règles de Yocthan
 

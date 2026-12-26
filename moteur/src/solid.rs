@@ -71,6 +71,9 @@ pub fn look_at(eye: Vec3, target: Vec3) -> Mat4 {
 /// L'angle de vue vertical : celui d'un regard ordinaire, sans déformer un objet proche.
 pub const FOV: f32 = 0.7;
 
+/// Aussi loin que l'on recule, en rayons de l'objet.
+const FARTHEST: f32 = 400.0;
+
 /// Une caméra qui tourne autour d'un objet : le doigt ou la souris la font tourner, deux doigts ou la
 /// molette l'approchent. Elle ne traverse jamais l'objet et ne passe jamais tête en bas.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,10 +96,11 @@ impl Camera {
         self.yaw = (self.yaw + yaw).rem_euclid(TAU);
         self.pitch = (self.pitch + pitch).clamp(-FRAC_PI_2 + 0.02, FRAC_PI_2 - 0.02);
     }
-    /// `factor` au-dessus de 1 rapproche. De tout près, sans entrer dans l'objet, à vingt fois sa taille.
+    /// `factor` au-dessus de 1 rapproche. De tout près, sans entrer dans l'objet, jusqu'à
+    /// ce qu'il ne soit plus qu'un point (`detail::far`).
     pub fn approach(&mut self, factor: f32) {
         if factor.is_finite() && factor > 0.0 {
-            self.distance = (self.distance / factor).clamp(self.radius * 1.05, self.radius * 40.0);
+            self.distance = (self.distance / factor).clamp(self.radius * 1.05, self.radius * FARTHEST);
         }
     }
     pub fn eye(&self) -> Vec3 {
@@ -117,11 +121,29 @@ impl Camera {
         let height = (Camera::fov(aspect) / 2.0).tan();
         [forward, right.map(|c| c * height * aspect), up.map(|c| c * height)]
     }
+    /// Ce que mesure à l'écran le bout de l'objet le plus proche : la part de la demi-hauteur que prend
+    /// un mètre.
+    pub fn metre(&self, aspect: f32) -> f32 {
+        1.0 / ((self.distance - self.radius).max(self.radius * 0.05) * (Camera::fov(aspect) / 2.0).tan())
+    }
+    /// L'angle du plus petit cône qui contient l'objet, et la part de la demi-hauteur de l'écran que
+    /// couvre son rayon.
+    pub fn cone(&self, aspect: f32) -> (f32, f32) {
+        let half = (self.radius / self.distance).min(0.99).asin();
+        (half * 2.0, half.tan() / (Camera::fov(aspect) / 2.0).tan())
+    }
+    /// L'objet seul, dans une image carrée qu'il remplit : ce que montrent les points, de loin.
+    pub fn close_up(&self) -> Mat4 {
+        let (near, far) = self.depths();
+        multiply(&perspective(self.cone(1.0).0, 1.0, near, far), &look_at(self.eye(), self.target))
+    }
+    fn depths(&self) -> (f32, f32) {
+        ((self.distance - self.radius * 1.5).max(self.radius * 0.02), self.distance + self.radius * 1.5)
+    }
     /// La matrice qui mène du monde à l'écran. Les plans proche et lointain serrent l'objet : la
     /// profondeur garde ainsi toute sa finesse là où il est.
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
-        let near = (self.distance - self.radius * 1.5).max(self.radius * 0.02);
-        let far = self.distance + self.radius * 1.5;
+        let (near, far) = self.depths();
         multiply(&perspective(Camera::fov(aspect), aspect, near, far), &look_at(self.eye(), self.target))
     }
 }
@@ -359,11 +381,27 @@ mod tests {
         camera.approach(1e9);
         assert!(camera.distance >= camera.radius, "on n'entre pas dans l'objet");
         camera.approach(1e-9);
-        assert!(camera.distance <= camera.radius * 40.0);
+        assert!(camera.distance <= camera.radius * FARTHEST);
         camera.approach(f32::NAN);
         assert!(camera.distance.is_finite());
         camera.turn(0.0, 100.0);
         assert!(camera.pitch < FRAC_PI_2, "jamais tête en bas");
+    }
+
+    #[test]
+    fn the_far_image_lies_exactly_over_the_object() {
+        for aspect in [0.45, 1.8] {
+            let mut camera = Camera::around([2.0, 1.0, -3.0], 0.8);
+            camera.approach(0.1);
+            camera.turn(0.7, 0.2);
+            let (_, half) = camera.cone(aspect);
+            for place in [[2.3, 1.5, -3.2], [1.6, 0.6, -2.7]] {
+                let screen = project(&camera.view_projection(aspect), place).unwrap();
+                let small = project(&camera.close_up(), place).unwrap();
+                assert!(small[0].abs() <= 1.0 && small[1].abs() <= 1.0);
+                assert!((small[0] * half / aspect - screen[0]).abs() < 1e-4 && (small[1] * half - screen[1]).abs() < 1e-4, "{small:?} {screen:?}");
+            }
+        }
     }
 
     #[test]

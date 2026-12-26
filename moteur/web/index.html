@@ -15,7 +15,7 @@ nav a:focus-visible{outline:2px solid #fff;outline-offset:2px}</style>
 <nav aria-label="Ailleurs"><a href="/exemples/lecons/01-page.holo">Les leçons</a><a href="/stack">La pile</a></nav>
 <main><h1 class="hidden">Un monde fait de points</h1><canvas id="world" role="img" aria-label="Un monde fait de points lumineux : touche un point pour y entrer"></canvas></main>
 <script type="module">
-  import init, { start_engine, start_solid, start_model, place_images, pause } from "/pkg/holo_engine.js";
+  import init, { start_engine, start_solid, pause } from "/pkg/holo_engine.js";
   window.__holoPause = pause;
   const params = new URLSearchParams(location.search);
   window.__holoWithoutWebGPU = params.has("webgl"); // ?webgl : mesurer le mode de secours, WebGL 2
@@ -37,18 +37,19 @@ nav a:focus-visible{outline:2px solid #fff;outline-offset:2px}</style>
   try {
     await init();
     // ?solid=cube, sphere ou both : un objet plein d'essai, à la place du monde (PLAN-3D, étape 3).
-    // ?solid=chair : la chaise, lue dans son .holo3d ; &level=3 : un niveau de détail plus simple (étape 5).
+    // ?solid=chair : la chaise, lue dans son .holo3d. Pour essayer : &tier=light, normal ou high fixe la
+    // qualité ; &level=3, le niveau de détail ; &images=etc2, bc, astc, rgba ou none, les images (web/model.js).
     if (params.has("solid")) {
       document.title = "Essai 3D";
       document.querySelector("main h1").textContent = "Un objet en trois dimensions";
       document.getElementById("world").setAttribute("aria-label", "Un objet en trois dimensions : glisse pour le tourner, pince ou utilise la molette pour t'en approcher");
       if (params.get("solid") === "chair") {
-        const model = await fetch("/mondes/chaise.holo3d");
-        if (!model.ok) throw new Error(`la chaise ne se télécharge pas (${model.status})`);
-        // &images=etc2, bc, astc ou rgba : essayer un format, si la carte graphique le lit ; none : la couleur unie (étape 7).
-        const wanted = await start_model(document.getElementById("world"), new Uint8Array(await model.arrayBuffer()), Number(params.get("level") ?? 0), params.get("images") ?? undefined);
-        if (wanted && params.get("images") !== "none") (await import("/basis/images.js")).dress(wanted, place_images);
-      } else await start_solid(document.getElementById("world"), params.get("solid"));
+        const choice = (name) => params.get(name) ?? undefined;
+        await (await import("/model.js")).show(document.getElementById("world"), {
+          address: "/mondes/chaise.holo3d", light: "/mondes/chaise-legere.holo3d",
+          tier: choice("tier"), level: choice("level") && Number(choice("level")), images: choice("images"),
+        });
+      } else await start_solid(document.getElementById("world"), params.get("solid"), params.get("tier") ?? undefined);
     } else await start_engine(document.getElementById("world"), await (await fetch(file, { headers: { accept: "text/plain" } })).text(), Number(params.get("zoom") ?? 0));
   } catch (e) {
     const pre = document.querySelector("main").appendChild(document.createElement("pre"));

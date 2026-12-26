@@ -6,6 +6,38 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-26 — Le lointain et les paliers (étapes 8 et 9 du plan 3D)
+
+![La chaise qu'on éloigne : complète, simplifiée, en points de moins en moins nombreux, puis un seul point](images/2026-12-26-chaise-au-loin.png)
+
+(Chaque vue est agrandie : à l'écran, la chaise rapetisse.)
+
+- Contexte : « Oui, commence l'étape 8, puis passe à la 9 » (Yocthan). Même branche.
+- **Le lointain** (`src/detail.rs`, `src/far.wgsl`) :
+  - Le moteur montre le niveau le plus simple dont l'écart reste sous un pixel. Il ne revient au précédent qu'avec une marge : un doigt qui hésite ne fait rien clignoter. D'un niveau à l'autre, les pixels passent chacun leur tour, en un quart de seconde.
+  - Sous 140 pixels de haut, les points apparaissent sur la chaise, puis elle s'efface derrière eux. Quatre points deviennent un à mesure que l'on recule, jusqu'à un seul.
+  - Différence avec le plan : la petite image de l'objet ne repasse pas par `mosaic.rs`. La carte graphique la lit elle-même, sinon les points auraient une ou deux images de retard sur la main. La règle est la même : un point par carré.
+- **Les paliers** (`Guard`, dans `src/detail.rs`) : `light` en WebGL 2, `normal` en WebGPU, jamais le nom de l'appareil. Une lenteur de trois secondes baisse un réglage : la densité, puis les images, puis les formes. Vingt secondes fluides en remontent un ; après une montée de trop, l'attente double. Le moteur compte aussi la mémoire qu'il réserve.
+- **Un fichier pour les appareils modestes**, `chaise-legere.holo3d` : 172 Ko (budget 300) au lieu de 728. Si l'appareil suit bien, la page télécharge le complet, et l'échange se fait quand ses images sont prêtes. `holo prepare --pixels 512 --triangles 2000` l'écrit.
+- Le palier, ses changements, les triangles, les images et la mémoire comptée se lisent avec `?measures=1`, et dans `window.__holo`. Le plan disait `?values`, qui montre les valeurs d'une page : la chaise n'en a pas.
+- Mesuré :
+
+  | | |
+  |---|---|
+  | Écart des niveaux 1, 2, 3 (annoncé ; 99 % de la surface ; le pire) | 1,5 ; 1,0 ; 2,0 mm — 4,2 ; 3,7 ; 5,7 mm — 15,8 ; 13,0 ; 21,6 mm |
+  | Marche arrière, 138 petits pas | la différence d'une image à l'autre ne fait que diminuer : aucun saut |
+  | WebGPU et WebGL 2 | la même image de près ; de petites différences au bord des points |
+
+- Erreurs commises :
+  - Une fonction d'entrée du programme de dessin en appelait une autre : refusé par WebGPU comme par WebGL 2, page noire. Aucun essai Rust ne le voit.
+  - Les premiers points pâlissaient jusqu'à se perdre dans le ciel : un barreau couvre très peu de son carré.
+  - Une première capture « au milieu du passage » ne montrait aucun passage. Refaite en comptant les images.
+- Limites : les ombres n'existent pas encore, le garde ne les règle donc pas. Un écran bloqué à 30 images par seconde (économie d'énergie) perd un cran de densité. Les seuils du garde sont des paris, à régler à l'étape 10 sur de vrais téléphones.
+- Vérifié : 387 essais Rust ; trois essais Chrome de la 3D, dont un avec une fausse horloge (l'appareil suit, puis peine) ; contre-épreuve : un passage brutal aux points fait échouer l'essai du recul. La suite Chrome entière, en cours au moment de cet envoi.
+- Reste : l'étape 10, les mesures sur de vrais appareils, puis l'étape 11, les mots du langage.
+
+---
+
 ## 2026-12-26 — Les images de la chaise (étape 7 du plan 3D)
 
 ![La chaise avec ses veines, son usure et ses bagues claires, de loin et de près](images/2026-12-26-chaise-texturee.png)

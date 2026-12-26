@@ -4,12 +4,14 @@
 
 struct Frame {
     view_projection: mat4x4<f32>,
+    // w : la part de l'objet encore visible, quand il s'efface au loin.
     eye: vec4<f32>,
     // La direction vers le soleil ; w vaut 1 quand l'écran attend du sRGB déjà codé.
     sun: vec4<f32>,
     // w vaut 1 quand les images de l'objet sont prêtes ; avant, sa matière unie.
     sun_color: vec4<f32>,
-    // Le regard au milieu de l'écran, puis vers son bord droit et son bord haut.
+    // Le regard au milieu de l'écran, puis vers son bord droit et son bord haut. middle.w : où en est
+    // le passage d'un niveau de détail au suivant, de 0 à 1 ; right.w vaut 1 pour celui qui s'en va.
     middle: vec4<f32>,
     right: vec4<f32>,
     up: vec4<f32>,
@@ -103,7 +105,17 @@ fn vs_sky(@builtin(vertex_index) i: u32) -> Behind {
 // Flou, comme derrière un objet photographié de près : la couche d'une rugosité de 0,4.
 @fragment
 fn fs_sky(o: Behind) -> @location(0) vec4<f32> {
-    return shown(sky_layer(normalize(o.direction), 2));
+    return vec4<f32>(blurred(o), 1.0);
+}
+
+fn blurred(o: Behind) -> vec3<f32> {
+    return shown(sky_layer(normalize(o.direction), 2)).rgb;
+}
+
+// L'objet s'efface au loin : le même ciel, posé par-dessus lui.
+@fragment
+fn fs_veil(o: Behind) -> @location(0) vec4<f32> {
+    return vec4<f32>(blurred(o), 1.0 - frame.eye.w);
 }
 
 fn shown(light: vec3<f32>) -> vec4<f32> {
@@ -128,8 +140,22 @@ fn embossed(o: Output, relief: vec2<f32>) -> vec3<f32> {
     return normalize((t * relief.x - b * relief.y) * scale + n * height);
 }
 
+// D'un niveau de détail au suivant : chaque pixel passe à son tour, selon un semis régulier (Jimenez,
+// 2014). Les deux niveaux se partagent les pixels : ni trou, ni transparence à trier.
+@fragment
+fn fs_passing(o: Output) -> @location(0) vec4<f32> {
+    let color = lit(o);
+    let turn = fract(52.9829189 * fract(dot(floor(o.clip.xy), vec2<f32>(0.06711056, 0.00583715))));
+    if ((turn < frame.middle.w) == (frame.right.w > 0.5)) { discard; }
+    return color;
+}
+
 @fragment
 fn fs(o: Output) -> @location(0) vec4<f32> {
+    return lit(o);
+}
+
+fn lit(o: Output) -> vec4<f32> {
     // Les parenthèses comptent : sans elles, WebGPU lit « < » comme le début d'un type.
     let has = select(vec3<bool>(false), (o.images.xyz < vec3<u32>(255u)), frame.sun_color.w > 0.5);
     // Lues même quand elles ne servent pas : une image ne se lit pas derrière une condition.

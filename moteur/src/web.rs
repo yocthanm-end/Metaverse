@@ -9,24 +9,82 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlCanvasElement, PointerEvent, WheelEvent};
 
+use crate::detail::{self, Guard, Shape};
 use crate::mosaic::Mosaic;
 use crate::navigation::Navigation;
-use crate::renderer::Renderer;
+use crate::renderer::{Look, Renderer};
 
 /// Au-delà, les pixels coûtent cher sur un téléphone pour un gain invisible.
 const DENSITY_MAX: f64 = 2.0;
+
+/// Un objet plein : la caméra qui tourne autour de lui, et ce qu'on en montre.
+struct View {
+    camera: crate::solid::Camera,
+    shapes: Vec<Shape>,
+    level: usize,
+    /// Le niveau qui s'en va, et où en est le passage, de 0 à 1.
+    leaving: Option<(usize, f32)>,
+    /// Le niveau imposé, pour un essai.
+    fixed: Option<usize>,
+    guard: Guard,
+    /// Faux quand l'adresse impose un réglage : le garde ne règle plus rien.
+    free: bool,
+    /// Les niveaux de l'objet qui attend ses images pour prendre la place de celui-ci.
+    next: Option<Vec<Shape>>,
+    images: Option<Pictures>,
+}
+
+/// Les images de l'objet, telles que le décodeur doit les rendre : leur format, leur côté dans le
+/// fichier, leur nombre par sorte, et combien des plus grandes tailles on laisse de côté.
+#[derive(Clone, Copy)]
+struct Pictures {
+    format: &'static str,
+    side: u32,
+    counts: [u32; 3],
+    skip: u32,
+}
+
+/// D'un niveau de détail au suivant, en secondes.
+const PASSAGE: f32 = 0.25;
+
+impl View {
+    /// Le niveau à montrer d'ici.
+    fn wanted(&self, aspect: f32, height: f32, now: Option<usize>) -> usize {
+        self.fixed.unwrap_or_else(|| detail::level(&self.shapes, self.camera.metre(aspect) * height / 2.0, self.guard.settings().triangles, now))
+    }
+    /// Change de niveau s'il le faut, et fait avancer le passage en cours.
+    fn advance(&mut self, dt: f32, aspect: f32, height: f32) {
+        if let Some((from, progress)) = self.leaving {
+            self.leaving = Some((from, progress + dt / PASSAGE)).filter(|(_, progress)| *progress < 1.0);
+        } else {
+            let wanted = self.wanted(aspect, height, Some(self.level));
+            if wanted != self.level {
+                self.leaving = Some((std::mem::replace(&mut self.level, wanted), 0.0));
+            }
+        }
+    }
+    /// L'objet qui attendait est posé : on passe de l'un à l'autre en douceur.
+    fn exchange(&mut self, aspect: f32, height: f32) {
+        if let Some(shapes) = self.next.take() {
+            self.shapes = shapes;
+            self.leaving = Some((self.level, 0.0));
+            self.level = self.wanted(aspect, height, None);
+        }
+    }
+    /// Combien des plus grandes tailles des images laisser de côté, à ce palier.
+    fn skip(&self, side: u32) -> u32 {
+        side.ilog2().saturating_sub(self.guard.settings().images.ilog2())
+    }
+}
 
 struct State {
     nav: Navigation,
     /// Quand elle est là, c'est elle qu'on affiche et qu'on manipule, à la place du monde.
     mosaic: Option<Mosaic>,
-    /// Un objet plein d'essai (PLAN-3D, étape 3) : la caméra qui tourne autour de lui.
-    solid: Option<crate::solid::Camera>,
+    solid: Option<View>,
     /// La vue de la mosaïque ou de l'objet à la dernière image, et depuis combien d'images elle n'a pas
     /// bougé : une vue immobile n'est pas redessinée.
     last_view: Option<[f64; 7]>,
-    /// Les images de l'objet, attendues du décodeur : leur format, leur côté, leur nombre par sorte.
-    awaited: Option<(&'static str, u32, [u32; 3])>,
     still_ones: u8,
     renderer: Renderer,
     canvas: HtmlCanvasElement,
@@ -38,6 +96,7 @@ struct State {
     images: u32,
     worst_ms: f64,
     last_report: f64,
+    last_fps: f64,
     nb_points: usize,
 }
 
@@ -53,38 +112,75 @@ pub async fn start_engine(canvas: HtmlCanvasElement, source: &str, zoom_initial:
 /// Un objet plein d'essai, à la place du monde (PLAN-3D, étape 3) : `cube`, `sphere` ou `both`.
 /// Ouvert par l'adresse `?solid=cube` ; aucun mot du langage n'en dépend.
 #[wasm_bindgen]
-pub async fn start_solid(canvas: HtmlCanvasElement, shape: &str) -> Result<(), JsValue> {
+pub async fn start_solid(canvas: HtmlCanvasElement, shape: &str, tier: Option<String>) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     let mesh = crate::solid::trial(shape).ok_or_else(|| JsValue::from_str("forme d'essai inconnue : cube, sphere, both, materials ou chair"))?;
-    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(mesh)).await
+    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(Solid { shapes: vec![Shape { triangles: mesh.triangles(), error: 0.0 }], mesh, tier, level: None, free: true })).await
 }
 
-/// Un objet préparé, lu dans un fichier `.holo3d` (PLAN-3D, étape 5). `level` : son niveau de détail,
-/// 0 pour l'objet complet. Le fichier est vérifié en entier avant d'arriver à la carte graphique.
+/// Ce qu'il faut pour poser un objet plein : sa surface, ses niveaux, et ce que l'adresse impose.
+struct Solid {
+    mesh: crate::solid::Mesh,
+    shapes: Vec<Shape>,
+    tier: Option<String>,
+    level: Option<usize>,
+    free: bool,
+}
+
+/// Un objet préparé, lu dans un fichier `.holo3d` (PLAN-3D, étape 5). Le fichier est vérifié en entier
+/// avant d'arriver à la carte graphique. `tier`, `level` et `format` imposent le palier, le niveau de
+/// détail et le format des images ; sinon, le moteur les choisit, et les change selon l'appareil.
 ///
 /// L'objet se voit tout de suite, dans sa couleur unie. Rend, s'il a des images, ce qu'il faut au
-/// décodeur (`web/basis/images.js`), qui les rendra à `place_images` ; `format` impose le leur.
+/// décodeur (`web/basis/images.js`), qui les rendra à `place_images`.
 #[wasm_bindgen]
-pub async fn start_model(canvas: HtmlCanvasElement, bytes: &[u8], level: usize, format: Option<String>) -> Result<JsValue, JsValue> {
+pub async fn start_model(canvas: HtmlCanvasElement, bytes: &[u8], tier: Option<String>, level: Option<usize>, format: Option<String>) -> Result<JsValue, JsValue> {
     console_error_panic_hook::set_once();
     let model = crate::holo3d::Model::read(bytes).map_err(|e| JsValue::from_str(&e))?;
-    let mesh = model.mesh(level).ok_or_else(|| JsValue::from_str(&format!("pas de niveau {level} : cet objet en a {}, à partir de 0", model.levels.len())))?;
+    let (mesh, shapes) = model.shapes();
+    if let Some(level) = level.filter(|level| *level >= shapes.len()) {
+        return Err(JsValue::from_str(&format!("pas de niveau {level} : cet objet en a {}, à partir de 0", shapes.len())));
+    }
     // Le reste du fichier ne reste pas en mémoire à côté de l'objet.
     let images = model.images;
-    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(mesh)).await?;
-    let Some(images) = images else { return Ok(JsValue::NULL) };
-    // Un objet simplifié est loin, ou sur un appareil modeste : la moitié du côté suffit (ADR-049).
-    let skip = u32::from(level >= 2 && images.side > 4);
-    let format = STATE.with(|e| {
-        let state = e.borrow();
-        let mut state = state.as_ref()?.borrow_mut();
-        let format = state.renderer.image_format(format.as_deref());
-        state.awaited = Some((format, images.side >> skip, [0, 1, 2].map(|kind| images.files[kind].len() as u32)));
-        Some(format)
-    });
+    let free = tier.is_none() && level.is_none() && format.is_none();
+    let tier = tier.or_else(|| (!free).then(|| "high".into()));
+    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(Solid { mesh, shapes, tier, level, free })).await?;
+    with_view(|view, renderer, _| expect_images(view, renderer, images, format))
+}
+
+/// Le même objet, plus riche ou plus léger, pour un appareil qui a changé de palier : il prendra la
+/// place de l'autre quand ses images seront prêtes. Rend ce qu'il faut au décodeur.
+#[wasm_bindgen]
+pub fn place_model(bytes: &[u8]) -> Result<JsValue, JsValue> {
+    let model = crate::holo3d::Model::read(bytes).map_err(|e| JsValue::from_str(&e))?;
+    let (mesh, shapes) = model.shapes();
+    let wanted = with_view(|view, renderer, height| {
+        renderer.place_solid(&mesh, &shapes);
+        view.next = Some(shapes);
+        let wanted = expect_images(view, renderer, model.images, None)?;
+        if wanted.is_null() {
+            renderer.place_next();
+            view.exchange(renderer.aspect(), height);
+        }
+        Ok(wanted)
+    })?;
+    wake()?;
+    Ok(wanted)
+}
+
+/// Note les images que l'objet attend, et prépare ce qu'il faut au décodeur ; rien s'il n'en a pas.
+fn expect_images(view: &mut View, renderer: &Renderer, images: Option<crate::holo3d::Images>, format: Option<String>) -> Result<JsValue, JsValue> {
+    let Some(images) = images else {
+        view.images = None;
+        return Ok(JsValue::NULL);
+    };
+    let format = renderer.image_format(format.as_deref());
+    let skip = view.skip(images.side);
+    view.images = Some(Pictures { format, side: images.side, counts: [0, 1, 2].map(|kind| images.files[kind].len() as u32), skip });
     let wanted = js_sys::Object::new();
     let set = |key: &str, value: JsValue| js_sys::Reflect::set(&wanted, &JsValue::from_str(key), &value);
-    set("format", JsValue::from_str(format.unwrap_or("rgba")))?;
+    set("format", JsValue::from_str(format))?;
     set("side", JsValue::from(images.side))?;
     set("skip", JsValue::from(skip))?;
     let kinds = images.files.iter().map(|files| files.iter().map(|file| js_sys::Uint8Array::from(&file[..])).collect::<js_sys::Array>()).collect::<js_sys::Array>();
@@ -92,21 +188,56 @@ pub async fn start_model(canvas: HtmlCanvasElement, bytes: &[u8], level: usize, 
     Ok(wanted.into())
 }
 
+/// Les images que l'objet attend de nouveau, après un changement de palier : combien des plus grandes
+/// tailles laisser de côté. Rien si celles qu'il porte conviennent.
+#[wasm_bindgen]
+pub fn await_images() -> Result<Option<u32>, JsValue> {
+    with_view(|view, _, _| {
+        let waiting = view.next.is_some();
+        let side = view.images.map(|images| images.side);
+        let skip = side.map(|side| view.skip(side));
+        Ok(view.images.as_mut().zip(skip).filter(|(images, skip)| waiting || images.skip != *skip).map(|(images, skip)| {
+            images.skip = skip;
+            skip
+        }))
+    })
+}
+
 /// Les images de l'objet, décodées pour cette carte graphique : couleur, relief, surface. Rend ce
 /// qu'elles pèsent dans sa mémoire, en octets.
 #[wasm_bindgen]
 pub fn place_images(color: &[u8], relief: &[u8], surface: &[u8]) -> Result<f64, JsValue> {
-    STATE.with(|e| {
-        let state = e.borrow();
-        let mut state = state.as_ref().ok_or_else(|| JsValue::from_str("pas d'objet à couvrir"))?.borrow_mut();
-        let (format, side, counts) = state.awaited.take().ok_or_else(|| JsValue::from_str("aucune image n'est attendue"))?;
-        state.renderer.place_images(format, side, [(counts[0], color), (counts[1], relief), (counts[2], surface)]).map_err(|e| JsValue::from_str(&e))?;
+    let weight = with_state(|state| {
+        let height = state.canvas.height() as f32;
+        let view = state.solid.as_mut().ok_or_else(|| JsValue::from_str("pas d'objet à couvrir"))?;
+        let Pictures { format, side, counts, skip } = view.images.ok_or_else(|| JsValue::from_str("aucune image n'est attendue"))?;
+        state.renderer.place_images(format, side >> skip, [(counts[0], color), (counts[1], relief), (counts[2], surface)]).map_err(|e| JsValue::from_str(&e))?;
+        view.exchange(state.renderer.aspect(), height);
         // L'objet immobile se redessine, avec ses images.
         state.last_view = None;
-        Ok::<(), JsValue>(())
+        Ok((color.len() + relief.len() + surface.len()) as f64)
     })?;
     wake()?;
-    Ok((color.len() + relief.len() + surface.len()) as f64)
+    Ok(weight)
+}
+
+/// Appelle `listener` avec les nouveaux réglages (`tier`, `density`, `images`, `triangles`) quand le
+/// garde des paliers en change un : la page prépare alors ce qui manque à l'objet.
+#[wasm_bindgen]
+pub fn on_settings(listener: js_sys::Function) {
+    SETTINGS.with(|s| *s.borrow_mut() = Some(listener));
+}
+
+fn with_state<T>(f: impl FnOnce(&mut State) -> Result<T, JsValue>) -> Result<T, JsValue> {
+    STATE.with(|e| f(&mut e.borrow().as_ref().ok_or_else(|| JsValue::from_str("le moteur n'est pas encore démarré"))?.borrow_mut()))
+}
+
+/// L'objet affiché, avec la carte graphique et la hauteur de la zone de dessin, en pixels.
+fn with_view<T>(f: impl FnOnce(&mut View, &mut Renderer, f32) -> Result<T, JsValue>) -> Result<T, JsValue> {
+    with_state(|state| {
+        let height = state.canvas.height() as f32;
+        f(state.solid.as_mut().ok_or_else(|| JsValue::from_str("pas d'objet plein sur cette page"))?, &mut state.renderer, height)
+    })
 }
 
 /// Le monde n'est pas affiché sous une mosaïque ou un objet plein ; il lui faut pourtant un point.
@@ -235,20 +366,24 @@ fn view_size(canvas: &HtmlCanvasElement) -> (f64, f64) {
     (f64::from(canvas.client_width()).max(1.0), f64::from(canvas.client_height()).max(1.0))
 }
 
-async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosaic>, solid: Option<crate::solid::Mesh>) -> Result<(), JsValue> {
-    adjust_size(&canvas);
+async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosaic>, solid: Option<Solid>) -> Result<(), JsValue> {
+    adjust_size(&canvas, DENSITY_MAX);
     let (mut renderer, canvas) = Renderer::new_one(canvas).await?;
-    let solid = solid.map(|mesh| {
-        renderer.place_solid(&mesh);
+    let solid = solid.map(|Solid { mesh, shapes, tier, level, free }| {
+        // Le palier de départ dépend de ce que l'appareil sait faire, jamais de son nom (ADR-049, § 5).
+        let tier = tier.unwrap_or_else(|| if renderer.backend == "WebGPU" { "normal" } else { "light" }.into());
+        let guard = Guard::new(&tier).ok_or_else(|| JsValue::from_str("palier inconnu : high, normal ou light"))?;
+        renderer.place_solid(&mesh, &shapes);
         let (center, radius) = mesh.sphere();
-        crate::solid::Camera::around(center, radius)
-    });
+        let mut view = View { camera: crate::solid::Camera::around(center, radius), shapes, level: 0, leaving: None, fixed: level, guard, free, next: None, images: None };
+        view.level = view.wanted(renderer.aspect(), canvas.height() as f32, None);
+        Ok::<View, JsValue>(view)
+    }).transpose()?;
     let state = Rc::new(RefCell::new(State {
         nav,
         mosaic,
         solid,
         last_view: None,
-        awaited: None,
         still_ones: 0,
         renderer,
         canvas: canvas.clone(),
@@ -259,6 +394,7 @@ async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosai
         images: 0,
         worst_ms: 0.0,
         last_report: 0.0,
+        last_fps: 0.0,
         nb_points: 0,
     }));
     wire(&canvas, &state)?;
@@ -300,8 +436,8 @@ pub fn surface() -> Vec<f32> {
 }
 
 
-fn adjust_size(canvas: &HtmlCanvasElement) -> bool {
-    let density = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0).min(DENSITY_MAX);
+fn adjust_size(canvas: &HtmlCanvasElement, most: f64) -> bool {
+    let density = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0).min(most);
     let width = (f64::from(canvas.client_width()) * density).round().max(1.0) as u32;
     let height = (f64::from(canvas.client_height()) * density).round().max(1.0) as u32;
     if canvas.width() != width || canvas.height() != height {
@@ -351,7 +487,7 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
                 let d_after = ((new_one.0 - other.0).powi(2) + (new_one.1 - other.1).powi(2)).sqrt().max(1.0);
                 let (view_w, view_h) = view_size(&state.canvas);
                 let state = &mut *state;
-                if let Some(camera) = state.solid.as_mut() {
+                if let Some(View { camera, .. }) = state.solid.as_mut() {
                     camera.approach(d_after / d_before);
                 } else { match state.mosaic.as_mut() {
                     // Le milieu des deux doigts reste sur le même point de l'image.
@@ -360,7 +496,7 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
                 } }
             } else {
                 let state = &mut *state;
-                if let Some(camera) = state.solid.as_mut() {
+                if let Some(View { camera, .. }) = state.solid.as_mut() {
                     // L'objet suit le doigt : la hauteur de l'écran lui fait faire un demi-tour.
                     let half_turn = std::f32::consts::PI / height;
                     camera.turn(-(new_one.0 - old.0) * half_turn, (new_one.1 - old.1) * half_turn);
@@ -415,7 +551,7 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
         let mut state = e.borrow_mut();
         let (view_w, view_h) = view_size(&state.canvas);
         let state = &mut *state;
-        if let Some(camera) = state.solid.as_mut() {
+        if let Some(View { camera, .. }) = state.solid.as_mut() {
             camera.approach(2f32.powf(-(ev.delta_y() as f32) * 0.0018));
             return;
         }
@@ -453,6 +589,8 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
 thread_local! {
     /// La boucle d'affichage, gardée ici pour pouvoir la relancer après une pause.
     static LOOP: RefCell<Option<Closure<dyn FnMut(f64)>>> = const { RefCell::new(None) };
+    /// La page, prévenue quand le garde des paliers change un réglage.
+    static SETTINGS: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
     static PAUSED: Cell<bool> = const { Cell::new(false) };
     /// Vrai quand la boucle s'est arrêtée d'elle-même parce que rien ne bougeait.
     static AT_REST: Cell<bool> = const { Cell::new(false) };
@@ -547,9 +685,14 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     let mut e = state.borrow_mut();
     let dt = if e.last_t > 0.0 { ((t - e.last_t) / 1000.0).min(0.1) as f32 } else { 0.0 };
     let frame_duration = if e.last_t > 0.0 { t - e.last_t } else { 0.0 };
+    if e.last_t == 0.0 && e.first_frame_ms.is_some() {
+        // Après un repos, les mesures repartent : il n'est pas une image lente.
+        (e.last_report, e.images, e.worst_ms) = (t, 0, 0.0);
+    }
     e.last_t = t;
 
-    let resized = adjust_size(&e.canvas);
+    let density = e.solid.as_ref().map_or(DENSITY_MAX, |view| view.guard.settings().density);
+    let resized = adjust_size(&e.canvas, density);
     if resized {
         let (l, h) = (e.canvas.width(), e.canvas.height());
         e.renderer.resize(l, h);
@@ -558,14 +701,24 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     // redessine plus. (Un monde, lui, vit : ses points pulsent.)
     // Un objet plein non plus : sa lumière ne bouge pas.
     let (view_w, view_h) = view_size(&e.canvas);
+    let (aspect, height) = (e.renderer.aspect(), e.canvas.height() as f32);
+    if let Some(view) = e.solid.as_mut() {
+        view.advance(dt, aspect, height);
+    }
     let view = match (&e.solid, &e.mosaic) {
-        (Some(c), _) => Some([f64::from(c.yaw), f64::from(c.pitch), f64::from(c.distance), 0.0, 0.0, view_w, view_h]),
+        (Some(View { camera: c, level, leaving, .. }), _) => {
+            let passage = leaving.map_or(1.0, |(_, progress)| f64::from(progress));
+            Some([f64::from(c.yaw), f64::from(c.pitch), f64::from(c.distance), *level as f64, passage, view_w, view_h])
+        }
         (None, Some(m)) => Some([m.cx, m.cy, m.scale, m.yaw, m.pitch, view_w, view_h]),
         (None, None) => None,
     };
     if view.is_some() && view == e.last_view && !resized {
         e.still_ones = e.still_ones.saturating_add(1);
         if e.still_ones > 3 {
+            // Le dernier état, tel qu'il reste à l'écran.
+            publish(&e, e.last_fps)?;
+            e.last_t = 0.0;
             return Ok(false);
         }
     } else {
@@ -574,14 +727,20 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     e.last_view = view;
     IMAGES.with(|i| i.set(i.get().wrapping_add(1)));
     e.nav.advance_time(dt);
-    let aspect = e.renderer.aspect();
     let sprites = match (&e.solid, &e.mosaic) {
         (Some(_), _) => Vec::new(),
         (None, Some(m)) => m.sprites(view_w, view_h),
         (None, None) => e.nav.sprites(aspect),
     };
-    let camera = e.solid;
-    e.nb_points = e.renderer.draw(&sprites, camera.as_ref(), (t / 1000.0) as f32)?;
+    let state = &mut *e;
+    let look = state.solid.as_ref().map(|view| {
+        let size = view.camera.cone(aspect).1 * view_h as f32;
+        (&view.camera, Look { level: view.level, leaving: view.leaving, far: detail::far(size), half_height: view_h as f32 / 2.0 })
+    });
+    state.nb_points = state.renderer.draw(&sprites, look.as_ref().map(|(camera, look)| (*camera, look)), (t / 1000.0) as f32)?;
+    // Le garde des paliers juge les images qui se suivent, pendant un mouvement.
+    let memory = state.renderer.memory() + wasm_memory();
+    let changed = state.solid.as_mut().is_some_and(|view| view.free && view.guard.frame(frame_duration as f32, memory));
 
     // La première image s'annonce tout de suite : une vue immobile se repose aussitôt après.
     let first = e.first_frame_ms.is_none();
@@ -593,12 +752,32 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     if first || t - e.last_report >= 500.0 {
         let seconds = ((t - e.last_report) / 1000.0).max(0.001);
         let fps = f64::from(e.images) / seconds;
+        e.last_fps = fps;
         publish(&e, fps)?;
         e.images = 0;
         e.worst_ms = 0.0;
         e.last_report = t;
     }
+    if changed {
+        let settings = e.solid.as_ref().map(|view| (view.guard.tier(), view.guard.settings()));
+        publish(&e, e.last_fps)?;
+        // La page peut rappeler le moteur aussitôt : il ne doit plus être occupé.
+        drop(e);
+        if let (Some(listener), Some((tier, settings))) = (SETTINGS.with(|s| s.borrow().clone()), settings) {
+            let o = js_sys::Object::new();
+            for (key, value) in [("tier", JsValue::from_str(tier)), ("density", settings.density.into()), ("images", settings.images.into()), ("triangles", (settings.triangles as u32).into())] {
+                js_sys::Reflect::set(&o, &JsValue::from_str(key), &value)?;
+            }
+            listener.call1(&JsValue::NULL, &o)?;
+        }
+    }
     Ok(true)
+}
+
+/// Ce que le moteur occupe dans la mémoire de l'onglet, en octets.
+fn wasm_memory() -> u64 {
+    let memory: js_sys::WebAssembly::Memory = wasm_bindgen::memory().unchecked_into();
+    u64::from(memory.buffer().unchecked_into::<js_sys::ArrayBuffer>().byte_length())
 }
 
 /// Écrit les mesures dans `window.__holo`, que la page affiche et copie.
@@ -614,7 +793,18 @@ fn publish(e: &State, fps: f64) -> Result<(), JsValue> {
     place("path", JsValue::from_str(&e.nav.path()))?;
     place("seed", JsValue::from_str(&e.nav.current_seed().to_string()))?;
     place("drawn_points", JsValue::from_f64(e.nb_points as f64))?;
-    place("triangles", JsValue::from_f64(f64::from(e.renderer.triangles())))?;
+    let view = e.solid.as_ref();
+    place("triangles", JsValue::from_f64(view.map_or(0, |view| view.shapes[view.level].triangles) as f64))?;
+    if let Some(view) = view {
+        // Le niveau de détail, et le palier : ce que le moteur a réglé pour cet appareil.
+        place("level", JsValue::from_f64(view.level as f64))?;
+        place("tier", JsValue::from_str(view.guard.tier()))?;
+        place("tier_step", JsValue::from_f64(f64::from(view.guard.step())))?;
+        place("tier_changes", JsValue::from_f64(f64::from(view.guard.changes)))?;
+        place("density", JsValue::from_f64(view.guard.settings().density))?;
+        place("images_side", JsValue::from_f64(view.images.map_or(0.0, |images| f64::from(images.side >> images.skip))))?;
+        place("memory_mb", JsValue::from_f64(((e.renderer.memory() + wasm_memory()) as f64 / 1048576.0).round()))?;
+    }
     place("zoom", JsValue::from_f64((f64::from(e.nav.zoom) * 100.0).round() / 100.0))?;
     place("width", JsValue::from_f64(f64::from(e.canvas.width())))?;
     place("height", JsValue::from_f64(f64::from(e.canvas.height())))?;

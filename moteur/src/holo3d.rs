@@ -26,6 +26,7 @@
 //! **Les niveaux partagent leurs sommets**, ceux du plus simple rangés les premiers : un appareil
 //! modeste n'envoie à sa carte graphique que le début de la liste.
 
+use crate::detail::Shape;
 use crate::solid::{Material, Mesh, Paint, Vec3, Vertex, NO_IMAGE};
 
 const MAGIC: &[u8; 8] = b"HOLO3D\r\n";
@@ -137,6 +138,29 @@ pub struct Model {
 }
 
 impl Model {
+    /// Tous les niveaux dans une seule surface, leurs triangles à la suite, du plus fin au plus simple.
+    pub fn shapes(&self) -> (Mesh, Vec<Shape>) {
+        let shape = |level: &Level| Shape { triangles: level.indices.len() / 3, error: level.error };
+        // Le niveau le plus fin a besoin de tous les sommets.
+        let mut whole = self.mesh(0).unwrap_or_default();
+        whole.indices.extend(self.levels.iter().skip(1).flat_map(|level| &level.indices));
+        (whole, self.levels.iter().map(shape).collect())
+    }
+
+    /// Le même objet, sans les niveaux de plus de `triangles` triangles : le plus simple reste
+    /// toujours. Les sommets et les places dont plus personne ne se sert s'en vont avec eux.
+    pub fn lighter(mut self, triangles: usize) -> Model {
+        let first = self.levels.iter().position(|level| level.indices.len() / 3 <= triangles).unwrap_or(self.levels.len().saturating_sub(1));
+        self.levels.drain(..first);
+        let vertices = self.levels.first().map_or(0, |level| level.vertices);
+        self.vertices.truncate(vertices);
+        self.matter.truncate(vertices);
+        if let Some(images) = &mut self.images {
+            images.places.truncate(vertices);
+        }
+        self
+    }
+
     /// Un niveau, prêt à dessiner.
     pub fn mesh(&self, level: usize) -> Option<Mesh> {
         let level = self.levels.get(level)?;
@@ -536,6 +560,18 @@ mod tests {
         assert_eq!(triangles[0], 11_866);
         assert!((5_000..=7_000).contains(&triangles[1]) && triangles.iter().any(|t| (1_400..=2_000).contains(t)), "{triangles:?}");
         assert!((0.9..1.2).contains(&chair.frame.side), "une chaise fait un mètre : {}", chair.frame.side);
+        // Le même objet pour un appareil modeste : le palier léger, sur la même forme et dans le même cube.
+        let bytes = include_bytes!("../mondes/chaise-legere.holo3d");
+        assert!(bytes.len() < 300 * 1024);
+        let light = Model::read(bytes).unwrap();
+        let last = chair.levels.last().unwrap();
+        assert_eq!((light.levels.len(), &light.levels[0], light.frame, &light.rights), (1, last, chair.frame, &chair.rights));
+        assert_eq!(light.vertices, chair.vertices[..last.vertices]);
+        assert_eq!(light.images.unwrap().side, 512);
+        // Tous les niveaux dans une seule surface : chacun y retrouve ses triangles.
+        let (whole, shapes) = chair.shapes();
+        assert_eq!(whole.triangles(), shapes.iter().map(|s| s.triangles).sum::<usize>());
+        assert!(whole.indices.ends_with(&last.indices));
     }
 
     #[test]

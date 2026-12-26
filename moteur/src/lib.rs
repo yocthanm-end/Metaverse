@@ -63,6 +63,8 @@ pub mod shared;
 pub mod sketch;
 /// Les objets pleins (ADR-049) : la caméra, les formes, les couleurs.
 pub mod solid;
+/// Ce qu'un objet montre selon sa distance et selon l'appareil (PLAN-3D, étapes 8 et 9).
+pub mod detail;
 /// Le ciel qui éclaire les objets pleins : une image calculée (ADR-049).
 pub mod sky;
 /// Le fichier d'un objet 3D préparé, `.holo3d` (ADR-049) : écrit et relu, tout vérifié.

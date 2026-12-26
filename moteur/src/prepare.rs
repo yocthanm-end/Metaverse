@@ -193,15 +193,17 @@ fn pictures(matters: &[Matter], pixels: u32) -> Result<Option<Pictures>, String>
     Ok(Some((side, files, worn)))
 }
 
-/// La commande : `holo prepare modele.gltf [sortie.holo3d] [--rights "…"] [--pixels 1024]`. Rend ce qu'elle a fait.
+/// La commande : `holo prepare modele.gltf [sortie.holo3d] [--rights "…"] [--pixels 1024] [--triangles 2000]`.
+/// Rend ce qu'elle a fait. `--triangles` : ne garder que les niveaux qui en ont au plus autant.
 pub fn command(arguments: &[String]) -> Result<String, String> {
-    const USAGE: &str = "usage : holo prepare modele.gltf [sortie.holo3d] [--rights \"Auteur, source, licence\"] [--pixels 1024]";
-    let (mut files, mut rights, mut pixels) = (Vec::new(), None, 1024);
+    const USAGE: &str = "usage : holo prepare modele.gltf [sortie.holo3d] [--rights \"Auteur, source, licence\"] [--pixels 1024] [--triangles 2000]";
+    let (mut files, mut rights, mut pixels, mut triangles) = (Vec::new(), None, 1024, usize::MAX);
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
         match argument.as_str() {
             "--rights" => rights = Some(rest.next().ok_or(USAGE)?.as_str()),
             "--pixels" => pixels = rest.next().and_then(|n| n.parse().ok()).filter(|n| (4..=crate::holo3d::MAX_IMAGE_SIDE).contains(n)).ok_or(USAGE)?,
+            "--triangles" => triangles = rest.next().and_then(|n| n.parse().ok()).filter(|n| *n > 0).ok_or(USAGE)?,
             option if option.starts_with('-') => return Err(USAGE.into()),
             file => files.push(Path::new(file)),
         }
@@ -215,6 +217,7 @@ pub fn command(arguments: &[String]) -> Result<String, String> {
         return Err(format!("{} : le fichier écrit finit par .holo3d", output.display()));
     }
     let (model, notes) = prepare(file, rights, pixels)?;
+    let model = model.lighter(triangles);
     let bytes = model.write();
     // Ce qui est écrit se relit, par la lecture du moteur : jamais un fichier qu'il refuserait.
     if Model::read(&bytes)? != model {

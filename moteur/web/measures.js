@@ -88,6 +88,8 @@ function report() {
     seed: h.seed,
     drawn_points: h.drawn_points,
     zoom: h.zoom,
+    // Un objet 3D : le palier choisi, ses changements, et ce qu'il règle.
+    ...(h.tier && { tier: h.tier, tier_step: h.tier_step, tier_changes: h.tier_changes, density: h.density, triangles: h.triangles, level: h.level, images_side: h.images_side, engine_memory_mb: h.memory_mb }),
     renderer: h.width ? `${h.width}x${h.height}` : undefined,
     battery,
   };
@@ -102,6 +104,7 @@ function display() {
     `première image ${r.first_frame_ms ?? "?"} ms   mémoire JS ${r.js_memory_mb ?? "n/d"} Mo`,
     `${r.path ?? ""}  profondeur ${r.depth ?? "?"}  zoom ${r.zoom ?? "?"}`,
     `${r.drawn_points ?? "?"} points  rendu ${r.renderer ?? "?"}` + (r.battery ? `  batterie ${r.battery.now} % (${r.battery.startValue} % il y a ${r.battery.minutes} min)` : ""),
+    r.tier ? `palier ${r.tier} (réglage ${r.tier_step} sur 6, ${r.tier_changes} changements)  ${r.triangles} triangles, niveau ${r.level}  images ${r.images_side}  densité ${r.density}  mémoire du moteur ${r.engine_memory_mb} Mo` : "",
     r.webgpu_available ? "" : `WebGPU indisponible${r.secure_context ? "" : " : page non sécurisée (http), voir le README"}`,
   ].filter(Boolean).join("\n");
 }

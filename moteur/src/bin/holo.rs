@@ -13,7 +13,7 @@
 //!                                     marchent même sans JavaScript (ADR-074)
 //! holo messages [dossier]             les messages reçus par ses formulaires, en JSON (ADR-075)
 //! holo backup [dossier]               sauvegarde sa base dans holo-data/backups/ (ADR-076)
-//! holo prepare chaise.gltf [sortie.holo3d] [--rights "Auteur, source, licence"]
+//! holo prepare chaise.gltf [sortie.holo3d] [--rights "Auteur, source, licence"] [--pixels 1024] [--triangles 2000]
 //!                                     prépare un modèle 3D : vérifié, simplifié en plusieurs
 //!                                     niveaux de détail, écrit en .holo3d (ADR-049)
 //! holo share page.holo < geste.json   un geste sur une page qui partage des valeurs (ADR-079) :

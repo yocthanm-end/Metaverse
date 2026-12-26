@@ -3436,7 +3436,7 @@ const tests = [
       seen.push(`${backend} : de face ${front.join(", ")} ; de dos ${back.join(", ")} ; de près ${near}`);
     }
     // Étape 5 : la chaise, lue dans moteur/mondes/chaise.holo3d ; complète, puis au niveau d'un téléphone modeste.
-    for (const [query, most, least] of [["solid=chair&images=none", 12000, 11000], ["solid=chair&images=none&webgl", 12000, 11000], ["solid=chair&images=none&webgl&level=3", 2000, 1000]]) {
+    for (const [query, most, least] of [["solid=chair&images=none&level=0", 12000, 11000], ["solid=chair&images=none&level=0&webgl", 12000, 11000], ["solid=chair&images=none&webgl&level=3", 2000, 1000]]) {
       await p.open(`/mondes/big-bang.holo?${query}`, 300);
       if (!(await p.until("window.__holo?.triangles > 0", 20000))) { faults.push(`${query} : rien n'est dessiné ; ${await p.value(`document.getElementById("error")?.textContent ?? "aucune erreur"`)}`); continue; }
       const triangles = await p.value("window.__holo.triangles");
@@ -3472,9 +3472,10 @@ const tests = [
       if (far > 40 || apart(wood) < 80 || Math.max(...wood) > 420) faults.push(`${query} : un autre bois (${far} d'écart avec le premier, ${apart(wood)} entre ses veines, ${Math.max(...wood)} au plus clair)`);
       seen.push(`${query} : ${images.format}, ${Math.round(images.bytes / 1024)} Ko, décodé en ${images.decode_ms} ms, ${far} d'écart`);
     }
-    await p.open("/mondes/big-bang.holo?solid=chair&level=3", 300);
+    await p.open("/mondes/big-bang.holo?solid=chair&tier=light", 300);
     await p.until("window.__holoImages", 20000);
-    if ((await p.value("window.__holoImages?.side")) !== 512) faults.push("un objet simplifié garde ses grandes images");
+    const light = await p.value(`[window.__holoImages?.side, window.__holo?.triangles, performance.getEntriesByType("resource").find((r) => r.name.includes("chaise"))?.decodedBodySize]`);
+    if (light[0] !== 512 || light[1] > 2000 || light[2] > 300 * 1024) faults.push(`le palier léger : ${light}`);
     // Une image abîmée, ou d'une autre taille : l'objet garde sa couleur, et la page le dit.
     const broken = await p.value(`(async () => {
       const { dress } = await import("/basis/images.js");
@@ -3503,6 +3504,92 @@ const tests = [
       if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
     }
     return [faults.length === 0, faults.length ? faults.join(" ; ") : seen.join(" · ")];
+  }],
+  ["un objet au loin : il se simplifie, devient des points puis un seul, sans saut, et revient ; WebGL 2 (3D)", async (p, b) => {
+    // PLAN-3D, étape 8. On recule par petits pas ; ce qui change d'une image à la suivante ne doit que
+    // diminuer, puisque l'objet rapetisse : un saut ferait remonter ce nombre.
+    const faults = [];
+    if (!phone) await b.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    try {
+      await p.open("/mondes/big-bang.holo?solid=chair&tier=high&webgl", 300);
+      await p.until("window.__holoImages", 20000);
+      await p.value(`(() => { window.__back = (by) => document.getElementById("world").dispatchEvent(new WheelEvent("wheel", { deltaY: by, cancelable: true })); })()`);
+      // Ce que l'on voit du milieu de l'écran, et de combien il diffère de l'image d'avant.
+      const look = async () => {
+        const shot = (await b.send("Page.captureScreenshot", { format: "png", clip: { x: 250, y: 100, width: 500, height: 500, scale: 1 } })).result.data;
+        return p.value(`(async () => {
+          const image = await createImageBitmap(await (await fetch("data:image/png;base64,${shot}")).blob());
+          const pen = Object.assign(document.createElement("canvas"), { width: 500, height: 500 }).getContext("2d", { willReadFrequently: true });
+          pen.drawImage(image, 0, 0);
+          const now = pen.getImageData(0, 0, 500, 500).data;
+          let moved = 0, drawn = 0;
+          for (let i = 0; i < now.length; i++) { if (window.__seen) moved += Math.abs(now[i] - window.__seen[i]); drawn += Math.abs(now[i] - now[Math.floor(i / 2000) * 2000 + (i % 4)]) > 6; }
+          window.__seen = now;
+          return [moved, drawn, window.__holo.level];
+        })()`);
+      };
+      await p.value("window.__back(900)");
+      await pause(500);
+      await look();
+      let before = Infinity;
+      const levels = [];
+      let last;
+      for (let i = 0; i < 40; i++) {
+        await p.value("window.__back(50)");
+        await pause(330);
+        last = await look();
+        // Un peu de marge : les bords des points tombent plus ou moins bien sur les pixels.
+        if (last[0] > before * 1.35 + 4000) faults.push(`un saut au pas ${i} : ${before} puis ${last[0]}`);
+        before = last[0];
+        levels.push(last[2]);
+      }
+      if (levels[0] >= levels.at(-1) || levels.at(-1) !== 3) faults.push(`les niveaux : ${levels.join("")}`);
+      await p.value("window.__back(4000)");
+      await pause(500);
+      const alone = await look();
+      if (alone[1] < 20 || alone[1] > 400) faults.push(`tout au loin, un seul point : ${alone[1]} valeurs dessinées`);
+      await p.value("window.__back(-20000)");
+      await pause(700);
+      const back = await look();
+      if (back[2] !== 0 || back[1] < 100000) faults.push(`de retour tout près : niveau ${back[2]}, ${back[1]} valeurs dessinées`);
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `niveaux ${levels.join("")} ; un point de ${alone[1]} valeurs ; de retour au niveau 0`];
+    } finally {
+      if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
+    }
+  }],
+  ["les paliers bougent : un appareil modeste commence léger, monte s'il suit, redescend s'il peine (3D)", async (p, b) => {
+    // PLAN-3D, étape 9. Une fausse horloge : chaque image dure ce que l'essai décide, et l'objet bouge
+    // sans arrêt. Le garde ne voit que cela, comme sur un vrai appareil.
+    const faults = [];
+    const script = (await b.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+      window.__ms = 0; let now = 1000, turn = 0;
+      const real = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (f) => !window.__ms ? real(f) : setTimeout(() => {
+        now += window.__ms; turn = 1 - turn;
+        document.getElementById("world")?.dispatchEvent(new WheelEvent("wheel", { deltaY: turn ? 9 : -9, cancelable: true }));
+        f(now);
+      }, 0);` })).result.identifier;
+    const start = (ms) => p.value(`(() => { window.__ms = ${ms}; document.getElementById("world").dispatchEvent(new PointerEvent("pointerdown", { pointerId: 9 })); document.getElementById("world").dispatchEvent(new PointerEvent("pointerup", { pointerId: 9 })); })()`);
+    const files = () => p.value(`performance.getEntriesByType("resource").map((r) => r.name.split("/").pop()).filter((n) => n.endsWith(".holo3d")).join()`);
+    try {
+      await p.open("/mondes/big-bang.holo?solid=chair&webgl", 300);
+      await p.until("window.__holoImages", 20000);
+      await pause(300);
+      const first = await p.value("window.__holo");
+      if (first.tier !== "light" || first.triangles > 2000 || first.images_side !== 512 || (await files()) !== "chaise-legere.holo3d") faults.push(`au départ : ${JSON.stringify(first)}, ${await files()}`);
+      await start(16.7);
+      // Vingt secondes fluides de suite : un réglage de mieux, et le fichier complet.
+      if (!(await p.until("window.__holo.tier_step < 6 && window.__holo.triangles > 2500", 60000))) faults.push(`il ne monte pas : ${JSON.stringify(await p.value("window.__holo"))}`);
+      const richer = await p.value("window.__holo");
+      if ((await files()) !== "chaise-legere.holo3d,chaise.holo3d") faults.push(`fichiers : ${await files()}`);
+      await p.value("window.__ms = 45");
+      if (!(await p.until("window.__holo.tier_step === 6 && window.__holo.triangles < 2000 && window.__holo.images_side === 512", 40000))) faults.push(`il ne redescend pas : ${JSON.stringify(await p.value("window.__holo"))}`);
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `léger, ${first.triangles} triangles ; fluide, marche ${richer.tier_step}, ${richer.triangles} triangles ; lent, de nouveau léger ; ${await p.value("window.__holo.memory_mb")} Mo comptés`];
+    } finally {
+      await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
+    }
   }],
   ["sans JavaScript, holo serve fait marcher les boutons (serve)", async (_, b) => {
     const served = await startHoloServe(["14-prix.holo", "68-liste-qui-change.holo"]);
