@@ -143,13 +143,30 @@ impl Material {
     }
 }
 
-/// Un sommet : sa place, le côté vers lequel regarde la surface, sa matière.
+/// Une surface sans image : la matière unie suffit.
+pub const NO_IMAGE: u8 = 255;
+
+/// Où un sommet se trouve sur ses images, et lesquelles : couleur, relief, surface.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Paint {
+    pub at: [f32; 2],
+    /// Un numéro par sorte d'image, ou `NO_IMAGE` ; le quatrième ne sert pas.
+    pub images: [u8; 4],
+}
+
+impl Paint {
+    pub const NONE: Paint = Paint { at: [0.0; 2], images: [NO_IMAGE; 4] };
+}
+
+/// Un sommet : sa place, le côté vers lequel regarde la surface, sa matière, sa place sur les images.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub position: Vec3,
     pub normal: Vec3,
     pub material: Material,
+    pub paint: Paint,
 }
 
 /// Une surface faite de triangles.
@@ -205,7 +222,7 @@ pub fn cube(side: f32, material: Material) -> Mesh {
         let base = mesh.vertices.len() as u32;
         for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let at = |axis: usize| h * (normal[axis] + x * right[axis] + y * up[axis]);
-            mesh.vertices.push(Vertex { position: [at(0), at(1), at(2)], normal, material });
+            mesh.vertices.push(Vertex { position: [at(0), at(1), at(2)], normal, material, paint: Paint::NONE });
         }
         mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
     }
@@ -221,7 +238,7 @@ pub fn sphere(radius: f32, around: u32, up: u32, material: Material) -> Mesh {
         for quarter in 0..=around {
             let angle = TAU * quarter as f32 / around as f32;
             let normal = [polar.sin() * angle.sin(), polar.cos(), polar.sin() * angle.cos()];
-            mesh.vertices.push(Vertex { position: [normal[0] * radius, normal[1] * radius, normal[2] * radius], normal, material });
+            mesh.vertices.push(Vertex { position: [normal[0] * radius, normal[1] * radius, normal[2] * radius], normal, material, paint: Paint::NONE });
         }
     }
     let row = around + 1;

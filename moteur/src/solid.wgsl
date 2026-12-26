@@ -7,6 +7,7 @@ struct Frame {
     eye: vec4<f32>,
     // La direction vers le soleil ; w vaut 1 quand l'écran attend du sRGB déjà codé.
     sun: vec4<f32>,
+    // w vaut 1 quand les images de l'objet sont prêtes ; avant, sa matière unie.
     sun_color: vec4<f32>,
     // Le regard au milieu de l'écran, puis vers son bord droit et son bord haut.
     middle: vec4<f32>,
@@ -18,6 +19,11 @@ struct Frame {
 // Les couches de `sky.rs` : six rugosités, puis la lumière reçue par une surface mate.
 @group(0) @binding(1) var sky: texture_2d_array<f32>;
 @group(0) @binding(2) var smooth_sky: sampler;
+// Les images de la matière dessinée : la couleur, le relief, la surface.
+@group(1) @binding(0) var color_image: texture_2d<f32>;
+@group(1) @binding(1) var relief_image: texture_2d<f32>;
+@group(1) @binding(2) var surface_image: texture_2d<f32>;
+@group(1) @binding(3) var smooth_image: sampler;
 const ROUGH = 6;
 const PI = 3.14159265;
 
@@ -27,6 +33,9 @@ struct Vertex {
     @location(2) color: vec3<f32>,
     // La rugosité, puis le métal.
     @location(3) surface: vec2<f32>,
+    // La place sur les images ; leurs numéros, 255 quand il n'y en a pas.
+    @location(4) place: vec2<f32>,
+    @location(5) images: vec4<u32>,
 };
 
 struct Output {
@@ -35,6 +44,8 @@ struct Output {
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
     @location(3) surface: vec2<f32>,
+    @location(4) place: vec2<f32>,
+    @location(5) @interpolate(flat) images: vec4<u32>,
 };
 
 @vertex
@@ -45,6 +56,8 @@ fn vs(v: Vertex) -> Output {
     o.normal = v.normal;
     o.color = v.color;
     o.surface = v.surface;
+    o.place = v.place;
+    o.images = v.images;
     return o;
 }
 
@@ -98,20 +111,45 @@ fn shown(light: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(select(color, encoded(color), frame.sun.w > 0.5), 1.0);
 }
 
+// Le côté de la surface, avec le relief de son image. Les deux directions de l'image sur la surface
+// se lisent d'un pixel au suivant : rien de plus à garder dans le fichier.
+fn embossed(o: Output, relief: vec2<f32>) -> vec3<f32> {
+    let n = normalize(o.normal);
+    let across = cross(dpdy(o.world), n);
+    let along = cross(n, dpdx(o.world));
+    let right = dpdx(o.place);
+    let down = dpdy(o.place);
+    let t = across * right.x + along * down.x;
+    let b = across * right.y + along * down.y;
+    // WebGPU et WebGL ne comptent pas les lignes dans le même sens : le signe les met d'accord.
+    let scale = sign(dot(dpdx(o.world), across)) * inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-30));
+    let height = sqrt(max(1.0 - dot(relief, relief), 0.0));
+    // Dans glTF, le vert monte, et la place sur l'image descend.
+    return normalize((t * relief.x - b * relief.y) * scale + n * height);
+}
+
 @fragment
 fn fs(o: Output) -> @location(0) vec4<f32> {
-    let n = normalize(o.normal);
+    // Les parenthèses comptent : sans elles, WebGPU lit « < » comme le début d'un type.
+    let has = select(vec3<bool>(false), (o.images.xyz < vec3<u32>(255u)), frame.sun_color.w > 0.5);
+    // Lues même quand elles ne servent pas : une image ne se lit pas derrière une condition.
+    let painted = textureSample(color_image, smooth_image, o.place).rgb;
+    let relief = textureSample(relief_image, smooth_image, o.place).ra * 2.0 - 1.0;
+    let worn = textureSample(surface_image, smooth_image, o.place).rgb;
+    let base = select(o.color, painted, has.x);
+    let n = select(normalize(o.normal), embossed(o, relief), has.y);
+    let surface = select(vec3<f32>(1.0, o.surface), worn, has.z);
     let to_eye = normalize(frame.eye.xyz - o.world);
     let to_sun = frame.sun.xyz;
     let halfway = normalize(to_sun + to_eye);
     let eye_angle = clamp(dot(n, to_eye), 0.001, 1.0);
     let sun_angle = max(dot(n, to_sun), 0.0);
     // Sous 0,05, l'éclat du soleil serait plus petit qu'un pixel et scintillerait.
-    let roughness = clamp(o.surface.x, 0.05, 1.0);
-    let metal = o.surface.y;
+    let roughness = clamp(surface.y, 0.05, 1.0);
+    let metal = surface.z;
     // Un métal n'a que des reflets, à sa couleur ; le reste reflète 4 % et montre sa couleur.
-    let matte = o.color * (1.0 - metal);
-    let mirror = mix(vec3<f32>(0.04), o.color, metal);
+    let matte = base * (1.0 - metal);
+    let mirror = mix(vec3<f32>(0.04), base, metal);
 
     // Le soleil : GGX, Smith et Schlick, les formules de glTF 2.0 (annexe B).
     let a = roughness * roughness;
@@ -133,7 +171,8 @@ fn fs(o: Output) -> @location(0) vec4<f32> {
     let r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
     let k = min(r.x * r.x, exp2(-9.28 * eye_angle)) * r.x + r.y;
     let share = mirror * (-1.04 * k + r.z) + (1.04 * k + r.w);
-    let skylight = matte * (1.0 - share) * sky_layer(n, ROUGH) + share * reflection;
+    // Le ciel n'entre pas dans les creux que l'image de surface met à l'ombre.
+    let skylight = surface.x * (matte * (1.0 - share) * sky_layer(n, ROUGH) + share * reflection);
 
     return shown(sunlight + skylight);
 }

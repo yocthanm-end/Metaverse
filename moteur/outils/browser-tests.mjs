@@ -3379,7 +3379,7 @@ const tests = [
     const announced = await p.until(`(document.getElementById("announcement")?.textContent ?? "").startsWith("Vue points")`, 5000);
     return [inPoints && heading && !heading.ignored && announced, `vue points : ${inPoints} ; titre lisible : ${Boolean(heading && !heading.ignored)} ; « Vue points » annoncé : ${announced}`];
   }],
-  ["un objet plein en trois dimensions : l'avant cache l'arrière, il tourne sous le doigt, on s'en approche, il se repose ; une chaise en bois lue dans son .holo3d ; le ciel dans le métal ; WebGL 2 compris (3D)", async (p, b) => {
+  ["un objet plein en trois dimensions : l'avant cache l'arrière, il tourne sous le doigt, on s'en approche, il se repose ; une chaise en bois lue dans son .holo3d, avec ses images dans chaque format ; le ciel dans le métal ; WebGL 2 compris (3D)", async (p, b) => {
     // PLAN-3D, étapes 1 à 3. Une boule dorée devant un cube vert, dessinée la première : sans tampon de
     // profondeur, le cube la recouvrirait. On lit les couleurs de l'écran, à des endroits calculés
     // d'après la caméra (solid.rs) : 1000 × 700, la scène de face, 239 pixels par mètre sur le cube.
@@ -3436,7 +3436,7 @@ const tests = [
       seen.push(`${backend} : de face ${front.join(", ")} ; de dos ${back.join(", ")} ; de près ${near}`);
     }
     // Étape 5 : la chaise, lue dans moteur/mondes/chaise.holo3d ; complète, puis au niveau d'un téléphone modeste.
-    for (const [query, most, least] of [["solid=chair", 12000, 11000], ["solid=chair&webgl", 12000, 11000], ["solid=chair&webgl&level=3", 2000, 1000]]) {
+    for (const [query, most, least] of [["solid=chair&images=none", 12000, 11000], ["solid=chair&images=none&webgl", 12000, 11000], ["solid=chair&images=none&webgl&level=3", 2000, 1000]]) {
       await p.open(`/mondes/big-bang.holo?${query}`, 300);
       if (!(await p.until("window.__holo?.triangles > 0", 20000))) { faults.push(`${query} : rien n'est dessiné ; ${await p.value(`document.getElementById("error")?.textContent ?? "aucune erreur"`)}`); continue; }
       const triangles = await p.value("window.__holo.triangles");
@@ -3453,6 +3453,38 @@ const tests = [
       if (Math.max(...shades) > 330 || spread > 60) faults.push(`${query}, d'en haut : l'assise n'est pas unie (de ${Math.min(...shades)} à ${Math.max(...shades)})`);
       seen.push(`${query} : ${triangles} triangles, assise unie à ${spread} près`);
     }
+    // Étape 7 : ses images. Le même bois dans chaque format que la carte graphique lit ; plus de veines
+    // qu'en couleur unie. Le poids en mémoire est celui de trois images de 1 024 points, toutes tailles.
+    const weights = { etc2: 2796256, bc: 4194384, astc: 4194384, rgba: 16777212 };
+    const places = [];
+    for (let x = 440; x <= 560; x += 8) for (let y = 380; y <= 440; y += 6) places.push([x, y]);
+    const apart = (list) => Math.max(...list) - Math.min(...list);
+    let reference;
+    for (const query of ["images=rgba", "images=etc2", "images=bc", "images=astc", "images=rgba&webgl", "images=etc2&webgl", "images=bc&webgl", "images=astc&webgl"]) {
+      await p.open(`/mondes/big-bang.holo?solid=chair&${query}`, 300);
+      if (!(await p.until("window.__holoImages", 20000))) { faults.push(`${query} : pas d'images`); continue; }
+      await pause(400);
+      const images = await p.value("window.__holoImages");
+      if (images.error || images.side !== 1024 || images.bytes !== weights[images.format]) { faults.push(`${query} : ${JSON.stringify(images)}`); continue; }
+      const wood = await colours(places, true);
+      reference ??= wood;
+      const far = Math.max(...wood.map((shade, i) => Math.abs(shade - reference[i])));
+      if (far > 40 || apart(wood) < 80 || Math.max(...wood) > 420) faults.push(`${query} : un autre bois (${far} d'écart avec le premier, ${apart(wood)} entre ses veines, ${Math.max(...wood)} au plus clair)`);
+      seen.push(`${query} : ${images.format}, ${Math.round(images.bytes / 1024)} Ko, décodé en ${images.decode_ms} ms, ${far} d'écart`);
+    }
+    await p.open("/mondes/big-bang.holo?solid=chair&level=3", 300);
+    await p.until("window.__holoImages", 20000);
+    if ((await p.value("window.__holoImages?.side")) !== 512) faults.push("un objet simplifié garde ses grandes images");
+    // Une image abîmée, ou d'une autre taille : l'objet garde sa couleur, et la page le dit.
+    const broken = await p.value(`(async () => {
+      const { dress } = await import("/basis/images.js");
+      const { place_images } = await import("/pkg/holo_engine.js");
+      await dress({ format: "rgba", side: 8, skip: 0, kinds: [[new Uint8Array(200)], [], []] }, place_images);
+      let refused = "";
+      try { place_images(new Uint8Array(3), new Uint8Array(0), new Uint8Array(0)); } catch (e) { refused = String(e); }
+      return [window.__holoImages.error, refused];
+    })()`);
+    if (!broken[0]?.includes("abîmée") || !broken[1]) faults.push(`une image abîmée : ${broken}`);
     if (b.errors.length) faults.push(b.errors.join(" | "));
     await p.open("/mondes/big-bang.holo?solid=chair&level=9", 300);
     if (!(await p.until(`document.getElementById("error")?.textContent.includes("pas de niveau 9")`, 10000))) faults.push("un niveau absent n'est pas refusé");

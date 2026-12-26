@@ -36,6 +36,13 @@ struct Frame {
 
 /// L'étape des objets pleins (ADR-049, § 4), fabriquée seulement quand un objet est posé : une page
 /// de points n'en paie rien, et se dessine exactement comme avant.
+/// Les triangles qui portent les mêmes images : ils se dessinent ensemble.
+struct Part {
+    range: std::ops::Range<u32>,
+    worn: [u8; 3],
+    images: wgpu::BindGroup,
+}
+
 struct Solids {
     pipeline: wgpu::RenderPipeline,
     /// Le ciel, derrière l'objet.
@@ -45,6 +52,10 @@ struct Solids {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+    /// Une part par groupe d'images ; `painted` quand elles sont prêtes, sinon la matière unie.
+    images_layout: wgpu::BindGroupLayout,
+    parts: Vec<Part>,
+    painted: bool,
     /// La profondeur de chaque pixel, à la taille de la zone de dessin.
     depth: wgpu::TextureView,
 }
@@ -66,6 +77,24 @@ pub struct Renderer {
     bind_group: wgpu::BindGroup,
     solids: Option<Solids>,
     pub backend: &'static str,
+}
+
+/// Les trois familles d'images compressées : téléphones (ETC2, ASTC) et ordinateurs (BC).
+const COMPRESSED: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSION_ETC2.union(wgpu::Features::TEXTURE_COMPRESSION_BC).union(wgpu::Features::TEXTURE_COMPRESSION_ASTC);
+
+/// Les formats d'images possibles, du meilleur au dernier recours : la couleur, le relief, la surface.
+/// ETC2 d'abord : les images y passent sans perte, et la moitié moins lourdes. `rgba`, sans
+/// compression, marche partout.
+fn image_formats(name: &str) -> Option<(wgpu::Features, [wgpu::TextureFormat; 3])> {
+    use wgpu::{AstcBlock, AstcChannel, Features, TextureFormat};
+    let astc = |channel| TextureFormat::Astc { block: AstcBlock::B4x4, channel };
+    Some(match name {
+        "etc2" => (Features::TEXTURE_COMPRESSION_ETC2, [TextureFormat::Etc2Rgb8UnormSrgb, TextureFormat::Etc2Rgba8Unorm, TextureFormat::Etc2Rgb8Unorm]),
+        "bc" => (Features::TEXTURE_COMPRESSION_BC, [TextureFormat::Bc7RgbaUnormSrgb, TextureFormat::Bc7RgbaUnorm, TextureFormat::Bc7RgbaUnorm]),
+        "astc" => (Features::TEXTURE_COMPRESSION_ASTC, [astc(AstcChannel::UnormSrgb), astc(AstcChannel::Unorm), astc(AstcChannel::Unorm)]),
+        "rgba" => (Features::empty(), [TextureFormat::Rgba8UnormSrgb, TextureFormat::Rgba8Unorm, TextureFormat::Rgba8Unorm]),
+        _ => return None,
+    })
 }
 
 impl Renderer {
@@ -129,7 +158,8 @@ impl Renderer {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("holo"),
-                    required_features: wgpu::Features::empty(),
+                    // Les images compressées que l'appareil sait lire ; aucune n'est nécessaire.
+                    required_features: adapter.features() & COMPRESSED,
                     required_limits: limits,
                     memory_hints: wgpu::MemoryHints::Performance,
                 },
@@ -247,12 +277,15 @@ impl Renderer {
         let device = &self.device;
         let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
         let vertices = buffer("sommets", bytemuck::cast_slice(&mesh.vertices), wgpu::BufferUsages::VERTEX);
-        let indices = buffer("triangles", bytemuck::cast_slice(&mesh.indices), wgpu::BufferUsages::INDEX);
+        let worn = |triangle: &[u32]| {
+            let [color, relief, surface, _] = mesh.vertices[triangle[0] as usize].paint.images;
+            [color, relief, surface]
+        };
+        // Rangés par images ; dans chaque part, leur ordre ne change pas.
+        let mut triangles: Vec<&[u32]> = mesh.indices.chunks_exact(3).collect();
+        triangles.sort_by_key(|triangle| worn(triangle));
+        let indices = buffer("triangles", bytemuck::cast_slice(&triangles.concat()), wgpu::BufferUsages::INDEX);
         let count = mesh.indices.len() as u32;
-        if let Some(solids) = self.solids.as_mut() {
-            (solids.vertices, solids.indices, solids.count) = (vertices, indices, count);
-            return;
-        }
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("objets pleins"), source: wgpu::ShaderSource::Wgsl(include_str!("solid.wgsl").into()) });
         let frame = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("caméra et lumières"),
@@ -311,11 +344,32 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&smooth_sky) },
             ],
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("objets pleins"), bind_group_layouts: &[&bind_group_layout], push_constant_ranges: &[] });
-        const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2];
+        let layout = |groups: &[&wgpu::BindGroupLayout]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("objets pleins"), bind_group_layouts: groups, push_constant_ranges: &[] });
+        let image = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        };
+        let images_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("images"),
+            entries: &[image(0), image(1), image(2), wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }],
+        });
+        // En attendant les images, un point blanc, que rien ne lit.
+        let blank = blank(device, &self.queue);
+        let images = image_group(device, &images_layout, [&blank; 3]);
+        let mut parts: Vec<Part> = Vec::new();
+        for (i, triangle) in triangles.iter().enumerate() {
+            let (start, worn) = (i as u32 * 3, worn(triangle));
+            match parts.last_mut() {
+                Some(part) if part.worn == worn => part.range.end = start + 3,
+                _ => parts.push(Part { range: start..start + 3, worn, images: images.clone() }),
+            }
+        }
+        const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2, 4 => Float32x2, 5 => Uint8x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("objets pleins"),
-            layout: Some(&layout),
+            layout: Some(&layout(&[&bind_group_layout, &images_layout])),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs"),
@@ -337,7 +391,7 @@ impl Renderer {
         });
         let behind = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ciel"),
-            layout: Some(&layout),
+            layout: Some(&layout(&[&bind_group_layout])),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_sky"), compilation_options: Default::default(), buffers: &[] },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -353,7 +407,39 @@ impl Renderer {
             cache: None,
         });
         let depth = self.depth_buffer();
-        self.solids = Some(Solids { pipeline, behind, frame, bind_group, vertices, indices, count, depth });
+        self.solids = Some(Solids { pipeline, behind, frame, bind_group, vertices, indices, count, images_layout, parts, painted: false, depth });
+    }
+
+    /// Le format des images d'un objet sur cet appareil : `wanted` s'il le lit, sinon le meilleur.
+    pub fn image_format(&self, wanted: Option<&str>) -> &'static str {
+        let reads = |name: &&&str| image_formats(name).is_some_and(|(needed, _)| self.device.features().contains(needed));
+        let names = ["etc2", "bc", "astc", "rgba"];
+        names.iter().filter(|name| wanted == Some(**name)).chain(&names).find(reads).copied().unwrap_or("rgba")
+    }
+
+    /// Pose les images de l'objet : par sorte, leur nombre, et toutes leurs tailles à la suite.
+    pub fn place_images(&mut self, format: &str, side: u32, kinds: [(u32, &[u8]); 3]) -> Result<(), String> {
+        let (needed, formats) = image_formats(format).ok_or("format d'image inconnu")?;
+        let solids = self.solids.as_mut().ok_or("pas d'objet à couvrir")?;
+        if !self.device.features().contains(needed) {
+            return Err(format!("cet appareil ne lit pas les images {format}"));
+        }
+        for ((count, bytes), format) in kinds.iter().zip(formats) {
+            if bytes.len() as u64 != u64::from(*count) * weight(format, side) {
+                return Err("une image de l'objet n'a pas la taille attendue".into());
+            }
+        }
+        let views = [0, 1, 2].map(|kind| {
+            let (format, bytes) = (formats[kind], kinds[kind].1);
+            bytes.chunks_exact(weight(format, side) as usize).map(|bytes| image_view(&self.device, &self.queue, format, side, bytes)).collect::<Vec<_>>()
+        });
+        let blank = blank(&self.device, &self.queue);
+        for part in &mut solids.parts {
+            let worn = [0, 1, 2].map(|kind| views[kind].get(usize::from(part.worn[kind])).unwrap_or(&blank));
+            part.images = image_group(&self.device, &solids.images_layout, worn);
+        }
+        solids.painted = true;
+        Ok(())
     }
 
     /// Les triangles posés ; zéro sans objet plein.
@@ -388,7 +474,7 @@ impl Renderer {
                 view_projection: camera.view_projection(self.aspect()),
                 eye: [eye[0], eye[1], eye[2], 1.0],
                 sun: [sun[0], sun[1], sun[2], if codes_itself { 0.0 } else { 1.0 }],
-                sun_color: [r, g, b, 0.0],
+                sun_color: [r, g, b, if solids.painted { 1.0 } else { 0.0 }],
                 rays: camera.rays(self.aspect()).map(|[x, y, z]| [x, y, z, 0.0]),
             };
             self.queue.write_buffer(&solids.frame, 0, bytemuck::bytes_of(&frame));
@@ -420,7 +506,10 @@ impl Renderer {
             pass.set_bind_group(0, &solids.bind_group, &[]);
             pass.set_vertex_buffer(0, solids.vertices.slice(..));
             pass.set_index_buffer(solids.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..solids.count, 0, 0..1);
+            for part in &solids.parts {
+                pass.set_bind_group(1, &part.images, &[]);
+                pass.draw_indexed(part.range.clone(), 0, 0..1);
+            }
             pass.set_pipeline(&solids.behind);
             pass.draw(0..3, 0..1);
         }
@@ -446,4 +535,46 @@ impl Renderer {
         image.present();
         Ok(instances.len())
     }
+}
+
+/// Ce que pèse une image carrée avec toutes ses tailles, jusqu'à un point.
+fn weight(format: wgpu::TextureFormat, side: u32) -> u64 {
+    let (block, bytes) = (format.block_dimensions().0, format.block_copy_size(None).unwrap_or(0));
+    (0..=side.ilog2()).map(|level| u64::from((side >> level).div_ceil(block)).pow(2) * u64::from(bytes)).sum()
+}
+
+fn image_view(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, side: u32, bytes: &[u8]) -> wgpu::TextureView {
+    use wgpu::util::DeviceExt;
+    let description = wgpu::TextureDescriptor {
+        label: Some("image"),
+        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+        mip_level_count: side.ilog2() + 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    };
+    device.create_texture_with_data(queue, &description, wgpu::util::TextureDataOrder::LayerMajor, bytes).create_view(&Default::default())
+}
+
+fn blank(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    image_view(device, queue, wgpu::TextureFormat::Rgba8Unorm, 1, &[255; 4])
+}
+
+/// Les trois images que lit une part de l'objet : la couleur, le relief, la surface.
+fn image_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, images: [&wgpu::TextureView; 3]) -> wgpu::BindGroup {
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("images"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::FilterMode::Linear,
+        // Nettes aussi sur une surface vue de biais.
+        anisotropy_clamp: 4,
+        ..Default::default()
+    });
+    let view = |i: usize| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(images[i]) };
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("images"), layout, entries: &[view(0), view(1), view(2), wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sampler) }] })
 }

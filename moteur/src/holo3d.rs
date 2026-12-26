@@ -17,10 +17,16 @@
 //! - `MATL` (facultative : sans elle, l'objet est gris) : les matières, cinq nombres chacune (couleur
 //!   en linéaire, rugosité, métal) ; puis, s'il y en a plusieurs, celle de chaque sommet, sur un octet.
 //!
+//! - `IMGS` (facultative : sans elle, les matières unies) : les images posées sur l'objet, toutes
+//!   carrées et de même côté. Trois sortes : la couleur ; le relief ; la surface (creux à l'ombre,
+//!   rugosité, métal). Le côté, le nombre d'images par sorte, le coin et la taille du carré où se
+//!   trouvent les sommets ; pour chaque matière, son image de chaque sorte ; le poids de chaque
+//!   image ; la place de chaque sommet ; puis les images, des fichiers KTX2 (Basis Universal ETC1S).
+//!
 //! **Les niveaux partagent leurs sommets**, ceux du plus simple rangés les premiers : un appareil
 //! modeste n'envoie à sa carte graphique que le début de la liste.
 
-use crate::solid::{Material, Mesh, Vec3, Vertex};
+use crate::solid::{Material, Mesh, Paint, Vec3, Vertex, NO_IMAGE};
 
 const MAGIC: &[u8; 8] = b"HOLO3D\r\n";
 pub const VERSION: u32 = 1;
@@ -31,8 +37,17 @@ pub const MAX_TRIANGLES: usize = 1 << 18;
 pub const MAX_LEVELS: usize = 8;
 pub const MAX_RIGHTS: usize = 2000;
 pub const MAX_MATERIALS: usize = 256;
+/// Les images : la couleur, le relief, la surface.
+pub const KINDS: usize = 3;
+pub const MAX_IMAGES: usize = 64;
+pub const MAX_IMAGE_SIDE: u32 = 4096;
+/// Les points de toutes les images : huit de 2 048 de côté. Une fois sur la carte graphique, au plus
+/// 45 Mo dans un format compressé, 180 Mo sans.
+pub const MAX_TEXELS: u64 = 1 << 25;
 /// Un objet, pas un pays : dix kilomètres au plus, et pas plus loin que cela de son origine.
 pub const MAX_METRES: f32 = 10_000.0;
+/// Une image se répète au plus mille fois de chaque côté : au-delà, les 65 535 pas ne la placent plus.
+pub const MAX_REPEATS: f32 = 1000.0;
 const MAX_SECTIONS: usize = 16;
 const HEADER: usize = 20;
 const ENTRY: usize = 16;
@@ -40,6 +55,8 @@ const GEOMETRY_HEADER: usize = 28;
 const LEVEL: usize = 12;
 const VERTEX: usize = 10;
 const MATERIAL: usize = 20;
+const IMAGES_HEADER: usize = 32;
+const KTX2: &[u8; 12] = b"\xABKTX 20\xBB\r\n\x1A\n";
 
 /// La matière d'un objet qui n'en dit pas : un gris moyen, mat.
 const GREY: Material = Material { color: [0.4; 3], roughness: 0.8, metal: 0.0 };
@@ -90,6 +107,22 @@ pub struct Level {
     pub error: f32,
 }
 
+/// Les images posées sur l'objet (section `IMGS`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Images {
+    /// Le côté de chaque image, en points : une puissance de deux.
+    pub side: u32,
+    /// Les images de chaque sorte, chacune un fichier KTX2.
+    pub files: [Vec<Vec<u8>>; KINDS],
+    /// Le carré qui contient la place de tous les sommets : son coin, sa taille.
+    pub corner: [f32; 2],
+    pub size: [f32; 2],
+    /// Les images de chaque matière, ou `NO_IMAGE`.
+    pub worn: Vec<[u8; KINDS]>,
+    /// La place de chaque sommet dans ce carré, en 65 535 pas par côté.
+    pub places: Vec<[u16; 2]>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     pub rights: String,
@@ -98,6 +131,7 @@ pub struct Model {
     pub materials: Vec<Material>,
     /// La matière de chaque sommet, par son numéro ; vide quand il n'y en a qu'une.
     pub matter: Vec<u8>,
+    pub images: Option<Images>,
     /// Du plus fin au plus simple.
     pub levels: Vec<Level>,
 }
@@ -106,8 +140,14 @@ impl Model {
     /// Un niveau, prêt à dessiner.
     pub fn mesh(&self, level: usize) -> Option<Mesh> {
         let level = self.levels.get(level)?;
-        let material = |i: usize| self.materials[self.matter.get(i).map_or(0, |m| usize::from(*m))];
-        let vertices = self.vertices[..level.vertices].iter().enumerate().map(|(i, v)| Vertex { position: self.frame.place(v), normal: direction(v[3], v[4]), material: material(i) }).collect();
+        let matter = |i: usize| self.matter.get(i).map_or(0, |m| usize::from(*m));
+        let paint = |i: usize| {
+            self.images.as_ref().map_or(Paint::NONE, |images| {
+                let [color, relief, surface] = images.worn[matter(i)];
+                Paint { at: [0, 1].map(|axis| images.corner[axis] + f32::from(images.places[i][axis]) / 65535.0 * images.size[axis]), images: [color, relief, surface, NO_IMAGE] }
+            })
+        };
+        let vertices = self.vertices[..level.vertices].iter().enumerate().map(|(i, v)| Vertex { position: self.frame.place(v), normal: direction(v[3], v[4]), material: self.materials[matter(i)], paint: paint(i) }).collect();
         Some(Mesh { vertices, indices: level.indices.clone() })
     }
 
@@ -134,7 +174,12 @@ impl Model {
             matter.extend(m.color.into_iter().chain([m.roughness, m.metal]).flat_map(f32::to_le_bytes));
         }
         matter.extend(&self.matter);
-        assemble(&[(*b"RGHT", false, self.rights.as_bytes()), (*b"GEOM", true, &geometry), (*b"MATL", false, &matter)])
+        let mut sections = vec![(*b"RGHT", false, self.rights.as_bytes()), (*b"GEOM", true, &geometry), (*b"MATL", false, &matter)];
+        let images = self.images.as_ref().map(Images::write);
+        if let Some(images) = &images {
+            sections.push((*b"IMGS", false, images));
+        }
+        assemble(&sections)
     }
 
     /// Lit un fichier venu de n'importe où : tout est vérifié, les tailles avant d'allouer.
@@ -154,7 +199,7 @@ impl Model {
         if count > MAX_SECTIONS {
             return Err(format!("{count} sections : {MAX_SECTIONS} au plus"));
         }
-        let (mut rights, mut geometry, mut matter) = (None, None, None);
+        let (mut rights, mut geometry, mut matter, mut images) = (None, None, None, None);
         let mut next = HEADER + count * ENTRY;
         for entry in (0..count).map(|i| HEADER + i * ENTRY) {
             let name = bytes.get(entry..entry + 4).ok_or_else(short)?;
@@ -169,6 +214,7 @@ impl Model {
                 b"RGHT" => &mut rights,
                 b"GEOM" => &mut geometry,
                 b"MATL" => &mut matter,
+                b"IMGS" => &mut images,
                 _ if required != 0 => return Err(format!("la section « {shown} » est obligatoire, et ce moteur ne la connaît pas : il faut un moteur plus récent")),
                 _ => continue,
             };
@@ -188,7 +234,67 @@ impl Model {
         if let Some(matter) = matter {
             (model.materials, model.matter) = read_materials(matter, model.vertices.len())?;
         }
+        model.images = images.map(|bytes| Images::read(bytes, model.vertices.len(), model.materials.len())).transpose()?;
         Ok(model)
+    }
+}
+
+impl Images {
+    fn write(&self) -> Vec<u8> {
+        let mut out = self.side.to_le_bytes().to_vec();
+        for files in &self.files {
+            out.extend((files.len() as u32).to_le_bytes());
+        }
+        out.extend(self.corner.iter().chain(&self.size).flat_map(|n| n.to_le_bytes()));
+        out.extend(self.worn.iter().flatten());
+        let files = || self.files.iter().flatten();
+        out.extend(files().flat_map(|file| (file.len() as u32).to_le_bytes()));
+        out.extend(self.places.iter().flatten().flat_map(|n| n.to_le_bytes()));
+        out.extend(files().flatten());
+        out
+    }
+
+    /// Les images, sans les ouvrir : le décodeur les vérifiera, dans son coin. Ici, leurs tailles.
+    fn read(bytes: &[u8], vertices: usize, materials: usize) -> Result<Images, String> {
+        let field = |at: usize| number(bytes, at).ok_or("les images sont coupées");
+        let side = field(0)?;
+        let counts = [field(4)? as usize, field(8)? as usize, field(12)? as usize];
+        // Chaque nombre d'abord, puis leur somme : elle ne peut plus déborder.
+        let count = if counts.iter().all(|c| *c <= MAX_IMAGES) { counts.iter().sum() } else { usize::MAX };
+        if !(1..=MAX_IMAGES).contains(&count) || !side.is_power_of_two() || !(4..=MAX_IMAGE_SIDE).contains(&side) || count as u64 * u64::from(side) * u64::from(side) > MAX_TEXELS {
+            return Err(format!("les images dépassent les bornes ({MAX_IMAGES} au plus, {MAX_IMAGE_SIDE} points de côté)"));
+        }
+        let [x, y, width, height] = [f32::from_bits(field(16)?), f32::from_bits(field(20)?), f32::from_bits(field(24)?), f32::from_bits(field(28)?)];
+        if ![x, y].iter().all(|n| n.abs() <= MAX_REPEATS) || ![width, height].iter().all(|n| (0.0..=2.0 * MAX_REPEATS).contains(n)) {
+            return Err("la place des images n'a pas de sens".into());
+        }
+        let weights = IMAGES_HEADER + materials * KINDS;
+        let places = weights + count * 4;
+        let first = places + vertices * 4;
+        let short = || "le poids des images n'est pas celui qu'elles annoncent".to_string();
+        let mut rest = bytes.get(first..).ok_or_else(short)?;
+        let worn: Vec<[u8; KINDS]> = bytes[IMAGES_HEADER..weights].chunks_exact(KINDS).map(|w| [w[0], w[1], w[2]]).collect();
+        if worn.iter().flatten().zip(counts.iter().cycle()).any(|(image, count)| *image != NO_IMAGE && usize::from(*image) >= *count) {
+            return Err("une matière nomme une image qui n'existe pas".into());
+        }
+        let mut files: [Vec<Vec<u8>>; KINDS] = Default::default();
+        let mut next = weights;
+        for (kind, count) in counts.into_iter().enumerate() {
+            for _ in 0..count {
+                let (file, others) = rest.split_at_checked(field(next)? as usize).ok_or_else(short)?;
+                let one = |at: usize| number(file, at);
+                if !file.starts_with(KTX2) || [one(20), one(24), one(40), one(44)] != [Some(side), Some(side), Some(side.ilog2() + 1), Some(1)] {
+                    return Err("une image n'est pas du KTX2 à la taille annoncée".into());
+                }
+                files[kind].push(file.to_vec());
+                (rest, next) = (others, next + 4);
+            }
+        }
+        if !rest.is_empty() {
+            return Err(short());
+        }
+        let places = bytes[places..first].chunks_exact(4).map(|p| [u16::from_le_bytes([p[0], p[1]]), u16::from_le_bytes([p[2], p[3]])]).collect();
+        Ok(Images { side, files, corner: [x, y], size: [width, height], worn, places })
     }
 }
 
@@ -263,7 +369,7 @@ fn read_geometry(bytes: &[u8], rights: String) -> Result<Model, String> {
         }
         levels.push(Level { indices, vertices: used, error });
     }
-    Ok(Model { rights, frame, vertices, materials: vec![GREY], matter: Vec::new(), levels })
+    Ok(Model { rights, frame, vertices, materials: vec![GREY], matter: Vec::new(), images: None, levels })
 }
 
 fn read_materials(bytes: &[u8], vertices: usize) -> Result<(Vec<Material>, Vec<u8>), String> {
@@ -301,7 +407,39 @@ mod tests {
         let vertices = [[-1.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 2.0, 2.0], [0.0, 0.0, 4.0]].map(|p| frame.pack(p, up)).to_vec();
         let wood = Material { color: [0.3, 0.15, 0.05], roughness: 0.6, metal: 0.0 };
         let iron = Material { color: [0.5; 3], roughness: 0.2, metal: 1.0 };
-        Model { rights: "Essai, CC0 — é".into(), frame, vertices, materials: vec![wood, iron], matter: vec![0, 0, 1, 1], levels: vec![Level { indices: vec![0, 1, 2, 1, 3, 2], vertices: 4, error: 0.0 }, Level { indices: vec![0, 1, 2], vertices: 3, error: 0.5 }] }
+        Model { rights: "Essai, CC0 — é".into(), frame, vertices, materials: vec![wood, iron], matter: vec![0, 0, 1, 1], images: None, levels: vec![Level { indices: vec![0, 1, 2, 1, 3, 2], vertices: 4, error: 0.0 }, Level { indices: vec![0, 1, 2], vertices: 3, error: 0.5 }] }
+    }
+
+    /// Le même, avec deux images de quatre points de côté : seul leur en-tête compte ici.
+    fn dressed() -> Model {
+        let mut file = KTX2.to_vec();
+        for value in [0, 1, 4, 4, 0, 0, 1, 3, 1u32] {
+            file.extend(value.to_le_bytes());
+        }
+        let images = Images { side: 4, files: [vec![file.clone(), file.clone()], vec![file], vec![]], corner: [-1.0, 0.0], size: [2.0, 1.0], worn: vec![[1, 0, NO_IMAGE], [0, NO_IMAGE, NO_IMAGE]], places: vec![[0, 0], [65535, 0], [0, 65535], [1, 2]] };
+        Model { images: Some(images), ..small() }
+    }
+
+    #[test]
+    fn images_are_read_back_and_checked_before_any_use() {
+        let model = dressed();
+        let bytes = model.write();
+        assert_eq!(Model::read(&bytes).unwrap(), model);
+        let mesh = model.mesh(0).unwrap();
+        assert_eq!(mesh.vertices[1].paint, Paint { at: [1.0, 0.0], images: [1, 0, NO_IMAGE, NO_IMAGE] });
+        assert_eq!(mesh.vertices[2].paint, Paint { at: [-1.0, 1.0], images: [0, NO_IMAGE, NO_IMAGE, NO_IMAGE] });
+        let start = number(&bytes, HEADER + 3 * ENTRY + 8).unwrap() as usize;
+        let first = IMAGES_HEADER + 2 * KINDS;
+        for (at, value, why) in [
+            (0, 5u32, "bornes"), (0, 8192, "bornes"), (4, u32::MAX, "bornes"), (4, 65, "bornes"), (4, 0, "n'existe pas"),
+            (16, f32::NAN.to_bits(), "pas de sens"), (24, (-1.0f32).to_bits(), "pas de sens"), (28, 1e9f32.to_bits(), "pas de sens"),
+            (IMAGES_HEADER, 9, "n'existe pas"), (first, u32::MAX, "le poids"), (first, 1, "KTX2"), (first + 12 + 16 + 20, 8, "KTX2"),
+        ] {
+            let mut hostile = bytes.clone();
+            hostile[start + at..start + at + 4].copy_from_slice(&value.to_le_bytes());
+            let refused = Model::read(&hostile).unwrap_err();
+            assert!(refused.contains(why), "{at} : {refused} au lieu de « {why} »");
+        }
     }
 
     /// Le début de la géométrie dans le fichier d'essai.
@@ -389,7 +527,9 @@ mod tests {
         // Les budgets d'ADR-049 : 300 Ko au palier léger, 1 500 à 2 000 triangles ; 5 000 à 7 000 au
         // palier normal ; environ 12 000 au palier haut.
         let bytes = include_bytes!("../mondes/chaise.holo3d");
-        assert!(bytes.len() < 300 * 1024);
+        // Avec ses images, le budget normal (1 Mo). Le léger (300 Ko) demande de n'en télécharger qu'une
+        // partie : les paliers, étape 9 de PLAN-3D.
+        assert!(bytes.len() < 1024 * 1024);
         let chair = Model::read(bytes).unwrap();
         assert!(chair.rights.contains("Jorge Camacho") && chair.rights.contains("CC0"));
         let triangles: Vec<usize> = chair.levels.iter().map(|level| level.indices.len() / 3).collect();

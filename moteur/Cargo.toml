@@ -70,6 +70,13 @@ meshopt = "=0.7.0"
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # Les images d'un modèle (JPEG, PNG), lues pour en tirer sa matière. Seulement pour le PC.
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+# Les compresser pour les cartes graphiques (ADR-049, KTX2) : l'encodeur de Basis Universal, en C++.
+# Seulement pour le PC ; dans le navigateur, le décodeur officiel (web/basis/), chargé pour la 3D.
+basis-universal = "=0.3.1"
+
+# Sans optimisation, compresser une image prend des minutes, même pour un essai.
+[profile.dev.package.basis-universal-sys]
+opt-level = 2
 
 [profile.release]
 opt-level = "s"

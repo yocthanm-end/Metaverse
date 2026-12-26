@@ -15,7 +15,7 @@ nav a:focus-visible{outline:2px solid #fff;outline-offset:2px}</style>
 <nav aria-label="Ailleurs"><a href="/exemples/lecons/01-page.holo">Les leçons</a><a href="/stack">La pile</a></nav>
 <main><h1 class="hidden">Un monde fait de points</h1><canvas id="world" role="img" aria-label="Un monde fait de points lumineux : touche un point pour y entrer"></canvas></main>
 <script type="module">
-  import init, { start_engine, start_solid, start_model, pause } from "/pkg/holo_engine.js";
+  import init, { start_engine, start_solid, start_model, place_images, pause } from "/pkg/holo_engine.js";
   window.__holoPause = pause;
   const params = new URLSearchParams(location.search);
   window.__holoWithoutWebGPU = params.has("webgl"); // ?webgl : mesurer le mode de secours, WebGL 2
@@ -45,7 +45,9 @@ nav a:focus-visible{outline:2px solid #fff;outline-offset:2px}</style>
       if (params.get("solid") === "chair") {
         const model = await fetch("/mondes/chaise.holo3d");
         if (!model.ok) throw new Error(`la chaise ne se télécharge pas (${model.status})`);
-        await start_model(document.getElementById("world"), new Uint8Array(await model.arrayBuffer()), Number(params.get("level") ?? 0));
+        // &images=etc2, bc, astc ou rgba : essayer un format, si la carte graphique le lit ; none : la couleur unie (étape 7).
+        const wanted = await start_model(document.getElementById("world"), new Uint8Array(await model.arrayBuffer()), Number(params.get("level") ?? 0), params.get("images") ?? undefined);
+        if (wanted && params.get("images") !== "none") (await import("/basis/images.js")).dress(wanted, place_images);
       } else await start_solid(document.getElementById("world"), params.get("solid"));
     } else await start_engine(document.getElementById("world"), await (await fetch(file, { headers: { accept: "text/plain" } })).text(), Number(params.get("zoom") ?? 0));
   } catch (e) {

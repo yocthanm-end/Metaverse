@@ -102,6 +102,9 @@ pub mod copies;
 // Préparer un modèle glTF (ADR-049), `holo prepare` : sur le PC seulement, jamais chez le visiteur.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod prepare;
+// Compresser les images d'un modèle, pour `holo prepare`.
+#[cfg(not(target_arch = "wasm32"))]
+mod compress;
 // Prévenir un visiteur quand sa page est fermée (ADR-119) : les clés VAPID du site, le chiffrement
 // des messages, les abonnements et leur envoi. Seulement holo serve, sur le PC (ring).
 #[cfg(not(target_arch = "wasm32"))]

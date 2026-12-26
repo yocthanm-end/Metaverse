@@ -25,6 +25,8 @@ struct State {
     /// La vue de la mosaïque ou de l'objet à la dernière image, et depuis combien d'images elle n'a pas
     /// bougé : une vue immobile n'est pas redessinée.
     last_view: Option<[f64; 7]>,
+    /// Les images de l'objet, attendues du décodeur : leur format, leur côté, leur nombre par sorte.
+    awaited: Option<(&'static str, u32, [u32; 3])>,
     still_ones: u8,
     renderer: Renderer,
     canvas: HtmlCanvasElement,
@@ -59,14 +61,52 @@ pub async fn start_solid(canvas: HtmlCanvasElement, shape: &str) -> Result<(), J
 
 /// Un objet préparé, lu dans un fichier `.holo3d` (PLAN-3D, étape 5). `level` : son niveau de détail,
 /// 0 pour l'objet complet. Le fichier est vérifié en entier avant d'arriver à la carte graphique.
+///
+/// L'objet se voit tout de suite, dans sa couleur unie. Rend, s'il a des images, ce qu'il faut au
+/// décodeur (`web/basis/images.js`), qui les rendra à `place_images` ; `format` impose le leur.
 #[wasm_bindgen]
-pub async fn start_model(canvas: HtmlCanvasElement, bytes: &[u8], level: usize) -> Result<(), JsValue> {
+pub async fn start_model(canvas: HtmlCanvasElement, bytes: &[u8], level: usize, format: Option<String>) -> Result<JsValue, JsValue> {
     console_error_panic_hook::set_once();
     let model = crate::holo3d::Model::read(bytes).map_err(|e| JsValue::from_str(&e))?;
     let mesh = model.mesh(level).ok_or_else(|| JsValue::from_str(&format!("pas de niveau {level} : cet objet en a {}, à partir de 0", model.levels.len())))?;
-    // Le fichier lu ne reste pas en mémoire à côté de l'objet.
-    drop(model);
-    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(mesh)).await
+    // Le reste du fichier ne reste pas en mémoire à côté de l'objet.
+    let images = model.images;
+    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(mesh)).await?;
+    let Some(images) = images else { return Ok(JsValue::NULL) };
+    // Un objet simplifié est loin, ou sur un appareil modeste : la moitié du côté suffit (ADR-049).
+    let skip = u32::from(level >= 2 && images.side > 4);
+    let format = STATE.with(|e| {
+        let state = e.borrow();
+        let mut state = state.as_ref()?.borrow_mut();
+        let format = state.renderer.image_format(format.as_deref());
+        state.awaited = Some((format, images.side >> skip, [0, 1, 2].map(|kind| images.files[kind].len() as u32)));
+        Some(format)
+    });
+    let wanted = js_sys::Object::new();
+    let set = |key: &str, value: JsValue| js_sys::Reflect::set(&wanted, &JsValue::from_str(key), &value);
+    set("format", JsValue::from_str(format.unwrap_or("rgba")))?;
+    set("side", JsValue::from(images.side))?;
+    set("skip", JsValue::from(skip))?;
+    let kinds = images.files.iter().map(|files| files.iter().map(|file| js_sys::Uint8Array::from(&file[..])).collect::<js_sys::Array>()).collect::<js_sys::Array>();
+    set("kinds", kinds.into())?;
+    Ok(wanted.into())
+}
+
+/// Les images de l'objet, décodées pour cette carte graphique : couleur, relief, surface. Rend ce
+/// qu'elles pèsent dans sa mémoire, en octets.
+#[wasm_bindgen]
+pub fn place_images(color: &[u8], relief: &[u8], surface: &[u8]) -> Result<f64, JsValue> {
+    STATE.with(|e| {
+        let state = e.borrow();
+        let mut state = state.as_ref().ok_or_else(|| JsValue::from_str("pas d'objet à couvrir"))?.borrow_mut();
+        let (format, side, counts) = state.awaited.take().ok_or_else(|| JsValue::from_str("aucune image n'est attendue"))?;
+        state.renderer.place_images(format, side, [(counts[0], color), (counts[1], relief), (counts[2], surface)]).map_err(|e| JsValue::from_str(&e))?;
+        // L'objet immobile se redessine, avec ses images.
+        state.last_view = None;
+        Ok::<(), JsValue>(())
+    })?;
+    wake()?;
+    Ok((color.len() + relief.len() + surface.len()) as f64)
 }
 
 /// Le monde n'est pas affiché sous une mosaïque ou un objet plein ; il lui faut pourtant un point.
@@ -208,6 +248,7 @@ async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosai
         mosaic,
         solid,
         last_view: None,
+        awaited: None,
         still_ones: 0,
         renderer,
         canvas: canvas.clone(),

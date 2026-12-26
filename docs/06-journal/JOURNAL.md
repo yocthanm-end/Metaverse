@@ -6,6 +6,35 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-26 — Les images de la chaise (étape 7 du plan 3D)
+
+![La chaise avec ses veines, son usure et ses bagues claires, de loin et de près](images/2026-12-26-chaise-texturee.png)
+
+- Contexte : « Garde le ciel calculé, et passe à l'étape 7. De toute façon, s'il y aura des réparations à faire, on le fera dans les tests » (Yocthan). Même branche.
+- Fait :
+  - **`holo prepare` garde les images du modèle** : la couleur, le relief, la surface (creux, rugosité, métal), au même côté (`--pixels`, 1 024 par défaut), dans des fichiers KTX2 (Basis Universal ETC1S), avec toutes leurs tailles plus petites. Une section facultative de plus, `IMGS`.
+  - **Dans la page** : la chaise s'affiche d'abord dans sa couleur unie, puis prend ses images dès qu'elles sont décodées. Le décodeur officiel (`web/basis/`) tourne dans un fil à part, n'est chargé que pour un objet qui a des images, et s'arrête ensuite. S'il échoue, la couleur unie reste.
+  - Le format suit la carte graphique : ETC2, sinon BC, sinon ASTC, sinon sans compression. `&images=etc2`, `bc`, `astc`, `rgba` ou `none` l'impose.
+
+  | Mesure | |
+  |---|---|
+  | Fichier de la chaise | 728 Ko (217 avant) : couleur 142, relief 227, surface 92 |
+  | Décodeur, une fois par visiteur | 260 Ko avec gzip, 217 avec brotli |
+  | Mémoire graphique, trois images de 1 024 | ETC2 2,7 Mo ; BC et ASTC 4 Mo ; sans compression 16 Mo |
+  | Décodage, dans le nuage | 26 à 54 ms |
+
+- Le relief est rangé en deux images dans une (pente à droite, pente en haut) : mesuré, une erreur moyenne de 1,4° au lieu de 2,7°.
+- **WebGPU se vérifie enfin dans le nuage** : Chrome l'émule, mais ne l'amène pas à l'écran, même pour une page rouge ; il faut lire l'image dans la page, juste après son dessin. Vu ainsi, WebGPU et WebGL 2 donnent la même image à une nuance près, pour la chaise comme pour les dix matières. Réglages : `--enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --use-angle=swiftshader --use-vulkan=swiftshader --enable-features=Vulkan`.
+- Erreurs commises, toutes vues à l'écran et par aucun essai Rust :
+  - WebGL 2 lit en noir une pile d'une seule image (wgpu en fait une image simple). Les triangles se dessinent maintenant par groupe d'images.
+  - WebGL 2 refusait un choix entre entiers ; WebGPU lisait un « < » comme le début d'un type. Le premier donnait un écran noir, le second un écran blanc.
+  - Une vue immobile dormait à l'arrivée des images : la chaise restait unie jusqu'au premier toucher.
+- Limites : le budget léger (300 Ko) n'est pas tenu, un téléphone modeste télécharge tout le fichier : à régler avec les paliers (étape 9). Pas vu sur un vrai téléphone, et `basis-universal`, comme `meshopt`, compile du C++ : à vérifier sous Windows. Refusés avec leur raison : une image déplacée par le modèle (`KHR_texture_transform`), deux façons de poser les images dans une matière.
+- Vérifié : 380 essais Rust ; l'essai Chrome des objets pleins compare les quatre formats entre eux et essaie une image abîmée ; la suite Chrome entière, en cours au moment de cet envoi.
+- Reste : l'étape 8, les niveaux de détail et le lointain.
+
+---
+
 ## 2026-12-26 — La matière et le ciel : la chaise en bois (étape 6 du plan 3D)
 
 ![La chaise en bois sombre, de face et de côté, devant un ciel flou](images/2026-12-26-chaise-en-bois.png)
@@ -19,8 +48,8 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ![Dix boules : un métal en haut, une peinture en bas, de poli à mat](images/2026-12-26-matieres.png)
 
-- Vérifié : 378 essais Rust ; la suite Chrome entière, en cours au moment de cet envoi. L'essai des objets pleins compare aussi le ciel et le sol reflétés par un métal poli et par un métal mat ; contre-épreuve : avec une seule rugosité pour tous, il échoue.
-- Choix faits sans Yocthan, à lui montrer : un ciel calculé plutôt qu'une photo de ciel (Poly Haven), et ce ciel visible derrière l'objet, à la place du fond noir où le bois sombre se perdait.
+- Vérifié : 378 essais Rust ; la suite Chrome entière, 103 réussis (en deux moitiés ; dans la première, la zone de dessin est restée bloquée une fois, sans cause trouvée, puis a réussi). L'essai des objets pleins compare aussi le ciel et le sol reflétés par un métal poli et par un métal mat ; contre-épreuve : avec une seule rugosité pour tous, il échoue.
+- Choix confirmés par Yocthan (« Garde le ciel calculé ») : un ciel calculé plutôt qu'une photo de ciel (Poly Haven), et ce ciel visible derrière l'objet, à la place du fond noir où le bois sombre se perdait.
 - Erreurs commises :
   - 64 directions par point du ciel laissaient des stries sur le métal mat, vues à l'écran, par aucun essai. Il y en a 256.
   - L'essai classait le cube vert de dos en « bois », car sombre lui aussi : la teinte se regarde avant la clarté.
