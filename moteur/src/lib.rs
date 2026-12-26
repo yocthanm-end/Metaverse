@@ -28,6 +28,8 @@ pub mod state;
 pub mod stopwatch;
 pub mod files;
 pub mod fonts;
+// Découper une forme (ADR-111) : `form: hexagon` dans un style, huit formes nommées.
+pub mod forms;
 pub mod format;
 pub mod gestures;
 // Une grille qui place ses cases : plusieurs colonnes ou lignes, des zones nommées (ADR-104).
@@ -44,6 +46,8 @@ pub mod movement;
 pub mod navigation;
 // Des nombres négatifs (ADR-102) : `negative: [temperature]`.
 pub mod negative;
+// Le champ mot de passe (ADR-114) : la page ne le lit jamais ; il part seulement avec son formulaire.
+pub mod password;
 pub mod tools;
 pub mod flat;
 pub mod rules;
@@ -109,6 +113,9 @@ pub fn check_page(source: &str) -> Result<Program, Error> {
     let program = holo::read(source)?;
     blocks::check_blocks(&program)?;
     styles::check_styles(&program)?;
+    // Les champs mot de passe (ADR-114) : avant tout ce qui lit les valeurs, car ils n'en ont pas
+    // (`value:` refusé, avec la raison, même pour une valeur partagée).
+    password::check(&program)?;
     // Les valeurs partagées (ADR-079) : rien ne les change sans passer par le serveur.
     shared::check(&program)?;
     // Les listes calculées (lot 2 du web) : d'abord, car les lignes et les règles les nomment.
@@ -263,6 +270,8 @@ pub fn vocabulary() -> String {
             "true", "false", "item", "circle", "square", "triangle", "diamond", "start", "center", "end", "between", "topLeft", "top", "topRight", "left", "right", "bottomLeft", "bottom",
             "bottomRight", "linear", "smooth", "out", "in", "back", "spring", "bounce", "forever", "grid", "row", "column", "diagonal", "date", "time", "color", "none", "uppercase",
             "lowercase", "capitalize", "underline", "line-through", "bold", "italic", "normal", "solid", "dashed", "dotted", "members", "everyone",
+            // Les formes de plus (ADR-111), pour `Shape(form:)` et `form:` dans un style.
+            "hexagon", "star", "heart", "wave",
         ]),
         list(&["count", "total", "year", "month", "day", "weekday", "hour", "minute", "account", "signedIn", "scroll"]),
         list(format::FORMATS),
@@ -323,8 +332,14 @@ pub fn visitor_page(source: &str, base: &str, state: &str, tried: &[String]) -> 
     let html = with_shared_mark(&program, flat::site_html_from(&program, &program.root, base, "", Some(&start))?, state);
     let written = state.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     let mut page = gestures::without_script(&html.replacen(" data-title=\"", &format!(" data-visit=\"{written}\" data-title=\""), 1), &shared::keyed_lists(&program));
-    for form in tried {
-        let errors: Vec<(String, String)> = form_errors(source, state, form).lines().filter_map(|line| line.split_once('|')).map(|(bind, message)| (bind.to_string(), message.to_string())).collect();
+    for tried in tried {
+        // Un mot de passe refusé (ADR-114) : le serveur n'a gardé que le code du refus, `Login:wrong`,
+        // jamais le mot de passe ; son message s'écrit sous le champ, dans la langue de la page.
+        let (form, code) = tried.split_once(':').unwrap_or((tried.as_str(), ""));
+        let mut errors: Vec<(String, String)> = form_errors(source, state, form).lines().filter_map(|line| line.split_once('|')).map(|(bind, message)| (bind.to_string(), message.to_string())).collect();
+        if password::is_code(code) && password::of_named_form(&program, form).is_some() {
+            errors.push((password::FIELD.to_string(), password::message(&program, form, code)));
+        }
         page = gestures::with_errors(&page, form, &errors);
     }
     Ok(page)
@@ -590,6 +605,15 @@ pub fn form_errors(source: &str, state: &str, form_name: &str) -> String {
         .map(|(field, message)| format!("{field}|{message}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Ce qui ne va pas dans le mot de passe d'un formulaire (ADR-114), d'après sa seule longueur, en
+/// caractères (des points de code Unicode) : `holo-password|Au moins 12 caractères.`. Le moteur ne
+/// reçoit jamais le mot de passe lui-même. `secure` : la page est en HTTPS, ou sur ce PC. Vide :
+/// il peut partir, ou le formulaire n'a pas de mot de passe.
+pub fn password_errors(source: &str, form_name: &str, length: usize, secure: bool) -> String {
+    let Ok(program) = check_page(source) else { return String::new() };
+    password::errors(&program, form_name, length, secure).into_iter().map(|(field, message)| format!("{field}|{message}")).collect::<Vec<_>>().join("\n")
 }
 
 /// Pour le serveur : ce qu'un formulaire a envoyé est-il bon ? Une ligne par erreur ; vide s'il
@@ -1022,6 +1046,33 @@ pub fn resume(source: &str, kept: &str) -> String {
     // Seules les listes que la page dit garder sont reprises (ADR-044).
     let lists: lists::Lists = lists::reread(&program, kept).into_iter().map(|(name, elements)| if kept_values.contains(&name) { (name, elements) } else { (name.clone(), lists::initial(&program).into_iter().find(|(n, _)| *n == name).map(|(_, e)| e).unwrap_or_default()) }).collect();
     write_all(&program, &state::resume(&program, kept), &texts, &lists)
+}
+
+/// L'état qu'un serveur a écrit dans la page (`data-visit`, ADR-074), avec par-dessus ce que ce
+/// navigateur a gardé (`keep`), relu avec la même méfiance que `resume`. Seules les valeurs
+/// vraiment gardées passent : les autres, et celles que `keep` ne nomme pas, restent au serveur.
+pub fn resume_over(source: &str, state: &str, kept: &str) -> String {
+    let Ok(program) = check_page(source) else { return String::new() };
+    let names = state::kept_values(&program).unwrap_or_default();
+    let found: Vec<&str> = kept.split(';').filter_map(|chunk| chunk.split_once('=')).map(|(name, _)| name).filter(|name| names.iter().any(|known| known == name)).collect();
+    if found.is_empty() {
+        return state.to_string();
+    }
+    fn over<T>(mut base: Vec<(String, T)>, back: Vec<(String, T)>, found: &[&str]) -> Vec<(String, T)> {
+        for (name, value) in back.into_iter().filter(|(name, _)| found.contains(&name.as_str())) {
+            if let Some((_, place)) = base.iter_mut().find(|(known, _)| *known == name) {
+                *place = value;
+            }
+        }
+        base
+    }
+    let back = resume(source, kept);
+    write_all(
+        &program,
+        &over(state::reread(&program, state), state::reread(&program, &back), &found),
+        &over(state::reread_texts(&program, state), state::reread_texts(&program, &back), &found),
+        &over(lists::reread(&program, state), lists::reread(&program, &back), &found),
+    )
 }
 
 /// Les valeurs que la page retient le temps de la visite (ADR-113) : `prenom,personnes`. Vide

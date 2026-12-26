@@ -1,0 +1,123 @@
+// Mon premier site en HoloCode. Ce fichier est à toi : change tout ce que tu veux.
+//
+// Pour le voir : clique sur ▶ en haut à droite de ce fichier (ou Ctrl+Alt+H).
+// Change un mot, reclique sur ▶ : la page change.
+// Si tu fais une erreur, Chrome affiche le message du moteur, avec la ligne.
+
+Page(
+  title: "Mon site",                // le titre de l'onglet
+
+  // Ce que la page montre, dans l'ordre, séparé par des virgules.
+  children: [
+    H1("Bienvenue sur mon site"),   // un grand titre
+
+    // Une phrase entre guillemets, seule, est un paragraphe.
+    "Ceci est un paragraphe. Une phrase entre guillemets suffit.",
+
+    // Le même, écrit avec son bloc P, pour lui poser un style : .encadre
+    P.encadre("Ce paragraphe porte le style **encadre**, défini en bas du fichier."),
+
+    H2("Ce que je propose"),        // un titre de niveau 2
+    List(children: [
+      "Premier élément",
+      "Deuxième élément",
+      "Troisième élément",
+    ]),
+
+    // Un bouton. Son nom (Entrer) sert à la règle écrite plus bas.
+    Button(name: Entrer, text: "Entrer dans mon monde"),
+
+    // Un point : une lumière sur la page. Dedans, un deuxième site.
+    Point(
+      name: MonMonde,
+      seed: 2026,                   // la graine : change ce nombre, le monde change
+      fragments: 8,                 // en combien de points il se morcelle
+      color: "#4CC9F0",
+
+      // Le site à l'intérieur du point.
+      inside: World(
+        children: [
+          H1("Mon monde"),
+          P("Ceci est un deuxième site, à l'intérieur du point."),
+          Button(name: Retour, text: "Revenir à mon site"),
+        ],
+        rules: [
+          On(Retour.tap, effect: MonMonde.leave),   // bouton Retour touché : on sort du point
+        ],
+      ),
+    ),
+  ],
+
+  // Un site planté dans un seul pixel de la page. Au repos, il fait un pixel : on ne le
+  // remarque pas. Zoome (Ctrl + molette) juste au-dessus du bouton « Entrer dans mon monde »,
+  // tout à droite : un point rose apparaît. Clique dessus : on s'en approche, puis on entre.
+  pixels: [
+    Point(
+      name: Secret,
+      above: Entrer,                // planté juste au-dessus du bloc nommé Entrer, à droite
+      seed: 77,
+      fragments: 5,
+      color: "#FF4D6D",             // rose, pour le distinguer du reste de la page
+      inside: World.secret(         // le site à l'intérieur du pixel, avec son propre style
+        children: [
+          H1("Le site caché"),
+          P("Ce site vit à l'intérieur d'un seul pixel de la page."),
+          Button(name: Sortir, text: "Ressortir"),
+        ],
+        rules: [
+          On(Sortir.tap, effect: Secret.leave),
+        ],
+
+        // Et la boucle continue : le site caché a lui aussi un pixel qui contient un site.
+        // Ouvre le site caché en grand (un deuxième clic dessus), puis zoome au-dessus du
+        // bouton « Ressortir », tout à droite : un point doré.
+        pixels: [
+          Point(
+            name: Tresor,
+            above: Sortir,
+            seed: 5,
+            fragments: 7,
+            color: "#FFD166",
+            inside: World.tresor(
+              children: [
+                H1("Le trésor"),
+                P("Un troisième site, dans un pixel du site caché."),
+                Button(name: Remonter, text: "Remonter"),
+              ],
+              rules: [
+                On(Remonter.tap, effect: Tresor.leave),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  ],
+
+  // Les règles : quand ceci arrive, on demande cela. Aucun code dans les boutons.
+  rules: [
+    On(Entrer.tap, effect: MonMonde.enter),         // bouton Entrer touché : on entre dans le point
+  ],
+)
+
+// ---------------------------------------------------------------- les styles
+// Comme en CSS. Ils viennent après la page.
+
+// Le style de la page entière : son contenu le reprend.
+Page { background: #0b1020; color: white; font-family: Georgia, serif; padding: 24px 16px; }
+
+// Le style de tous les H1, de tous les H2.
+H1 { color: #4CC9F0; font-size: 32px; text-align: center; }
+H2 { color: #4CC9F0; font-size: 22px; }
+
+// Un style nommé : il ne touche que les blocs marqués .encadre
+.encadre {
+  background: #16203a;
+  border: 1px solid #4CC9F0;
+  border-radius: 12px;
+  padding: 8px 16px;
+}
+
+// Le style du site caché dans le pixel : d'autres couleurs que le site principal.
+.secret { background: #3a0d1a; color: #FFD6DE; }
+.tresor { background: #3a2f0d; color: #FFF3C4; }

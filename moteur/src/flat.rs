@@ -39,6 +39,11 @@ grid-template-columns:repeat(auto-fill,minmax(min(100%,max(7.5rem,calc((100% - (
 :where(.holo-Input){display:flex;flex-direction:column;gap:4px;align-items:flex-start}\
 :where(.holo-Input input){font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:6px 10px;width:120px}\
 :where(.holo-Input input[type=text]){width:min(100%,280px);box-sizing:border-box}:where(.holo-Input input[type=file]){width:min(100%,360px);box-sizing:border-box}\
+:where(.holo-password){display:grid;grid-template-columns:minmax(0,max-content) auto;gap:4px 8px;align-items:end;justify-content:start}\
+:where(.holo-password>label){display:flex;flex-direction:column;gap:4px;align-items:flex-start;min-width:0}:where(.holo-password input){width:min(100%,280px);box-sizing:border-box}\
+:where(.holo-reveal){font:inherit;color:inherit;cursor:pointer;background:transparent;border:1px solid currentColor;border-radius:6px;padding:6px 12px;min-height:24px}\
+:where(.holo-reveal[aria-pressed=true]){background:color-mix(in srgb,currentColor 18%,transparent)}:where(.holo-reveal[hidden]){display:none}\
+:where(.holo-password>p){grid-column:1/-1;margin:0;font-size:.9em}:where(.holo-password input:disabled){opacity:.6;cursor:not-allowed}\
 :where(.holo-Checkbox){display:flex;align-items:center;gap:8px;cursor:pointer}\
 :where(.holo-Checkbox input){width:18px;height:18px;margin:0;accent-color:currentColor}\
 :where(.holo-Input textarea){font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:6px 10px;width:min(100%,480px);box-sizing:border-box;resize:vertical}\
@@ -90,8 +95,6 @@ transition:left .12s linear,top .12s linear,transform .12s linear}\
 :where(.holo-forme-circle){border-radius:50%}\
 :where(.holo-Board .holo-Shape){width:calc(var(--holo-n,48)*100cqw/640);height:calc(var(--holo-n,48)*100cqw/640)}\
 :where(.holo-Board .holo-Point){width:10cqw;height:10cqw}\
-:where(.holo-forme-triangle){clip-path:polygon(50% 0,100% 100%,0 100%)}\
-:where(.holo-forme-diamond){clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}\
 :where(.holo-Hr){border:0;border-top:1px solid currentColor;opacity:0.4;height:0}\
 :where(dl.holo-List dt){font-weight:bold}:where(dl.holo-List dd){margin:0 0 8px 0}\
 :where(.holo-Quote){border-left:3px solid currentColor;padding:0 0 0 12px;font-style:italic}\
@@ -153,6 +156,11 @@ pub fn site_html_from(program: &Program, page: &Block, base: &str, title: &str, 
 thread_local! {
     /// La langue de la page en cours : le texte caché d'un lien vers un nouvel onglet la suit (ADR-073).
     static LANGUAGE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+thread_local! {
+    /// Le formulaire dont on fabrique les champs : un mot de passe porte son nom (ADR-114).
+    static FORM: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 fn set_language(program: &Program) {
@@ -688,8 +696,9 @@ fn raw_site_html(program: &Program, page: &Block, base: &str, title: &str, start
         share.push_str(&format!(" data-visit-names=\"{}\"", escape(&visit.join(" "))));
     }
     Ok(format!(
-        "<style>{}{BASE}{}</style><div class=\"{classes}\" data-title=\"{title}\"{title_follows}{live}{share}>{header}<main>{body}</main>{footer}{worlds}</div>",
+        "<style>{}{BASE}{}{}</style><div class=\"{classes}\" data-title=\"{title}\"{title_follows}{live}{share}>{header}<main>{body}</main>{footer}{worlds}</div>",
         fonts(&program.root, base)?,
+        crate::forms::shapes_css(program),
         css(program, base)
     ))
 }
@@ -1044,6 +1053,8 @@ fn css(program: &Program, base: &str) -> String {
         // tout se range (640px sans rien écrire), par exemple sur un ordinateur.
         let page = matches!(&rule.target, Target::Type(t) if t == "Page");
         let declaration = |setting: &crate::holo::Setting| match setting.name.as_str() {
+            // Une forme (ADR-111) : la découpe et les coins, ensemble.
+            "form" => crate::forms::declaration(&setting.value),
             "max-width" if page => format!("--holo-width:{};", css_value(setting, base)),
             // Les filtres (ADR-108) sont composés plus bas, en un seul `filter` ; le flou de
             // derrière va sur le `::backdrop` de la fenêtre.
@@ -1093,6 +1104,11 @@ fn css(program: &Program, base: &str) -> String {
         // de focus reste net. Écrit après les états, il passe avant le survol et l'appui.
         if crate::filters::filtered(rule) {
             output.push_str(&format!("{}:focus-visible{{filter:none}}", selector.split(',').collect::<Vec<_>>().join(":focus-visible,")));
+        }
+        // Au clavier (ADR-111), un bloc découpé en polygone qui a le focus se montre entier : la
+        // découpe couperait son cadre de focus. Écrit après les états, et plus précis qu'eux.
+        if crate::forms::cuts(rule) {
+            output.push_str(&format!("{}{{clip-path:none}}", selector.split(',').map(|s| format!("{s}:focus-visible")).collect::<Vec<_>>().join(",")));
         }
     }
     output
@@ -1556,6 +1572,13 @@ fn render(value: &Value, output: &mut String, worlds: &mut String, base: &str, p
         }
         // Un champ où le visiteur écrit un nombre, et une case qu'il coche. Chacun présente une
         // valeur de la page ; l'étiquette est obligatoire (ADR-027). `etat.rs` les a vérifiés.
+        // Un mot de passe (ADR-114) : sans valeur, ni nom, ni longueur qui le couperait ; son bouton
+        // « Montrer » et sa note suivent la langue de la page.
+        "Input" if crate::password::is_password(block) => {
+            let french = LANGUAGE.with(|l| l.borrow().is_empty() || l.borrow().starts_with("fr"));
+            let form = FORM.with(|f| f.borrow().clone());
+            output.push_str(&crate::password::html(block, &classes, &form, french));
+        }
         "Input" | "Checkbox" => {
             let (Some(Value::Name(value)), Some(Value::Text(label))) = (block.argument("value").map(|a| &a.value), block.argument("label").map(|a| &a.value)) else {
                 return Err(Error { message: format!("« {} » attend « value » et « label »", block.name), pos: block.pos });
@@ -1836,14 +1859,17 @@ fn render(value: &Value, output: &mut String, worlds: &mut String, base: &str, p
             };
             output.push_str(&format!("<span class=\"{classes}\"{name} role=\"timer\" aria-label=\"{}\" data-stopwatch=\"{}\">{shown}</span>", escape(&label), escape(value)));
         }
-        // Une forme simple, d'une seule couleur : un rond, un carré, un triangle, un losange.
+        // Une forme simple, d'une seule couleur : un rond, un carré, un triangle, un losange ; depuis
+        // ADR-111, aussi un hexagone, une étoile, un cœur, une vague (`forms::FORMS`). Une forme en
+        // polygone se dessine dans le bloc (`forms::shapes_css`), qui n'est jamais découpé lui-même :
+        // son cadre de focus se voit.
         "Shape" => {
             let (mut shape, mut pace) = (None, String::new());
             for argument in &block.arguments {
                 match (argument.name.as_deref(), &argument.value) {
                     (Some("name" | "x" | "y" | "drag"), _) => {}
-                    (Some("form"), Value::Name(word)) if ["circle", "square", "triangle", "diamond"].contains(&word.as_str()) => shape = Some(word.as_str()),
-                    (Some("form"), _) => return Err(Error { message: "« Shape(form: …) » attend l'un de ces mots : circle, square, triangle, diamond".into(), pos: argument.pos }),
+                    (Some("form"), Value::Name(word)) if crate::forms::FORMS.contains(&word.as_str()) => shape = Some(word.as_str()),
+                    (Some("form"), _) => return Err(Error { message: format!("« Shape(form: …) » attend l'un de ces mots : {}", crate::forms::FORMS.join(", ")), pos: argument.pos }),
                     (Some("color"), Value::Text(color)) if is_color(color) => pace.push_str(&format!("--holo-color:{color};")),
                     (Some("color"), _) => return Err(Error { message: "« Shape(color: …) » attend une couleur entre guillemets, comme \"#E9B44C\"".into(), pos: argument.pos }),
                     (Some("size"), Value::Number { value, unit: Some(unit), .. }) if unit == "px" && (8.0..=400.0).contains(value) => pace.push_str(&format!("--holo-size:{value}px;--holo-n:{value};")),
@@ -2082,7 +2108,10 @@ fn render(value: &Value, output: &mut String, worlds: &mut String, base: &str, p
                 }
             }
             output.push_str(&format!("<form class=\"{classes}\"{name} novalidate>"));
-            children(block, output, worlds, base)?;
+            FORM.with(|f| *f.borrow_mut() = name_of(block).unwrap_or_default().to_string());
+            let made = children(block, output, worlds, base);
+            FORM.with(|f| f.borrow_mut().clear());
+            made?;
             output.push_str("</form>");
         }
         "Point" => {
@@ -2621,7 +2650,7 @@ mod tests {
         page("Page(state: State(n: 0, sx: 5), children: [ Board(children: [ Shape(name: S, form: square, x: sx, y: 50, drag: true) ]) ], rules: [ On(S.tap, effect: n.add(1)) ])").unwrap();
         for (source, message) in [
             ("Page(children: [ Shape(color: \"red\") ])", "attend « form »"),
-            ("Page(children: [ Shape(form: hexagon) ])", "circle, square, triangle, diamond"),
+            ("Page(children: [ Shape(form: pentagon) ])", "circle, square, triangle, diamond"),
             ("Page(children: [ Shape(form: circle, color: \"url(x)\") ])", "attend une couleur"),
             ("Page(children: [ Shape(form: circle, size: 5000px) ])", "entre 8px et 400px"),
             ("Page(children: [ Shape(form: circle, border: 2) ])", "n'a pas de paramètre « border »"),
@@ -2629,6 +2658,36 @@ mod tests {
             let error = page(source).unwrap_err();
             assert!(error.message.contains(message), "{source}\n→ {error}");
         }
+    }
+
+    #[test]
+    fn a_shape_is_drawn_inside_its_button_and_a_style_cuts_an_image() {
+        // ADR-111 : huit formes pour Shape ; une forme en polygone se dessine dans le bouton, qui
+        // n'est jamais découpé lui-même (son cadre de focus se voit) ; seulement les formes de la page.
+        let html = page("Page(children: [ Shape(name: Etoile, form: star, color: \"#E9B44C\"), Shape(form: wave), Shape(form: circle) ])").unwrap();
+        assert!(html.contains("<button type=\"button\" class=\"holo-Shape holo-forme-star\" data-name=\"Etoile\" aria-label=\"Etoile\" style=\"--holo-color:#E9B44C;\"></button>"), "{html}");
+        assert!(html.contains(":where(.holo-forme-star){background:transparent}:where(.holo-forme-star)::before{content:\"\";display:block;width:100%;height:100%;background:var(--holo-color,currentColor);clip-path:polygon(50% 0,61.8% 38.2%,"), "{html}");
+        assert!(html.contains(":where(.holo-forme-wave)::before") && !html.contains("holo-forme-heart") && !html.contains("holo-forme-triangle"), "{html}");
+        assert!(!html.contains("{clip-path:polygon"), "un bloc découpé lui-même : {html}");
+        let error = page("Page(children: [ Shape(form: polygon) ])").unwrap_err();
+        assert!(error.message.contains("circle, square, triangle, diamond, hexagon, star, heart, wave"), "{error}");
+        // Dans un style : la découpe et les coins ; au focus du clavier, le bloc entier, après les
+        // états ; le rond garde son cadre, qui suit sa courbe : pas de règle de focus.
+        let source = "Page(children: [ Image.ruche(source: \"a.png\", alt: \"\"), Image.rond(source: \"a.png\", alt: \"\"), Drawing(label: \"Un dessin\", width: 100, height: 50, children: [ Rect(x: 0, y: 0, width: 100, height: 50) ]) ])\n\
+            .ruche { form: hexagon; opacity: 0.9; phone: { form: square; } }\n\
+            .rond { form: circle; border: 2px solid white; }\n\
+            Drawing { form: wave; }";
+        let html = crate::flat_view(source, "/ex/").unwrap();
+        for expected in [
+            ".holo-s-ruche{clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);border-radius:0;opacity:0.9;}@media (max-width:640px){.holo-s-ruche{clip-path:none;border-radius:0;}}.holo-s-ruche:focus-visible{clip-path:none}",
+            ".holo-s-rond{clip-path:none;border-radius:50%;border:2px solid white;}",
+            ".holo-Drawing{clip-path:polygon(0 0,100% 0,100% 90%,",
+            "0 90%);border-radius:0;}.holo-Drawing:focus-visible{clip-path:none}",
+        ] {
+            assert!(html.contains(expected), "manque : {expected}\n{html}");
+        }
+        // « form » n'arrive jamais tel quel au navigateur, qui ne le connaît pas.
+        assert!(!html.contains(".holo-s-rond:focus-visible") && !html.contains("{form:") && !html.contains(";form:"), "{html}");
     }
 
     #[test]
