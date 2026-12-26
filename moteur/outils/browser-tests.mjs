@@ -161,13 +161,20 @@ async function session(target) {
   let n = 0;
   const waiting = new Map();
   const errors = [];
+  // Ce que la page a dit d'elle-même (console.warn, console.error) : montré quand un essai rate.
+  const notes = [];
   // Ce que Chrome annonce de lui-même (une demande retenue, par exemple), pour un essai qui l'écoute.
   const listeners = new Map();
   ws.onmessage = (m) => {
     const r = JSON.parse(m.data);
     if (r.method === "Runtime.exceptionThrown") {
       const d = r.params.exceptionDetails;
-      errors.push((d.exception?.description ?? d.text ?? "erreur").split("\n")[0]);
+      // Le moteur rejette avec un simple texte : il est dans `value`, pas dans `description`.
+      const value = d.exception?.value;
+      errors.push((d.exception?.description ?? (value === undefined ? d.text : `${d.text} ${value}`) ?? "erreur").split("\n")[0]);
+    }
+    if (r.method === "Runtime.consoleAPICalled" && ["warning", "error"].includes(r.params.type)) {
+      notes.push(r.params.args.map((a) => a.value ?? a.description ?? "").join(" ").split("\n").slice(0, 3).join(" / ").slice(0, 400));
     }
     if (r.method) listeners.get(r.method)?.(r.params);
     waiting.get(r.id)?.(r);
@@ -179,6 +186,7 @@ async function session(target) {
   return {
     send,
     errors,
+    notes,
     on(method, handler) {
       if (handler) listeners.set(method, handler);
       else listeners.delete(method);
@@ -1272,9 +1280,9 @@ const tests = [
         if (f.hidden) faults.push(`${back ? "Maj + Tab" : "Tab"} : « ${f.name} » ${f.hidden} ${JSON.stringify(f.at)}`);
         return f.name;
       };
-      for (let i = 0; i < 10 && (await step(false)) !== "Leçon 1 : une page →"; i++);
+      for (let i = 0; i < 10 && (await step(false)) !== "Leçon 130 : partager la page →"; i++);
       for (let i = 0; i < 10 && (await step(true)) !== "Ce que c'est"; i++);
-      check("le clavier passe par le bas de la page et revient en haut", walk.includes("Leçon 1 : une page →") && walk.some((n) => n.startsWith("Les Perséides")) && walk.at(-1) === "Ce que c'est", walk);
+      check("le clavier passe par le bas de la page et revient en haut", walk.includes("Leçon 130 : partager la page →") && walk.some((n) => n.startsWith("Les Perséides")) && walk.at(-1) === "Ce que c'est", walk);
       summary.keyboard = walk.join(" → ");
       // Le piège connu d'un en-tête collé : un lien à l'écran, mais sous la barre (ou sous le bouton
       // du bas). Le navigateur le croit visible et ne défile pas ; la marge laissée au focus le fait
@@ -3176,6 +3184,62 @@ const tests = [
       served.stop();
     }
   }],
+  ["holo serve : ce que keep a gardé revient au rechargement ; un compte garde les siennes, et ne les laisse pas à l'appareil (leçon 17, serve)", async (_, b) => {
+    const served = await startHoloServe(["17-garder.holo"]);
+    const q = page(b, served.base);
+    const lesson = "/17-garder.holo";
+    const shows = (kept, lost, timeout = 40000) => q.until(`document.readyState === "complete" && document.getElementById("page")?.innerText.includes("Gardé : ${kept}. Pas gardé : ${lost}.")`, timeout);
+    const tap = async (name, times) => { for (let i = 0; i < times; i++) await q.click(`[data-name="${name}"]`); };
+    const stored = () => q.value(`localStorage.getItem("holo:${lesson}") ?? "(rien)"`);
+    const forget = () => b.send("Network.clearBrowserCookies").then(() => b.send("Storage.clearDataForOrigin", { origin: served.base, storageTypes: "cookies,local_storage" }));
+    const password = "une phrase que je connais";
+    try {
+      await forget();
+      // Un visiteur que le serveur ne connaît pas : deux gardés, un perdu, puis on recharge.
+      await q.open(lesson, 300);
+      await tap("Garde", 2);
+      await tap("Perdu", 1);
+      const counted = await shows(2, 1);
+      await q.open(lesson, 300);
+      const back = await shows(2, 0);
+      // Le serveur le connaît un peu (un toucher sans JavaScript) : ce que keep ne nomme pas vient
+      // du serveur, ce que keep nomme vient de ce navigateur.
+      await b.send("Emulation.setScriptExecutionDisabled", { value: true });
+      await q.open(lesson, 300);
+      await q.click('[data-name="Perdu"]');
+      await shows(0, 1, 10000);
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      await q.open(lesson, 300);
+      const mixed = await shows(2, 1);
+      // Un compte : l'état du compte seul, et rien d'écrit dans le navigateur.
+      const before = await stored();
+      await q.open(`/account/signup?next=${lesson}`, 300);
+      await q.type("#name", "Dora");
+      await q.type("#password", password);
+      await q.type("#again", password);
+      await q.click('main form button[type="submit"]');
+      await q.until(`document.readyState === "complete" && location.pathname === "${lesson}"`, 10000);
+      const accountStart = await shows(0, 0);
+      await tap("Garde", 3);
+      const accountCounted = await shows(3, 0);
+      const mirrored = (await q.until("window.__holoMirrored", 5000)) && (await q.value("window.__holoMirrored.then(() => true)"));
+      const untouched = (await stored()) === before;
+      await q.open(lesson, 300);
+      const accountBack = await shows(3, 0);
+      // Déconnecté : l'appareil retrouve ce que LUI avait gardé, jamais les valeurs du compte.
+      await q.open("/account", 300);
+      await q.click('form[action="/account/signout"] button');
+      await q.until(`document.readyState === "complete" && location.search === "?done=signedout"`, 10000);
+      await q.open(lesson, 300);
+      const out = await q.until(`document.getElementById("page")?.innerText.includes("Gardé : 2.")`, 40000);
+      const ok = counted && back && mixed && accountStart && accountCounted && mirrored && untouched && accountBack && out;
+      return [ok, `compté : ${counted} ; rechargé, gardé 2 et perdu 0 : ${back} ; le serveur en sait un peu, 2 et 1 : ${mixed} ; compte neuf à zéro : ${accountStart}, compté 3 : ${accountCounted}, renvoyé : ${mirrored}, navigateur intact : ${untouched}, rechargé : ${accountBack} ; déconnecté, 2 de nouveau : ${out}${ok ? "" : ` ; page : ${await q.text().catch(() => "?")}`}`];
+    } finally {
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      await forget();
+      served.stop();
+    }
+  }],
   ["le panier suit le compte, sur deux appareils, avec et sans JavaScript (serve)", async (_, b) => {
     const served = await startHoloServe(["104-se-connecter.holo", "105-une-page-reservee.holo", "106-le-panier-qui-suit-le-compte.holo"]);
     const q = page(b, served.base);
@@ -3671,12 +3735,14 @@ try {
     const t0 = Date.now();
     let ok = false;
     let detail = "";
+    browser.notes.length = 0;
     try {
       [ok, detail] = await run(p, browser);
     } catch (e) {
       detail = String(e?.message ?? e);
     }
     if (!ok) failures += 1;
+    if (!ok) for (const note of [...new Set(browser.notes)].slice(0, 6)) detail += `\n      la page a dit : ${note}`;
     console.log(`${ok ? "OK  " : "RATÉ"} ${name} — ${detail} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   }
 } finally {

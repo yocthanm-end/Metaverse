@@ -330,6 +330,12 @@ pub fn resume(source: &str, kept: &str) -> String {
     crate::resume(source, kept)
 }
 
+/// L'état écrit par le serveur (`data-visit`), avec par-dessus ce que ce navigateur a gardé.
+#[wasm_bindgen]
+pub fn resume_over(source: &str, state: &str, kept: &str) -> String {
+    crate::resume_over(source, state, kept)
+}
+
 /// Les valeurs que la page retient le temps de la visite (ADR-113) : `prenom,personnes`.
 #[wasm_bindgen]
 pub fn visit_names(source: &str) -> String {

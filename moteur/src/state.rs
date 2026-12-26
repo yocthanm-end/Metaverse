@@ -3511,6 +3511,11 @@ mod tests {
         assert_eq!(crate::to_keep(source, "tip=12;gift=1;visits=9"), "tip=12;gift=1");
         assert_eq!(crate::resume(source, "tip=12;gift=1;visits=9;intrus=3"), "tip=12;gift=1;visits=0");
         assert_eq!(crate::resume(source, "n'importe quoi"), "tip=0;gift=0;visits=0");
+        // L'état écrit par holo serve : ce que le navigateur a gardé passe par-dessus, et rien d'autre.
+        // Une valeur que `keep` ne nomme pas, ou qui n'a pas été gardée, reste celle du serveur.
+        assert_eq!(crate::resume_over(source, "tip=3;gift=1;visits=7", "tip=12;visits=9;intrus=3"), "tip=12;gift=1;visits=7");
+        assert_eq!(crate::resume_over(source, "tip=3;gift=1;visits=7", ""), "tip=3;gift=1;visits=7");
+        assert_eq!(crate::resume_over(source, "tip=3;gift=1;visits=7", "n'importe quoi"), "tip=3;gift=1;visits=7");
         // Une case déjà cochée et un champ déjà rempli le sont dès le premier affichage.
         let filled_in = crate::flat_view(&source.replace("State(tip: 0, gift: 0", "State(tip: 8, gift: 1"), "").unwrap();
         assert!(filled_in.contains("value=\"8\" data-bind=\"tip\"") && filled_in.contains("<input type=\"checkbox\" data-bind=\"gift\" checked>"), "{filled_in}");

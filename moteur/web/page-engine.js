@@ -5,7 +5,7 @@
   // dessin (les points, les mondes, la vue points) est un second moteur, chargé seulement quand
   // la page s'en sert : une page qui ne fait que bouger ne le télécharge jamais.
   import init, {
-    flat_view, effects, initial_state, arbitrate, submission, form_errors, format_value, format_date, list_html, page_title, from_query, address_query, address_names, chart_html, shapes_html, module_info, module_finished, module_input, module_received, delays, reads_time, set_now, set_second, reads_seconds, stopwatch_stopped, advance_clock, conditions, clocks, touched_ones, keypresses, imports, data, receive, input, drag, to_keep, resume, neighbour_worlds, view_settings, needs_drawing,
+    flat_view, effects, initial_state, arbitrate, submission, form_errors, format_value, format_date, list_html, page_title, from_query, address_query, address_names, chart_html, shapes_html, module_info, module_finished, module_input, module_received, delays, reads_time, set_now, set_second, reads_seconds, stopwatch_stopped, advance_clock, conditions, clocks, touched_ones, keypresses, imports, data, receive, input, drag, to_keep, resume, resume_over, neighbour_worlds, view_settings, needs_drawing,
     shared_names, with_shared, touches_shared, capability_export, capability_received,
     suggestions_html,
     visit_names, to_visit, from_visit,
@@ -24,7 +24,9 @@
   };
   let drawing = null;
   let drawingLoading = null;
-  const loadDrawing = () => (drawingLoading ??= import("/pkg/holo_engine.js").then(async (m) => { await m.default(); drawing = m; return m; }));
+  // Une coupure de réseau pendant le chargement ne condamne pas le dessin : on réessaiera.
+  const loadDrawing = () => (drawingLoading ??= import("/pkg/holo_engine.js").then(async (m) => { await m.default(); drawing = m; return m; })
+    .catch((error) => { drawingLoading = null; throw error; }));
   const start_engine = async (...a) => (await loadDrawing()).start_engine(...a);
   const start_mosaic = async (...a) => (await loadDrawing()).start_mosaic(...a);
   // Ceux-là ne servent qu'une fois le dessin lancé : il est donc déjà là.
@@ -185,6 +187,7 @@
   let frame = null;         // l'élément .holo-Page
   let page = null;          // son contenu, <main>
   let engineStarted = false;
+  let noDrawing = false;    // le dessin ne peut pas démarrer sur cet appareil : la page reste une page
   let sharpZoom = 1;          // le grossissement de la page vivante
   let inPoints = false;     // la page est vue comme un ensemble de points
   let entryInProgress = null; // l'entrée en vue points, tant qu'elle se prépare
@@ -275,13 +278,7 @@
     activePoints = activePoints === 1;
     document.body.classList.toggle("rotated", rotationAngle > 0 && active === 1);
     // L'état de départ, avec ce que la page a gardé d'une visite précédente (keep: […]).
-    if (!states.has(path)) {
-      let kept = "";
-      // Rangé sous l'adresse de la page : un modèle (/profil/{id}.holo) garde des valeurs pour
-      // chaque adresse qu'il sert, /profil/ada et /profil/bob chacune les siennes (ADR-090).
-      try { kept = localStorage.getItem(`holo:${addressOf(path)}`) ?? ""; } catch { /* stockage refusé : on part du départ */ }
-      states.set(path, resume(source, kept));
-    }
+    if (!states.has(path)) states.set(path, resume(source, keptHere()));
     // Ce que la page retient le temps de la visite (visit: [prenom], ADR-113), par-dessus : le
     // visiteur a pu le changer sur une autre page du site depuis.
     takeVisit();
@@ -295,7 +292,7 @@
     reduce = reduce === 1;
     zoomActive = active === 1;
     layout = ["grid", "line", "column", "diagonal"][storage];
-    pointsButton.style.display = zoomActive && activePoints ? "" : "none";
+    pointsButton.style.display = zoomActive && activePoints && !noDrawing ? "" : "none";
     // Une autre page commence accrochée.
     detachAllowed = detachAllowed === 1;
     detached = false;
@@ -833,8 +830,16 @@
     const changedOnes = touched_ones(source, signal).split(";");
     beats.forEach((clock, rank) => { if (clock.values.some((value) => changedOnes.includes(value))) launch(clock, rank); });
   }
-  // Ce que la page garde d'une visite à l'autre reste dans le navigateur du visiteur.
+  // Rangé sous l'adresse de la page : un modèle (/profil/{id}.holo) garde des valeurs pour
+  // chaque adresse qu'il sert, /profil/ada et /profil/bob chacune les siennes (ADR-090).
+  function keptHere() {
+    try { return localStorage.getItem(`holo:${addressOf(path)}`) ?? ""; } catch { return ""; /* stockage refusé : on part du départ */ }
+  }
+  // Ce que la page garde d'une visite à l'autre reste dans le navigateur du visiteur. Connecté
+  // (ADR-081), c'est son compte qui garde, sur le serveur : rien n'est écrit ici, pour que
+  // l'appareil ne montre pas ses valeurs à qui vient après sa déconnexion.
   function keep() {
+    if (member) return;
     try {
       const kept = to_keep(source, states.get(path) ?? "");
       if (kept) localStorage.setItem(`holo:${addressOf(path)}`, kept);
@@ -1247,7 +1252,7 @@
     }
     if (inWorld) {
       inWorld = false;
-      document.body.classList.remove("in-world");
+      document.body.classList.remove("in-world", "no-drawing");
       pause(true);
       modeButton.textContent = "Carrefour";
     }
@@ -1314,7 +1319,16 @@
     if (inHistory) history.pushState(null, "", `#~${seed}`);
     if (!engineStarted) {
       engineStarted = true;
-      await start_engine(area(), point, 1);
+      try {
+        await start_engine(area(), point, 1);
+      } catch (error) {
+        // Un monde calculé n'existe qu'en dessin : on le dit, et « Retour » ramène au site.
+        drawingFailed(error);
+        if (!inWorld) return;
+        state.textContent = "Ce monde ne peut pas se dessiner sur cet appareil. « Retour » ramène au site.";
+        document.body.classList.add("no-drawing");
+        announce(state.textContent);
+      }
     } else {
       remove_mosaic();
       change_world(point, 1);
@@ -1474,10 +1488,19 @@
     emit(`${planted.name}.tap`);
   }
 
+  // Le dessin n'a pas démarré : ni WebGPU ni WebGL 2 sur cet appareil, ou le module n'est pas
+  // arrivé. Dans le second cas (le réseau), on pourra réessayer ; dans le premier, non.
+  function drawingFailed(error) {
+    engineStarted = false;
+    noDrawing = drawing !== null;
+    if (noDrawing) pointsButton.style.display = "none";
+    console.warn(`le dessin n'a pas démarré : ${error?.message ?? error}`);
+  }
+
   // La page devient un ensemble de points, un par pixel. Au départ rien ne change à l'écran :
   // un point fait exactement un pixel.
   function enterPoints() {
-    if (inPoints || !crossroads.hidden || !activePoints) return Promise.resolve();
+    if (inPoints || !crossroads.hidden || !activePoints || noDrawing) return Promise.resolve();
     entryInProgress ??= (async () => {
       density = Math.min(requestedDensity, Math.sqrt(POINTS_MAX / (innerWidth * innerHeight)));
       const pixels = await pageImage();
@@ -1489,7 +1512,17 @@
       document.body.classList.add("in-points");
       if (!engineStarted) {
         engineStarted = true;
-        await start_mosaic(area(), colors, pixels.width, pixels.height, source, sharpZoom);
+        try {
+          await start_mosaic(area(), colors, pixels.width, pixels.height, source, sharpZoom);
+        } catch (error) {
+          // Sans dessin, la page reste la page : rien ne disparaît, et on le dit.
+          drawingFailed(error);
+          document.body.classList.remove("in-points");
+          image.removeAttribute("src");
+          plantedPixels = [];
+          announce("La vue points n'est pas disponible sur cet appareil : la page reste en vue web.");
+          return;
+        }
       } else {
         place_mosaic(colors, pixels.width, pixels.height, source, sharpZoom);
         pause(false);
@@ -1566,6 +1599,7 @@
     // page reste une page, on a grossi autant que permis.
     if (!activePoints || calm.matches) return;
     await enterPoints();
+    if (!inPoints) return; // le dessin n'a pas pu démarrer : la page reste grossie
     area().dispatchEvent(new WheelEvent("wheel", { deltaY, clientX, clientY, cancelable: true }));
   }
 
@@ -2225,9 +2259,11 @@
     // réception, puis `Shop.done`, pour partir du même état. Sans cela, les valeurs de départ
     // remplaceraient un instant celles des données. Les effets (un son…) ne sont pas rejoués.
     // La page fabriquée par holo serve pour ce visiteur (ADR-074) : ses valeurs, gardées sur le
-    // serveur après des touchers faits sans JavaScript. Le moteur repart de là.
+    // serveur après des touchers faits sans JavaScript. Le moteur repart de là, avec par-dessus ce
+    // que ce navigateur a gardé (keep) : pour un visiteur que le serveur ne connaît pas, `visit`
+    // n'est que le départ de la page. Connecté, c'est l'état du compte, et lui seul.
     const visit = !location.hash.slice(1) && root.querySelector(".holo-Page")?.dataset.visit;
-    if (visit) states.set(path, visit);
+    if (visit) states.set(path, (!member && resume_over(source, visit, keptHere())) || visit);
     const received = !visit && !location.hash.slice(1) && root.querySelector(".holo-Page")?.dataset.received;
     if (received) {
       const dataName = data(source).split("|")[2];

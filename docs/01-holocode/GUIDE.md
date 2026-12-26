@@ -785,7 +785,7 @@ Page(
 - `max` borne ce qu'on peut écrire : au-delà, la valeur s'arrête à `max`.
 - Ce qui n'est pas un nombre ne change rien.
 
-**Garder d'une visite à l'autre.** `keep: [cart, gift, tip]`, sur la page, nomme les valeurs que le navigateur du visiteur garde. Il recharge la page, ou revient demain : elles sont encore là. Les valeurs qui ne sont pas dans `keep` repartent de leur départ.
+**Garder d'une visite à l'autre.** `keep: [cart, gift, tip]`, sur la page, nomme les valeurs que le navigateur du visiteur garde. Il recharge la page, ou revient demain : elles sont encore là. Les valeurs qui ne sont pas dans `keep` repartent de leur départ. Pour un visiteur connecté à un compte (`holo serve`), c'est le compte qui les garde, sur le serveur : il les retrouve sur ses autres appareils, et rien n'en reste sur l'appareil qu'il quitte.
 
 **Une valeur peut être un texte.** On la déclare avec des guillemets, et le même bloc `Input` devient un champ de texte.
 
