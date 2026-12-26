@@ -14,10 +14,13 @@
 //! - `GEOM` (obligatoire) : le coin et le côté du cube qui contient l'objet, en mètres ; les
 //!   sommets ; les niveaux de détail, du plus fin au plus simple.
 //!
+//! - `MATL` (facultative : sans elle, l'objet est gris) : les matières, cinq nombres chacune (couleur
+//!   en linéaire, rugosité, métal) ; puis, s'il y en a plusieurs, celle de chaque sommet, sur un octet.
+//!
 //! **Les niveaux partagent leurs sommets**, ceux du plus simple rangés les premiers : un appareil
 //! modeste n'envoie à sa carte graphique que le début de la liste.
 
-use crate::solid::{Mesh, Vec3, Vertex};
+use crate::solid::{Material, Mesh, Vec3, Vertex};
 
 const MAGIC: &[u8; 8] = b"HOLO3D\r\n";
 pub const VERSION: u32 = 1;
@@ -27,6 +30,7 @@ pub const MAX_VERTICES: usize = 1 << 18;
 pub const MAX_TRIANGLES: usize = 1 << 18;
 pub const MAX_LEVELS: usize = 8;
 pub const MAX_RIGHTS: usize = 2000;
+pub const MAX_MATERIALS: usize = 256;
 /// Un objet, pas un pays : dix kilomètres au plus, et pas plus loin que cela de son origine.
 pub const MAX_METRES: f32 = 10_000.0;
 const MAX_SECTIONS: usize = 16;
@@ -35,9 +39,10 @@ const ENTRY: usize = 16;
 const GEOMETRY_HEADER: usize = 28;
 const LEVEL: usize = 12;
 const VERTEX: usize = 10;
+const MATERIAL: usize = 20;
 
-/// La couleur d'un objet sans matière : un gris moyen, en linéaire. La matière est l'étape 6.
-const GREY: Vec3 = [0.4, 0.4, 0.4];
+/// La matière d'un objet qui n'en dit pas : un gris moyen, mat.
+const GREY: Material = Material { color: [0.4; 3], roughness: 0.8, metal: 0.0 };
 
 /// Un sommet rangé sur 10 octets : sa place dans le cube de l'objet (65 535 pas par côté), et son
 /// côté, projeté sur un octaèdre.
@@ -90,6 +95,9 @@ pub struct Model {
     pub rights: String,
     pub frame: Frame,
     pub vertices: Vec<Packed>,
+    pub materials: Vec<Material>,
+    /// La matière de chaque sommet, par son numéro ; vide quand il n'y en a qu'une.
+    pub matter: Vec<u8>,
     /// Du plus fin au plus simple.
     pub levels: Vec<Level>,
 }
@@ -98,7 +106,8 @@ impl Model {
     /// Un niveau, prêt à dessiner.
     pub fn mesh(&self, level: usize) -> Option<Mesh> {
         let level = self.levels.get(level)?;
-        let vertices = self.vertices[..level.vertices].iter().map(|v| Vertex { position: self.frame.place(v), normal: direction(v[3], v[4]), color: GREY }).collect();
+        let material = |i: usize| self.materials[self.matter.get(i).map_or(0, |m| usize::from(*m))];
+        let vertices = self.vertices[..level.vertices].iter().enumerate().map(|(i, v)| Vertex { position: self.frame.place(v), normal: direction(v[3], v[4]), material: material(i) }).collect();
         Some(Mesh { vertices, indices: level.indices.clone() })
     }
 
@@ -120,7 +129,12 @@ impl Model {
         for index in self.levels.iter().flat_map(|level| &level.indices) {
             geometry.extend(&index.to_le_bytes()[..width]);
         }
-        assemble(&[(*b"RGHT", false, self.rights.as_bytes()), (*b"GEOM", true, &geometry)])
+        let mut matter = (self.materials.len() as u32).to_le_bytes().to_vec();
+        for m in &self.materials {
+            matter.extend(m.color.into_iter().chain([m.roughness, m.metal]).flat_map(f32::to_le_bytes));
+        }
+        matter.extend(&self.matter);
+        assemble(&[(*b"RGHT", false, self.rights.as_bytes()), (*b"GEOM", true, &geometry), (*b"MATL", false, &matter)])
     }
 
     /// Lit un fichier venu de n'importe où : tout est vérifié, les tailles avant d'allouer.
@@ -140,7 +154,7 @@ impl Model {
         if count > MAX_SECTIONS {
             return Err(format!("{count} sections : {MAX_SECTIONS} au plus"));
         }
-        let (mut rights, mut geometry) = (None, None);
+        let (mut rights, mut geometry, mut matter) = (None, None, None);
         let mut next = HEADER + count * ENTRY;
         for entry in (0..count).map(|i| HEADER + i * ENTRY) {
             let name = bytes.get(entry..entry + 4).ok_or_else(short)?;
@@ -154,6 +168,7 @@ impl Model {
             let slot = match name {
                 b"RGHT" => &mut rights,
                 b"GEOM" => &mut geometry,
+                b"MATL" => &mut matter,
                 _ if required != 0 => return Err(format!("la section « {shown} » est obligatoire, et ce moteur ne la connaît pas : il faut un moteur plus récent")),
                 _ => continue,
             };
@@ -169,7 +184,11 @@ impl Model {
             return Err(format!("les droits : {MAX_RIGHTS} octets au plus"));
         }
         let rights = std::str::from_utf8(rights).map_err(|_| "les droits ne sont pas du texte".to_string())?.to_string();
-        read_geometry(geometry.ok_or("pas de géométrie dans ce fichier .holo3d")?, rights)
+        let mut model = read_geometry(geometry.ok_or("pas de géométrie dans ce fichier .holo3d")?, rights)?;
+        if let Some(matter) = matter {
+            (model.materials, model.matter) = read_materials(matter, model.vertices.len())?;
+        }
+        Ok(model)
     }
 }
 
@@ -244,7 +263,31 @@ fn read_geometry(bytes: &[u8], rights: String) -> Result<Model, String> {
         }
         levels.push(Level { indices, vertices: used, error });
     }
-    Ok(Model { rights, frame, vertices, levels })
+    Ok(Model { rights, frame, vertices, materials: vec![GREY], matter: Vec::new(), levels })
+}
+
+fn read_materials(bytes: &[u8], vertices: usize) -> Result<(Vec<Material>, Vec<u8>), String> {
+    let count = number(bytes, 0).ok_or("les matières sont coupées")? as usize;
+    if !(1..=MAX_MATERIALS).contains(&count) {
+        return Err(format!("{count} matières : de 1 à {MAX_MATERIALS}"));
+    }
+    let numbered = if count > 1 { vertices } else { 0 };
+    if bytes.len() != 4 + count * MATERIAL + numbered {
+        return Err("le poids des matières n'est pas celui qu'elles annoncent".into());
+    }
+    let (described, matter) = bytes[4..].split_at(count * MATERIAL);
+    let mut materials = Vec::with_capacity(count);
+    for one in described.chunks_exact(MATERIAL) {
+        let [r, g, b, roughness, metal]: [f32; 5] = std::array::from_fn(|i| f32::from_le_bytes([one[4 * i], one[4 * i + 1], one[4 * i + 2], one[4 * i + 3]]));
+        if ![r, g, b, roughness, metal].iter().all(|n| (0.0..=1.0).contains(n)) {
+            return Err(format!("la matière {} n'a pas de sens", materials.len()));
+        }
+        materials.push(Material { color: [r, g, b], roughness, metal });
+    }
+    if matter.iter().any(|m| usize::from(*m) >= count) {
+        return Err("un sommet nomme une matière qui n'existe pas".into());
+    }
+    Ok((materials, matter.to_vec()))
 }
 
 #[cfg(test)]
@@ -256,7 +299,9 @@ mod tests {
         let frame = Frame { corner: [-1.0, 0.0, 2.0], side: 2.0 };
         let up = [0.0, 1.0, 0.0];
         let vertices = [[-1.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 2.0, 2.0], [0.0, 0.0, 4.0]].map(|p| frame.pack(p, up)).to_vec();
-        Model { rights: "Essai, CC0 — é".into(), frame, vertices, levels: vec![Level { indices: vec![0, 1, 2, 1, 3, 2], vertices: 4, error: 0.0 }, Level { indices: vec![0, 1, 2], vertices: 3, error: 0.5 }] }
+        let wood = Material { color: [0.3, 0.15, 0.05], roughness: 0.6, metal: 0.0 };
+        let iron = Material { color: [0.5; 3], roughness: 0.2, metal: 1.0 };
+        Model { rights: "Essai, CC0 — é".into(), frame, vertices, materials: vec![wood, iron], matter: vec![0, 0, 1, 1], levels: vec![Level { indices: vec![0, 1, 2, 1, 3, 2], vertices: 4, error: 0.0 }, Level { indices: vec![0, 1, 2], vertices: 3, error: 0.5 }] }
     }
 
     /// Le début de la géométrie dans le fichier d'essai.
@@ -273,6 +318,11 @@ mod tests {
         let simple = model.mesh(1).unwrap();
         assert_eq!((simple.vertices.len(), simple.triangles()), (3, 1), "le niveau simple ne prend que ses sommets");
         assert!(model.mesh(2).is_none());
+        assert_eq!((simple.vertices[0].material.metal, simple.vertices[2].material.metal), (0.0, 1.0));
+        // Une seule matière : pas un octet par sommet.
+        let plain = Model { materials: vec![model.materials[0]], matter: Vec::new(), ..small() };
+        assert_eq!(plain.write().len(), bytes.len() - MATERIAL - 4);
+        assert_eq!(Model::read(&plain.write()).unwrap(), plain);
         for (vertex, wanted) in simple.vertices.iter().zip([[-1.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 2.0, 2.0]]) {
             assert!(vertex.position.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-4), "{:?}", vertex.position);
         }
@@ -280,7 +330,7 @@ mod tests {
 
     #[test]
     fn a_direction_survives_on_four_bytes() {
-        let ball = crate::solid::sphere(1.0, 48, 24, [0.0; 3]);
+        let ball = crate::solid::sphere(1.0, 48, 24, GREY);
         let frame = Frame { corner: [-1.0; 3], side: 2.0 };
         for v in &ball.vertices {
             let packed = frame.pack(v.position, v.normal);
@@ -329,7 +379,7 @@ mod tests {
             assert!(Model::read(&hostile).unwrap_err().contains("n'a pas de sens"));
         }
         let mut stranger = bytes.clone();
-        let last = bytes.len() - 4;
+        let last = start + number(&bytes, HEADER + ENTRY + 12).unwrap() as usize - 2;
         stranger[last..last + 2].copy_from_slice(&3u16.to_le_bytes());
         assert!(Model::read(&stranger).unwrap_err().contains("nomme un sommet"), "le niveau simple n'a que trois sommets");
     }
@@ -355,6 +405,14 @@ mod tests {
         let geometry = &geometry[..number(&bytes, HEADER + ENTRY + 12).unwrap() as usize];
         let known = Model::read(&assemble(&[(*b"WOOD", false, b"plus tard"), (*b"GEOM", true, geometry)])).unwrap();
         assert_eq!(known.levels, small().levels);
+        assert_eq!(known.materials, [GREY], "sans matière écrite, un gris");
+        // Les matières : trop, hors de leurs bornes, ou un sommet qui en nomme une absente.
+        for (at, value, why) in [(0, [255; 4], "de 1 à"), (0, [1, 0, 0, 0], "le poids"), (16, 2f32.to_le_bytes(), "n'a pas de sens"), (16, f32::NAN.to_le_bytes(), "n'a pas de sens"), (44, [9; 4], "n'existe pas")] {
+            let mut hostile = bytes.clone();
+            let matter = number(&bytes, HEADER + 2 * ENTRY + 8).unwrap() as usize;
+            hostile[matter + at..matter + at + 4].copy_from_slice(&value);
+            assert!(Model::read(&hostile).unwrap_err().contains(why), "{why}");
+        }
         assert!(Model::read(&assemble(&[(*b"WOOD", true, b"plus tard"), (*b"GEOM", true, geometry)])).unwrap_err().contains("« WOOD » est obligatoire"));
         assert!(Model::read(&assemble(&[(*b"GEOM", true, geometry), (*b"GEOM", true, geometry)])).unwrap_err().contains("deux fois"));
         assert!(Model::read(&assemble(&[])).unwrap_err().contains("pas de géométrie"));

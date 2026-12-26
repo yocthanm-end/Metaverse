@@ -1,21 +1,26 @@
 //! `holo prepare chaise.gltf` (ADR-049, § 2 ; PLAN-3D, étape 4) : lit un modèle glTF 2.0 (`.gltf` ou
 //! `.glb`), le vérifie, droits compris, le simplifie en plusieurs niveaux de détail, et rend un
-//! `.holo3d`. La géométrie seule : la matière et les textures viennent aux étapes 6 et 7.
+//! `.holo3d`. La forme, et une matière unie par surface (couleur, rugosité, métal) : les images
+//! posées sur les surfaces viennent à l'étape 7.
 //!
 //! Le modèle vient souvent d'Internet : rien n'y est cru. Aucun fichier n'est lu hors de son
 //! dossier, chaque taille est vérifiée avant de réserver sa place, et ce que l'outil ne sait pas
 //! lire est refusé, jamais deviné.
 
-use crate::holo3d::{Frame, Level, Model, Packed, MAX_LEVELS, MAX_METRES, MAX_RIGHTS, MAX_TRIANGLES, MAX_VERTICES};
-use crate::solid::{cross, dot, multiply, normalize, sub, Mat4, Vec3};
+use crate::holo3d::{Frame, Level, Model, Packed, MAX_LEVELS, MAX_MATERIALS, MAX_METRES, MAX_RIGHTS, MAX_TRIANGLES, MAX_VERTICES};
+use crate::solid::{cross, dot, linear, multiply, normalize, sub, Mat4, Material, Vec3};
 use meshopt::{SimplifyOptions, VertexDataAdapter};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 /// Le poids le plus grand d'un fichier lu : la chaise fait 1,7 Mo.
 const MAX_FILE: u64 = 256 << 20;
 const MAX_NODES: usize = 10_000;
+/// Les images d'un modèle, toutes ensemble : 268 millions de points, seize images en 4K.
+const MAX_PIXELS: u64 = 1 << 28;
+const MAX_IMAGE_SIDE: u32 = 16_384;
 /// Un niveau de plus n'est gardé que s'il retire au moins un cinquième des triangles.
 const WORTH: f32 = 0.8;
 /// Sous ce nombre de triangles, simplifier encore ne fait plus rien gagner.
@@ -27,10 +32,57 @@ const WORST: f32 = 0.02;
 /// juste mais des barreaux virent au noir : vu sur la chaise à 1 500 triangles.
 const WEIGHT: f32 = 0.5;
 
+/// Les points d'un triangle où l'on regarde ses images : seize, répartis sans toucher les bords.
+const SPOTS: [[f32; 3]; 16] = {
+    let mut spots = [[0.0; 3]; 16];
+    let mut i = 0;
+    while i < 16 {
+        // Une grille de quatre sur quatre, repliée sur le triangle.
+        let (u, v) = (((i % 4) as f32 + 0.5) / 4.0, ((i / 4) as f32 + 0.4) / 4.0);
+        let (u, v) = if u + v > 1.0 { (1.0 - u, 1.0 - v) } else { (u, v) };
+        spots[i] = [1.0 - u - v, u, v];
+        i += 1;
+    }
+    spots
+};
+
 const IDENTITY: Mat4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
-/// Les triangles du modèle, posés dans le monde : trois sommets chacun (place, côté).
-type Corners = Vec<(Vec3, Vec3)>;
+/// Les triangles du modèle, posés dans le monde : trois sommets chacun (place, côté, matière).
+type Corners = Vec<(Vec3, Vec3, u8)>;
+
+/// Une matière du modèle : ce qu'elle écrit, ses images, et la moyenne de ce que ses surfaces en montrent.
+struct Matter {
+    base: Material,
+    color: Option<Painted>,
+    surface: Option<Painted>,
+    sum: [f64; 5],
+    area: f64,
+}
+
+/// Une image posée sur une surface : l'image, et la suite de coordonnées qui la place.
+struct Painted {
+    image: Rc<image::RgbImage>,
+    coordinates: String,
+}
+
+impl Painted {
+    /// L'image se répète, comme le veut glTF par défaut.
+    fn at(&self, [u, v]: [f32; 2]) -> [u8; 3] {
+        let pick = |c: f32, size: u32| ((c.rem_euclid(1.0) * size as f32) as u32).min(size - 1);
+        self.image.get_pixel(pick(u, self.image.width()), pick(v, self.image.height())).0
+    }
+}
+
+impl Matter {
+    fn finished(&self) -> Material {
+        if self.area <= 0.0 {
+            return self.base;
+        }
+        let [r, g, b, roughness, metal] = self.sum.map(|n| ((n / self.area) as f32).clamp(0.0, 1.0));
+        Material { color: [r, g, b], roughness, metal }
+    }
+}
 
 /// Le modèle préparé, et ce qu'il faut dire à l'auteur (ce qui n'a pas été gardé).
 pub fn prepare(file: &Path, rights: Option<&str>) -> Result<(Model, Vec<String>), String> {
@@ -40,8 +92,8 @@ pub fn prepare(file: &Path, rights: Option<&str>) -> Result<(Model, Vec<String>)
     if rights.len() > MAX_RIGHTS {
         return Err(format!("les droits : {MAX_RIGHTS} octets au plus"));
     }
-    let (corners, notes) = source.triangles()?;
-    Ok((build(&corners, rights)?, notes))
+    let (corners, materials, notes) = source.triangles()?;
+    Ok((build(&corners, materials, rights)?, notes))
 }
 
 /// La commande : `holo prepare modele.gltf [sortie.holo3d] [--rights "…"]`. Rend ce qu'elle a fait.
@@ -75,6 +127,10 @@ pub fn command(arguments: &[String]) -> Result<String, String> {
     for (i, level) in model.levels.iter().enumerate() {
         said.push(format!("  niveau {i} : {} triangles, {} sommets, écart {:.2} mm", level.indices.len() / 3, level.vertices, level.error * 1000.0));
     }
+    for (i, m) in model.materials.iter().enumerate() {
+        let [r, g, b] = crate::solid::encoded(m.color).map(|c| (c * 255.0).round() as u8);
+        said.push(format!("  matière {i} : #{r:02X}{g:02X}{b:02X}, rugosité {:.2}, métal {:.2}", m.roughness, m.metal));
+    }
     said.extend(notes.into_iter().map(|note| format!("  à savoir : {note}")));
     Ok(said.join("\n"))
 }
@@ -87,6 +143,7 @@ fn weight(bytes: usize) -> String {
 struct Source {
     json: Value,
     buffers: Vec<Vec<u8>>,
+    folder: PathBuf,
 }
 
 impl Source {
@@ -122,7 +179,7 @@ impl Source {
             }
             buffers.push(content);
         }
-        Ok(Source { json, buffers })
+        Ok(Source { json, buffers, folder: folder.to_path_buf() })
     }
 
     /// Un élément d'un tableau du modèle, par son numéro.
@@ -131,7 +188,7 @@ impl Source {
     }
 
     /// Tous les triangles de la scène, chaque objet posé à sa place.
-    fn triangles(&self) -> Result<(Corners, Vec<String>), String> {
+    fn triangles(&self) -> Result<(Corners, Vec<Material>, Vec<String>), String> {
         let mut notes = Vec::new();
         if !list(&self.json, "animations").is_empty() {
             notes.push("les animations ne sont pas gardées".to_string());
@@ -143,6 +200,8 @@ impl Source {
             return Err(format!("{} nœuds : {MAX_NODES} au plus", seen.len()));
         }
         let mut corners = Corners::new();
+        // Les matières employées, par leur numéro dans le modèle (`None` : une surface qui n'en nomme pas).
+        let (mut matters, mut numbered, mut images) = (Vec::new(), HashMap::new(), HashMap::new());
         while let Some((number, parent)) = waiting.pop() {
             let node = self.element("nodes", number)?;
             // Un nœud n'a qu'un parent : sinon, une boucle tournerait sans fin.
@@ -159,14 +218,84 @@ impl Source {
                 if !list(primitive, "targets").is_empty() && notes.iter().all(|n| !n.contains("déformations")) {
                     notes.push("les déformations ne sont pas gardées : la forme de repos seule".to_string());
                 }
-                self.surface(primitive, &place, &mut corners)?;
+                let wanted = optional(primitive, "material")?;
+                let slot = match numbered.get(&wanted) {
+                    Some(slot) => *slot,
+                    None => {
+                        if matters.len() == MAX_MATERIALS {
+                            return Err(format!("ce modèle a plus de {MAX_MATERIALS} matières"));
+                        }
+                        let described = wanted.map_or(Ok(&Value::Null), |number| self.element("materials", number))?;
+                        if described["alphaMode"].as_str().is_some_and(|mode| mode != "OPAQUE") && notes.iter().all(|n| !n.contains("transparence")) {
+                            notes.push("la transparence n'est pas gardée".to_string());
+                        }
+                        matters.push(self.matter(described, &mut images)?);
+                        numbered.insert(wanted, matters.len() as u8 - 1);
+                        matters.len() as u8 - 1
+                    }
+                };
+                self.surface(primitive, &place, &mut corners, slot, &mut matters[usize::from(slot)])?;
             }
         }
-        Ok((corners, notes))
+        Ok((corners, matters.iter().map(Matter::finished).collect(), notes))
+    }
+
+    /// Une matière, avec ses images ouvertes. Les valeurs absentes sont celles de glTF : blanc, mat, métal.
+    fn matter(&self, described: &Value, images: &mut HashMap<usize, Rc<image::RgbImage>>) -> Result<Matter, String> {
+        let written = &described["pbrMetallicRoughness"];
+        let share = |value: &Value| match value {
+            Value::Null => Ok(1.0),
+            value => value.as_f64().map(|n| n as f32).filter(|n| (0.0..=1.0).contains(n)).ok_or("une matière a un nombre hors de 0 à 1"),
+        };
+        let color = &written["baseColorFactor"];
+        let base = Material {
+            color: [share(&color[0])?, share(&color[1])?, share(&color[2])?],
+            roughness: share(&written["roughnessFactor"])?,
+            metal: share(&written["metallicFactor"])?,
+        };
+        let mut painted = |key: &str| -> Result<Option<Painted>, String> {
+            let Some(texture) = optional(&written[key], "index")? else { return Ok(None) };
+            let number = optional(self.element("textures", texture)?, "source")?.ok_or("une image du modèle est dans un format que l'outil ne lit pas : JPEG ou PNG")?;
+            let image = match images.get(&number) {
+                Some(image) => Rc::clone(image),
+                None => {
+                    let left = MAX_PIXELS - images.values().map(|i| u64::from(i.width()) * u64::from(i.height())).sum::<u64>();
+                    let image = Rc::new(self.image(number, left)?);
+                    images.insert(number, Rc::clone(&image));
+                    image
+                }
+            };
+            Ok(Some(Painted { image, coordinates: format!("TEXCOORD_{}", optional(&written[key], "texCoord")?.unwrap_or(0)) }))
+        };
+        Ok(Matter { base, color: painted("baseColorTexture")?, surface: painted("metallicRoughnessTexture")?, sum: [0.0; 5], area: 0.0 })
+    }
+
+    /// Une image du modèle, à côté de lui ou dans ses données. Sa taille est lue avant ses points.
+    fn image(&self, number: usize, left: u64) -> Result<image::RgbImage, String> {
+        let described = self.element("images", number)?;
+        let bytes = match described["uri"].as_str() {
+            Some(uri) => fetch(uri, &self.folder)?,
+            None => self.view(size(described, "bufferView")?)?.ok_or("une image sort de ses données")?.to_vec(),
+        };
+        let unreadable = |e: &dyn std::fmt::Display| format!("l'image {number} du modèle est illisible : JPEG ou PNG seulement ({e})");
+        let open = || image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().map_err(|e| unreadable(&e));
+        let (width, height) = open()?.into_dimensions().map_err(|e| unreadable(&e))?;
+        if width == 0 || height == 0 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || u64::from(width) * u64::from(height) > left {
+            return Err(format!("l'image {number} du modèle est trop grande ({width} × {height})"));
+        }
+        Ok(open()?.decode().map_err(|e| unreadable(&e))?.into_rgb8())
+    }
+
+    /// Un morceau des données ; `None` s'il en sort.
+    fn view(&self, number: usize) -> Result<Option<&[u8]>, String> {
+        let view = self.element("bufferViews", number)?;
+        let start = optional(view, "byteOffset")?.unwrap_or(0);
+        let end = start.checked_add(size(view, "byteLength")?);
+        Ok(self.buffers.get(size(view, "buffer")?).zip(end).and_then(|(buffer, end)| buffer.get(start..end)))
     }
 
     /// Une surface du modèle, ajoutée aux triangles.
-    fn surface(&self, primitive: &Value, place: &Mat4, corners: &mut Corners) -> Result<(), String> {
+    fn surface(&self, primitive: &Value, place: &Mat4, corners: &mut Corners, slot: u8, matter: &mut Matter) -> Result<(), String> {
         if optional(primitive, "mode")?.unwrap_or(4) != 4 {
             return Err("ce modèle a des points, des lignes ou des bandes : l'outil ne lit que des triangles séparés".into());
         }
@@ -176,6 +305,12 @@ impl Source {
         if normals.as_ref().is_some_and(|n| n.count != positions.count) {
             return Err("une surface n'a pas autant de côtés que de sommets".into());
         }
+        let coordinates = |painted: &Option<Painted>| -> Result<Option<Numbers<'_>>, String> {
+            let Some(painted) = painted else { return Ok(None) };
+            let found = self.accessor(optional(attributes, &painted.coordinates)?.ok_or("une surface a une image, et rien ne dit où la poser")?, "VEC2")?;
+            if found.count != positions.count { Err("une surface n'a pas autant de coordonnées que de sommets".into()) } else { Ok(Some(found)) }
+        };
+        let (color_at, surface_at) = (coordinates(&matter.color)?, coordinates(&matter.surface)?);
         let order = optional(primitive, "indices")?.map(|i| self.accessor(i, "SCALAR")).transpose()?;
         let count = order.as_ref().map_or(positions.count, |o| o.count);
         if !count.is_multiple_of(3) {
@@ -193,6 +328,7 @@ impl Source {
         let mix = |a: Vec3, b: Vec3, c: Vec3, v: Vec3| [0, 1, 2].map(|i| a[i] * v[0] + b[i] * v[1] + c[i] * v[2]);
         for triangle in 0..count / 3 {
             let mut three = [([0.0; 3], None); 3];
+            let mut named = [0; 3];
             for (corner, slot) in three.iter_mut().enumerate() {
                 let at = triangle * 3 + corner;
                 let vertex = match &order {
@@ -202,6 +338,7 @@ impl Source {
                 if vertex >= positions.count {
                     return Err(format!("une surface nomme le sommet {vertex}, et en a {}", positions.count));
                 }
+                named[corner] = vertex;
                 let p = mix(x, y, z, positions.vector(vertex)?);
                 let p = [0, 1, 2].map(|i| p[i] + place[3][i]);
                 if !p.iter().all(|c| c.abs() <= MAX_METRES) {
@@ -216,7 +353,29 @@ impl Source {
             }
             let flat = cross(sub(three[1].0, three[0].0), sub(three[2].0, three[0].0));
             // Sans côté écrit, ou avec un côté vide, la surface est à facettes (glTF 2.0, § 3.7.2.1).
-            corners.extend(three.map(|(p, n)| (p, normalize(n.filter(|n| n.iter().all(|c| c.is_finite()) && dot(*n, *n) > 1e-12).unwrap_or(flat)))));
+            corners.extend(three.map(|(p, n)| (p, normalize(n.filter(|n| n.iter().all(|c| c.is_finite()) && dot(*n, *n) > 1e-12).unwrap_or(flat)), slot)));
+            // La matière moyenne : quelques points du triangle, chacun compté pour sa part de surface.
+            let part = f64::from(dot(flat, flat).sqrt()) / SPOTS.len() as f64;
+            for spot in SPOTS {
+                let at = |numbers: &Option<Numbers>| -> Result<Option<[f32; 2]>, String> {
+                    let Some(numbers) = numbers else { return Ok(None) };
+                    let mut out = [0.0; 2];
+                    for (vertex, share) in named.iter().zip(spot) {
+                        let [u, v] = numbers.pair(*vertex)?;
+                        out = [out[0] + u * share, out[1] + v * share];
+                    }
+                    Ok(Some(out))
+                };
+                let paint = at(&color_at)?.zip(matter.color.as_ref()).map_or([1.0; 3], |(uv, image)| linear(image.at(uv)));
+                // glTF range la rugosité dans le vert et le métal dans le bleu, sans les coder en sRGB.
+                let [_, rough, metal] = at(&surface_at)?.zip(matter.surface.as_ref()).map_or([255; 3], |(uv, image)| image.at(uv));
+                let Material { color, roughness, metal: metallic } = matter.base;
+                let seen = [color[0] * paint[0], color[1] * paint[1], color[2] * paint[2], roughness * f32::from(rough) / 255.0, metallic * f32::from(metal) / 255.0];
+                for (sum, value) in matter.sum.iter_mut().zip(seen) {
+                    *sum += f64::from(value) * part;
+                }
+                matter.area += part;
+            }
         }
         Ok(())
     }
@@ -231,6 +390,7 @@ impl Source {
         let kind = size(accessor, "componentType")?;
         let width = match (shape, kind) {
             ("VEC3", 5126) => 12,
+            ("VEC2", 5126) => 8,
             ("SCALAR", 5121) => 1,
             ("SCALAR", 5123) => 2,
             ("SCALAR", 5125) => 4,
@@ -239,13 +399,11 @@ impl Source {
         if accessor["type"].as_str() != Some(shape) {
             return Err(wrong("sa forme n'est pas celle attendue"));
         }
-        let view = self.element("bufferViews", optional(accessor, "bufferView")?.ok_or_else(|| wrong("pas de données"))?)?;
-        let buffer = self.buffers.get(size(view, "buffer")?).ok_or_else(|| wrong("son bloc de données n'existe pas"))?;
+        let view = optional(accessor, "bufferView")?.ok_or_else(|| wrong("pas de données"))?;
         let outside = || wrong("elle sort de ses données");
-        let start = optional(view, "byteOffset")?.unwrap_or(0);
-        let end = start.checked_add(size(view, "byteLength")?).ok_or_else(outside)?;
-        let bytes = buffer.get(start..end).and_then(|view| view.get(optional(accessor, "byteOffset").ok()?.unwrap_or(0)..)).ok_or_else(outside)?;
-        let stride = optional(view, "byteStride")?.unwrap_or(width);
+        let offset = optional(accessor, "byteOffset")?.unwrap_or(0);
+        let bytes = self.view(view)?.and_then(|view| view.get(offset..)).ok_or_else(outside)?;
+        let stride = optional(self.element("bufferViews", view)?, "byteStride")?.unwrap_or(width);
         let count = size(accessor, "count")?;
         let needed = count.checked_sub(1).and_then(|last| last.checked_mul(stride)?.checked_add(width));
         if stride < width || needed.is_none_or(|needed| needed > bytes.len()) {
@@ -269,6 +427,10 @@ impl Numbers<'_> {
     }
     fn whole(&self, i: usize) -> Result<usize, String> {
         Ok(self.at(i)?.iter().rev().fold(0, |value, byte| value << 8 | usize::from(*byte)))
+    }
+    fn pair(&self, i: usize) -> Result<[f32; 2], String> {
+        let bytes = self.at(i)?;
+        Ok([0, 4].map(|k| f32::from_le_bytes([bytes[k], bytes[k + 1], bytes[k + 2], bytes[k + 3]])).map(|c| if c.is_finite() { c } else { 0.0 }))
     }
     fn vector(&self, i: usize) -> Result<Vec3, String> {
         let bytes = self.at(i)?;
@@ -301,9 +463,9 @@ fn local(node: &Value) -> Result<Mat4, String> {
 }
 
 /// Les triangles rangés : sommets communs réunis, triangles plats retirés, niveaux de détail.
-fn build(corners: &Corners, rights: &str) -> Result<Model, String> {
+fn build(corners: &Corners, materials: Vec<Material>, rights: &str) -> Result<Model, String> {
     let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-    for (p, _) in corners {
+    for (p, _, _) in corners {
         for axis in 0..3 {
             low[axis] = low[axis].min(p[axis]);
             high[axis] = high[axis].max(p[axis]);
@@ -317,8 +479,9 @@ fn build(corners: &Corners, rights: &str) -> Result<Model, String> {
         return Err(format!("ce modèle fait {side} m : {MAX_METRES} m au plus"));
     }
     let frame = Frame { corner: low, side };
-    let mut known: HashMap<Packed, u32> = HashMap::new();
+    let mut known: HashMap<(Packed, u8), u32> = HashMap::new();
     let mut vertices: Vec<Packed> = Vec::new();
+    let mut matter: Vec<u8> = Vec::new();
     let mut finest = Vec::with_capacity(corners.len());
     for triangle in corners.chunks_exact(3) {
         let packed = [0, 1, 2].map(|i| frame.pack(triangle[i].0, triangle[i].1));
@@ -326,8 +489,11 @@ fn build(corners: &Corners, rights: &str) -> Result<Model, String> {
         if same(0, 1) || same(1, 2) || same(2, 0) {
             continue;
         }
-        finest.extend(packed.map(|v| *known.entry(v).or_insert_with(|| {
+        // Un triangle est d'une seule matière : là où deux se touchent, chacune garde ses sommets.
+        let slot = triangle[0].2;
+        finest.extend(packed.map(|v| *known.entry((v, slot)).or_insert_with(|| {
             vertices.push(v);
+            matter.push(slot);
             vertices.len() as u32 - 1
         })));
     }
@@ -363,6 +529,7 @@ fn build(corners: &Corners, rights: &str) -> Result<Model, String> {
     // Les sommets du niveau le plus simple d'abord, puis ceux que chaque niveau plus fin ajoute.
     let mut order = vec![u32::MAX; vertices.len()];
     let mut sorted = Vec::with_capacity(vertices.len());
+    let mut sorted_matter = Vec::with_capacity(vertices.len());
     let mut levels = Vec::new();
     for (mut indices, error) in shapes.into_iter().rev() {
         for index in &mut indices {
@@ -370,13 +537,17 @@ fn build(corners: &Corners, rights: &str) -> Result<Model, String> {
             if order[old] == u32::MAX {
                 order[old] = sorted.len() as u32;
                 sorted.push(vertices[old]);
+                sorted_matter.push(matter[old]);
             }
             *index = order[old];
         }
         levels.push(Level { indices, vertices: sorted.len(), error });
     }
     levels.reverse();
-    Ok(Model { rights: rights.into(), frame, vertices: sorted, levels })
+    if materials.len() == 1 {
+        sorted_matter.clear();
+    }
+    Ok(Model { rights: rights.into(), frame, vertices: sorted, materials, matter: sorted_matter, levels })
 }
 
 fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
@@ -497,6 +668,8 @@ mod tests {
     use serde_json::json;
     use std::path::PathBuf;
 
+    const PLAIN: Material = Material { color: [1.0; 3], roughness: 1.0, metal: 1.0 };
+
     /// Un dossier à part pour chaque essai, effacé à la fin.
     struct Folder(PathBuf);
     impl Folder {
@@ -556,7 +729,7 @@ mod tests {
     #[test]
     fn a_ball_gets_levels_of_detail_with_their_error_in_metres() {
         let folder = Folder::new("ball");
-        let (description, data) = gltf(&sphere(0.5, 96, 64, [0.0; 3]));
+        let (description, data) = gltf(&sphere(0.5, 96, 64, PLAIN));
         let (model, notes) = prepared(&folder, &description, &data).unwrap();
         assert!(notes.is_empty() && model.rights == "Essai, CC0");
         assert_eq!(model.levels[0].indices.len() / 3, 2 * 96 * 63);
@@ -582,7 +755,7 @@ mod tests {
     #[test]
     fn nodes_place_turn_stretch_and_mirror_the_object() {
         let folder = Folder::new("nodes");
-        let (mut description, data) = gltf(&cube(1.0, [0.0; 3]));
+        let (mut description, data) = gltf(&cube(1.0, PLAIN));
         // Un quart de tour autour de Y, puis un parent qui étire en X, retourne en miroir et déplace.
         let half = std::f32::consts::FRAC_1_SQRT_2;
         description["scenes"][0]["nodes"] = json!([1]);
@@ -607,7 +780,7 @@ mod tests {
     #[test]
     fn a_glb_and_embedded_data_give_the_same_object() {
         let folder = Folder::new("glb");
-        let (mut description, data) = gltf(&cube(1.0, [0.0; 3]));
+        let (mut description, data) = gltf(&cube(1.0, PLAIN));
         let wanted = prepared(&folder, &description, &data).unwrap().0;
         description["buffers"][0].as_object_mut().unwrap().remove("uri");
         let mut text = description.to_string().into_bytes();
@@ -643,7 +816,7 @@ mod tests {
         let inside = Folder(folder.0.join("modele"));
         std::fs::create_dir_all(&inside.0).unwrap();
         let folder = &inside;
-        let (good, data) = gltf(&cube(1.0, [0.0; 3]));
+        let (good, data) = gltf(&cube(1.0, PLAIN));
         let refused = |path: &str, value: Value, why: &str| {
             let mut hostile = good.clone();
             *hostile.pointer_mut(path).unwrap_or_else(|| panic!("{path}")) = value;
@@ -688,10 +861,81 @@ mod tests {
         assert!(prepare(&folder.file("a.gltf", "[".repeat(100_000).as_bytes()), None).unwrap_err().contains("pas du glTF"));
     }
 
+    /// Un cube dont une image dit la couleur : rouge à gauche, bleu à droite ; il n'en montre que la gauche.
+    fn painted() -> (Value, Vec<u8>) {
+        let (mut description, mut data) = gltf(&cube(1.0, PLAIN));
+        let start = data.len();
+        data.extend((0..24).flat_map(|i| [0.1 + 0.3 * (i % 2) as f32, 0.5]).flat_map(f32::to_le_bytes));
+        description["bufferViews"].as_array_mut().unwrap().push(json!({ "buffer": 0, "byteOffset": start, "byteLength": 24 * 8 }));
+        description["accessors"].as_array_mut().unwrap().push(json!({ "bufferView": 3, "componentType": 5126, "type": "VEC2", "count": 24 }));
+        description["buffers"][0]["byteLength"] = json!(data.len());
+        description["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = json!(3);
+        description["meshes"][0]["primitives"][0]["material"] = json!(0);
+        description["images"] = json!([{ "uri": "couleur.png" }, { "uri": "surface.png" }]);
+        description["textures"] = json!([{ "source": 0 }, { "source": 1 }]);
+        description["materials"] = json!([{ "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 }, "baseColorFactor": [0.5, 1, 1, 1], "metallicRoughnessTexture": { "index": 1 }, "metallicFactor": 0.5 } }]);
+        (description, data)
+    }
+
+    fn picture(folder: &Folder, name: &str, left: [u8; 3], right: [u8; 3]) {
+        image::RgbImage::from_fn(8, 4, |x, _| image::Rgb(if x < 4 { left } else { right })).save(folder.0.join(name)).unwrap();
+    }
+
+    #[test]
+    fn a_material_is_what_its_surfaces_show_of_its_images() {
+        let folder = Folder::new("matter");
+        let (mut description, data) = painted();
+        picture(&folder, "couleur.png", [255, 0, 0], [0, 0, 255]);
+        picture(&folder, "surface.png", [9, 51, 255], [9, 255, 0]);
+        let (model, _) = prepared(&folder, &description, &data).unwrap();
+        let [Material { color, roughness, metal }] = model.materials[..] else { panic!("{:?}", model.materials) };
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(color[0], 0.5) && near(color[1], 0.0) && near(color[2], 0.0), "la moitié rouge seule, et son facteur : {color:?}");
+        assert!(near(roughness, 0.2) && near(metal, 0.5), "{roughness} {metal}");
+        // Une seconde surface, sans matière nommée : celle de glTF par défaut ; chacune garde la sienne.
+        let mut second = description["meshes"][0]["primitives"][0].clone();
+        second.as_object_mut().unwrap().remove("material");
+        description["meshes"].as_array_mut().unwrap().push(json!({ "primitives": [second] }));
+        description["nodes"] = json!([{ "mesh": 0 }, { "mesh": 1, "translation": [3, 0, 0] }]);
+        description["scenes"][0]["nodes"] = json!([0, 1]);
+        let (two, _) = prepared(&folder, &description, &data).unwrap();
+        assert_eq!((two.materials.len(), two.matter.len()), (2, two.vertices.len()));
+        for vertex in two.mesh(0).unwrap().vertices {
+            assert_eq!(vertex.material, if vertex.position[0] > 1.5 { PLAIN } else { model.materials[0] });
+        }
+        assert_eq!(Model::read(&two.write()).unwrap(), two);
+    }
+
+    #[test]
+    fn a_hostile_picture_is_refused() {
+        let folder = Folder::new("picture");
+        let (description, data) = painted();
+        picture(&folder, "surface.png", [0; 3], [0; 3]);
+        assert!(prepared(&folder, &description, &data).unwrap_err().contains("couleur.png"), "l'image manque");
+        folder.file("couleur.png", b"pas une image");
+        assert!(prepared(&folder, &description, &data).unwrap_err().contains("illisible"));
+        // Un petit fichier qui annonce 60 000 points de côté : refusé sur sa taille, sans la réserver.
+        picture(&folder, "couleur.png", [0; 3], [0; 3]);
+        let mut huge = std::fs::read(folder.0.join("couleur.png")).unwrap();
+        huge[16..24].copy_from_slice(&[0, 0, 0xEA, 0x60, 0, 0, 0xEA, 0x60]);
+        folder.file("couleur.png", &huge);
+        assert!(prepared(&folder, &description, &data).is_err());
+        picture(&folder, "couleur.png", [0; 3], [0; 3]);
+        let mut outside = description.clone();
+        outside["images"][0]["uri"] = json!("../couleur.png");
+        assert!(prepared(&folder, &outside, &data).unwrap_err().contains("rangés avec lui"));
+        let mut lost = description.clone();
+        lost["meshes"][0]["primitives"][0]["attributes"].as_object_mut().unwrap().remove("TEXCOORD_0");
+        assert!(prepared(&folder, &lost, &data).unwrap_err().contains("où la poser"));
+        let mut mad = description;
+        mad["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(7);
+        assert!(prepared(&folder, &mad, &data).unwrap_err().contains("hors de 0 à 1"));
+    }
+
     #[test]
     fn the_command_writes_a_file_the_engine_reads() {
         let folder = Folder::new("command");
-        let (mut description, data) = gltf(&sphere(0.5, 32, 16, [0.0; 3]));
+        let (mut description, data) = gltf(&sphere(0.5, 32, 16, PLAIN));
         description["asset"].as_object_mut().unwrap().remove("copyright");
         description["animations"] = json!([{}]);
         folder.file("objet 1.bin", &data);

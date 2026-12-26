@@ -1,24 +1,32 @@
-// Les objets pleins (ADR-049) : des triangles cachés par la profondeur, éclairés par une lumière et
-// par le ciel. Tout se calcule en lumière linéaire ; les couleurs ne vont à l'écran qu'à la fin.
+// Les objets pleins (ADR-049) : des triangles cachés par la profondeur, éclairés par le soleil et par
+// une image du ciel (`sky.rs`), selon leur matière : le modèle « métal et rugosité » de glTF 2.0. Tout se calcule en lumière linéaire ; les couleurs ne vont à l'écran qu'à la fin.
 // Les conventions et la même formule de rendu des couleurs sont dans `solid.rs`.
 
 struct Frame {
     view_projection: mat4x4<f32>,
     eye: vec4<f32>,
-    // La direction vers la lumière, et sa force.
+    // La direction vers le soleil ; w vaut 1 quand l'écran attend du sRGB déjà codé.
     sun: vec4<f32>,
-    // La lumière du ciel ; w vaut 1 quand l'écran attend du sRGB déjà codé.
-    sky: vec4<f32>,
-    // La lumière renvoyée par le sol.
-    ground: vec4<f32>,
+    sun_color: vec4<f32>,
+    // Le regard au milieu de l'écran, puis vers son bord droit et son bord haut.
+    middle: vec4<f32>,
+    right: vec4<f32>,
+    up: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+// Les couches de `sky.rs` : six rugosités, puis la lumière reçue par une surface mate.
+@group(0) @binding(1) var sky: texture_2d_array<f32>;
+@group(0) @binding(2) var smooth_sky: sampler;
+const ROUGH = 6;
+const PI = 3.14159265;
 
 struct Vertex {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
+    // La rugosité, puis le métal.
+    @location(3) surface: vec2<f32>,
 };
 
 struct Output {
@@ -26,6 +34,7 @@ struct Output {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
+    @location(3) surface: vec2<f32>,
 };
 
 @vertex
@@ -35,6 +44,7 @@ fn vs(v: Vertex) -> Output {
     o.world = v.position;
     o.normal = v.normal;
     o.color = v.color;
+    o.surface = v.surface;
     return o;
 }
 
@@ -57,15 +67,73 @@ fn encoded(c: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - 0.055, x * 12.92, x <= vec3<f32>(0.0031308));
 }
 
+fn sky_layer(direction: vec3<f32>, layer: i32) -> vec3<f32> {
+    let place = vec2<f32>(atan2(direction.x, direction.z) / (2.0 * PI), acos(clamp(direction.y, -1.0, 1.0)) / PI);
+    return textureSampleLevel(sky, smooth_sky, place, layer, 0.0).rgb;
+}
+
+struct Behind {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) direction: vec3<f32>,
+};
+
+// Le ciel derrière l'objet : un triangle plus grand que l'écran.
+@vertex
+fn vs_sky(@builtin(vertex_index) i: u32) -> Behind {
+    let corner = vec2<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0);
+    var o: Behind;
+    o.clip = vec4<f32>(corner, 1.0, 1.0);
+    o.direction = frame.middle.xyz + corner.x * frame.right.xyz + corner.y * frame.up.xyz;
+    return o;
+}
+
+// Flou, comme derrière un objet photographié de près : la couche d'une rugosité de 0,4.
+@fragment
+fn fs_sky(o: Behind) -> @location(0) vec4<f32> {
+    return shown(sky_layer(normalize(o.direction), 2));
+}
+
+fn shown(light: vec3<f32>) -> vec4<f32> {
+    let color = neutral(light);
+    return vec4<f32>(select(color, encoded(color), frame.sun.w > 0.5), 1.0);
+}
+
 @fragment
 fn fs(o: Output) -> @location(0) vec4<f32> {
     let n = normalize(o.normal);
     let to_eye = normalize(frame.eye.xyz - o.world);
     let to_sun = frame.sun.xyz;
-    // La lumière directe, celle du ciel et du sol, et un léger reflet.
-    let direct = max(dot(n, to_sun), 0.0) * frame.sun.w;
-    let around = mix(frame.ground.rgb, frame.sky.rgb, n.y * 0.5 + 0.5);
-    let shine = pow(max(dot(n, normalize(to_sun + to_eye)), 0.0), 48.0) * 0.12 * frame.sun.w;
-    let light = neutral(o.color * (direct + around) + vec3<f32>(shine));
-    return vec4<f32>(select(light, encoded(light), frame.sky.w > 0.5), 1.0);
+    let halfway = normalize(to_sun + to_eye);
+    let eye_angle = clamp(dot(n, to_eye), 0.001, 1.0);
+    let sun_angle = max(dot(n, to_sun), 0.0);
+    // Sous 0,05, l'éclat du soleil serait plus petit qu'un pixel et scintillerait.
+    let roughness = clamp(o.surface.x, 0.05, 1.0);
+    let metal = o.surface.y;
+    // Un métal n'a que des reflets, à sa couleur ; le reste reflète 4 % et montre sa couleur.
+    let matte = o.color * (1.0 - metal);
+    let mirror = mix(vec3<f32>(0.04), o.color, metal);
+
+    // Le soleil : GGX, Smith et Schlick, les formules de glTF 2.0 (annexe B).
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let facing = max(dot(n, halfway), 0.0);
+    let bump = facing * facing * (a2 - 1.0) + 1.0;
+    let spread = a2 / (PI * bump * bump);
+    let masking = 0.5 / (sun_angle * sqrt(eye_angle * eye_angle * (1.0 - a2) + a2) + eye_angle * sqrt(sun_angle * sun_angle * (1.0 - a2) + a2));
+    let grazing = pow(1.0 - max(dot(to_eye, halfway), 0.0), 5.0);
+    let sun_mirror = mirror + (1.0 - mirror) * grazing;
+    let sunlight = (matte / PI * (1.0 - sun_mirror) + sun_mirror * spread * masking) * frame.sun_color.rgb * sun_angle;
+
+    // Le ciel : la couche de sa rugosité pour le reflet, la dernière pour la surface mate.
+    let level = roughness * f32(ROUGH - 1);
+    let below = i32(floor(level));
+    let reflected = reflect(-to_eye, n);
+    let reflection = mix(sky_layer(reflected, below), sky_layer(reflected, min(below + 1, ROUGH - 1)), fract(level));
+    // La part du reflet qui arrive à l'œil : l'approximation de Karis (Unreal, 2014), sans image de plus.
+    let r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let k = min(r.x * r.x, exp2(-9.28 * eye_angle)) * r.x + r.y;
+    let share = mirror * (-1.04 * k + r.z) + (1.04 * k + r.w);
+    let skylight = matte * (1.0 - share) * sky_layer(n, ROUGH) + share * reflection;
+
+    return shown(sunlight + skylight);
 }

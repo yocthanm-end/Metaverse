@@ -68,6 +68,8 @@ ring = { version = "=0.17.14", default-features = false }
 # range leurs triangles ; serde_json lit le glTF, borné en profondeur. Seulement pour le PC.
 meshopt = "=0.7.0"
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
+# Les images d'un modèle (JPEG, PNG), lues pour en tirer sa matière. Seulement pour le PC.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
 
 [profile.release]
 opt-level = "s"

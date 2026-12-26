@@ -53,7 +53,7 @@ pub async fn start_engine(canvas: HtmlCanvasElement, source: &str, zoom_initial:
 #[wasm_bindgen]
 pub async fn start_solid(canvas: HtmlCanvasElement, shape: &str) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
-    let mesh = crate::solid::trial(shape).ok_or_else(|| JsValue::from_str("forme d'essai inconnue : cube, sphere, both ou chair"))?;
+    let mesh = crate::solid::trial(shape).ok_or_else(|| JsValue::from_str("forme d'essai inconnue : cube, sphere, both, materials ou chair"))?;
     launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(mesh)).await
 }
 

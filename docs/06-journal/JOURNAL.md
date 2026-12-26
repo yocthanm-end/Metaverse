@@ -6,6 +6,30 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-26 — La matière et le ciel : la chaise en bois (étape 6 du plan 3D)
+
+![La chaise en bois sombre, de face et de côté, devant un ciel flou](images/2026-12-26-chaise-en-bois.png)
+
+- Contexte : « Quand la suite est finie, passe à l'étape 6 » (Yocthan). Même branche, `claude/laughing-davinci-6f1ly8`.
+- Fait :
+  - **La matière** : une couleur, une rugosité, une part de métal, le modèle de glTF. Une section facultative de plus dans le `.holo3d` (`MATL`) ; un fichier d'avant se lit toujours, en gris.
+  - **`holo prepare` lit les images du modèle** et en tire une matière unie par surface : la moyenne de ce que la surface montre vraiment. Près de la moitié de l'image de la chaise est un fond clair qu'aucune surface n'emploie : la moyenne de l'image entière aurait donné un autre bois. Résultat : `#422311`, rugosité 0,47.
+  - **Le ciel** (`sky.rs`) : une image calculée par le moteur, sans téléchargement. Elle éclaire, se reflète (plus floue quand la surface est rugueuse) et se voit derrière l'objet. Le soleil est une lumière à part.
+  - `?solid=materials` montre dix boules : un métal et une peinture, de poli à mat.
+
+![Dix boules : un métal en haut, une peinture en bas, de poli à mat](images/2026-12-26-matieres.png)
+
+- Vérifié : 378 essais Rust ; la suite Chrome entière, en cours au moment de cet envoi. L'essai des objets pleins compare aussi le ciel et le sol reflétés par un métal poli et par un métal mat ; contre-épreuve : avec une seule rugosité pour tous, il échoue.
+- Choix faits sans Yocthan, à lui montrer : un ciel calculé plutôt qu'une photo de ciel (Poly Haven), et ce ciel visible derrière l'objet, à la place du fond noir où le bois sombre se perdait.
+- Erreurs commises :
+  - 64 directions par point du ciel laissaient des stries sur le métal mat, vues à l'écran, par aucun essai. Il y en a 256.
+  - L'essai classait le cube vert de dos en « bois », car sombre lui aussi : la teinte se regarde avant la clarté.
+- Limites : la chaise est d'une seule couleur, sans veines, et ses vis de métal ont disparu dans la moyenne (étape 7) ; pas d'ombre, l'objet flotte. Pas vu : WebGPU, un vrai téléphone, la vitesse. Le ciel se calcule en 0,11 s ici, en natif : à mesurer sur un téléphone.
+- Une bibliothèque ajoutée, pour le PC seulement : `image` (JPEG et PNG).
+- Reste : l'avis de Yocthan sur la capture, puis l'étape 7, les textures.
+
+---
+
 ## 2026-12-26 — La chaise dans le moteur (étape 5 du plan 3D)
 
 ![La chaise grise dans Chrome : complète, d'en haut, et au niveau d'un téléphone modeste](images/2026-12-26-chaise-dans-chrome.png)

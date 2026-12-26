@@ -3379,7 +3379,7 @@ const tests = [
     const announced = await p.until(`(document.getElementById("announcement")?.textContent ?? "").startsWith("Vue points")`, 5000);
     return [inPoints && heading && !heading.ignored && announced, `vue points : ${inPoints} ; titre lisible : ${Boolean(heading && !heading.ignored)} ; « Vue points » annoncé : ${announced}`];
   }],
-  ["un objet plein en trois dimensions : l'avant cache l'arrière, il tourne sous le doigt, on s'en approche, il se repose ; une chaise lue dans son .holo3d ; WebGL 2 compris (3D)", async (p, b) => {
+  ["un objet plein en trois dimensions : l'avant cache l'arrière, il tourne sous le doigt, on s'en approche, il se repose ; une chaise en bois lue dans son .holo3d ; le ciel dans le métal ; WebGL 2 compris (3D)", async (p, b) => {
     // PLAN-3D, étapes 1 à 3. Une boule dorée devant un cube vert, dessinée la première : sans tampon de
     // profondeur, le cube la recouvrirait. On lit les couleurs de l'écran, à des endroits calculés
     // d'après la caméra (solid.rs) : 1000 × 700, la scène de face, 239 pixels par mètre sur le cube.
@@ -3395,7 +3395,8 @@ const tests = [
         const by = image.width / innerWidth;
         return ${JSON.stringify(places)}.map(([x, y]) => { const [r, g, l] = pen.getImageData(Math.round(x * by), Math.round(y * by), 1, 1).data;
           if (${light}) return r + g + l;
-          return r + g + l < 90 ? "fond" : r > g && g > l * 1.3 ? "doré" : g > r * 1.3 ? "vert" : Math.max(r, g, l) - Math.min(r, g, l) < 30 ? "gris" : \`\${r},\${g},\${l}\`; });
+          // Le ciel et le sol, derrière, sont clairs et presque gris ; le bois est sombre.
+          return g > r * 1.3 ? "vert" : r + g + l < 260 ? "bois" : Math.max(r, g, l) < Math.min(r, g, l) * 1.4 ? "fond" : r > g && g > l * 1.3 ? "doré" : \`\${r},\${g},\${l}\`; });
       })()`);
     };
     const drag = async (dx, dy) => {
@@ -3442,19 +3443,27 @@ const tests = [
       if (triangles > most || triangles < least) faults.push(`${query} : ${triangles} triangles`);
       // De face : le dossier au milieu ; le vide de chaque côté, et sous l'assise, entre les pieds.
       await drag((0.5 * 700) / Math.PI, (-0.35 * 700) / Math.PI);
-      same(`${query}, de face`, await colours([[500, 286], [454, 286], [546, 286], [500, 540]]), ["gris", "fond", "fond", "fond"]);
+      same(`${query}, de face`, await colours([[500, 286], [454, 286], [546, 286], [500, 540]]), ["bois", "fond", "fond", "fond"]);
       // D'en haut : l'assise cache les pieds et les barreaux. Sans profondeur, ils la traverseraient.
       await drag(0, 300);
       const seat = [];
       for (let x = 430; x <= 570; x += 4) for (let y = 340; y <= 440; y += 4) seat.push([x, y]);
       const shades = await colours(seat, true);
       const spread = Math.max(...shades) - Math.min(...shades);
-      if (Math.min(...shades) < 300 || spread > 60) faults.push(`${query}, d'en haut : l'assise n'est pas unie (de ${Math.min(...shades)} à ${Math.max(...shades)})`);
+      if (Math.max(...shades) > 330 || spread > 60) faults.push(`${query}, d'en haut : l'assise n'est pas unie (de ${Math.min(...shades)} à ${Math.max(...shades)})`);
       seen.push(`${query} : ${triangles} triangles, assise unie à ${spread} près`);
     }
     if (b.errors.length) faults.push(b.errors.join(" | "));
     await p.open("/mondes/big-bang.holo?solid=chair&level=9", 300);
     if (!(await p.until(`document.getElementById("error")?.textContent.includes("pas de niveau 9")`, 10000))) faults.push("un niveau absent n'est pas refusé");
+    // Étape 6 : un métal poli reflète le ciel en haut et le sol en bas ; une peinture mate, presque pas.
+    await p.open("/mondes/big-bang.holo?solid=materials", 300);
+    if (!(await p.until("window.__holo?.triangles > 0", 20000))) faults.push("les matières ne se dessinent pas");
+    await drag((0.5 * 700) / Math.PI, (-0.35 * 700) / Math.PI);
+    // Juste au-dessus, puis juste au-dessous de la ligne d'horizon reflétée, sur la première boule et la dernière.
+    const [polishedSky, polishedGround, matteSky, matteGround] = await colours([[240, 286], [240, 308], [697, 286], [697, 308]], true);
+    if (polishedSky < polishedGround * 1.8 || matteSky > matteGround * 1.6) faults.push(`les matières : poli ${polishedSky} puis ${polishedGround}, mat ${matteSky} puis ${matteGround}`);
+    seen.push(`métal poli, ciel ${polishedSky} et sol ${polishedGround} ; métal mat, ${matteSky} et ${matteGround}`);
     await p.open("/mondes/big-bang.holo?solid=chaise", 300);
     const refused = await p.until(`document.getElementById("error")?.textContent.includes("forme d'essai inconnue")`, 10000);
     if (!refused) faults.push("une forme inconnue n'est pas refusée");

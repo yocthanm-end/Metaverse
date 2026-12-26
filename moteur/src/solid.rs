@@ -104,24 +104,52 @@ impl Camera {
         let (sp, cp) = self.pitch.sin_cos();
         [self.target[0] + self.distance * cp * sy, self.target[1] + self.distance * sp, self.target[2] + self.distance * cp * cy]
     }
+    /// Un écran étroit (un téléphone debout) voit l'objet entier : on élargit l'angle.
+    fn fov(aspect: f32) -> f32 {
+        if aspect < 1.0 { 2.0 * ((FOV / 2.0).tan() / aspect.max(0.2)).atan() } else { FOV }
+    }
+    /// Où regarde chaque point de l'écran : le milieu, puis ce qu'on ajoute jusqu'au bord droit et
+    /// jusqu'au bord haut. Le ciel se dessine avec, derrière l'objet.
+    pub fn rays(&self, aspect: f32) -> [Vec3; 3] {
+        let forward = normalize(sub(self.target, self.eye()));
+        let right = normalize(cross(forward, [0.0, 1.0, 0.0]));
+        let up = cross(right, forward);
+        let height = (Camera::fov(aspect) / 2.0).tan();
+        [forward, right.map(|c| c * height * aspect), up.map(|c| c * height)]
+    }
     /// La matrice qui mène du monde à l'écran. Les plans proche et lointain serrent l'objet : la
     /// profondeur garde ainsi toute sa finesse là où il est.
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let near = (self.distance - self.radius * 1.5).max(self.radius * 0.02);
         let far = self.distance + self.radius * 1.5;
-        // Un écran étroit (un téléphone debout) voit l'objet entier : on élargit l'angle.
-        let fov = if aspect < 1.0 { 2.0 * ((FOV / 2.0).tan() / aspect.max(0.2)).atan() } else { FOV };
-        multiply(&perspective(fov, aspect, near, far), &look_at(self.eye(), self.target))
+        multiply(&perspective(Camera::fov(aspect), aspect, near, far), &look_at(self.eye(), self.target))
     }
 }
 
-/// Un sommet : sa place, le côté vers lequel regarde la surface, sa couleur en linéaire.
+/// De quoi une surface est faite, comme dans glTF : sa couleur en linéaire ; sa rugosité, de 0 (un
+/// miroir) à 1 (mate) ; 1 pour un métal, 0 pour tout le reste.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Material {
+    pub color: Vec3,
+    pub roughness: f32,
+    pub metal: f32,
+}
+
+impl Material {
+    /// Une surface peinte, ni brillante ni mate.
+    pub fn paint(color: Vec3) -> Material {
+        Material { color, roughness: 0.5, metal: 0.0 }
+    }
+}
+
+/// Un sommet : sa place, le côté vers lequel regarde la surface, sa matière.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub position: Vec3,
     pub normal: Vec3,
-    pub color: Vec3,
+    pub material: Material,
 }
 
 /// Une surface faite de triangles.
@@ -161,7 +189,7 @@ impl Mesh {
 }
 
 /// Un cube centré, de `side` mètres de côté.
-pub fn cube(side: f32, color: Vec3) -> Mesh {
+pub fn cube(side: f32, material: Material) -> Mesh {
     let h = side / 2.0;
     let mut mesh = Mesh::default();
     // Chaque face a ses quatre sommets : une arête vive n'est pas arrondie par la lumière.
@@ -177,7 +205,7 @@ pub fn cube(side: f32, color: Vec3) -> Mesh {
         let base = mesh.vertices.len() as u32;
         for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let at = |axis: usize| h * (normal[axis] + x * right[axis] + y * up[axis]);
-            mesh.vertices.push(Vertex { position: [at(0), at(1), at(2)], normal, color });
+            mesh.vertices.push(Vertex { position: [at(0), at(1), at(2)], normal, material });
         }
         mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
     }
@@ -185,7 +213,7 @@ pub fn cube(side: f32, color: Vec3) -> Mesh {
 }
 
 /// Une boule de `radius` mètres : `around` quartiers, `up` étages.
-pub fn sphere(radius: f32, around: u32, up: u32, color: Vec3) -> Mesh {
+pub fn sphere(radius: f32, around: u32, up: u32, material: Material) -> Mesh {
     let (around, up) = (around.clamp(3, 512), up.clamp(2, 256));
     let mut mesh = Mesh::default();
     for level in 0..=up {
@@ -193,7 +221,7 @@ pub fn sphere(radius: f32, around: u32, up: u32, color: Vec3) -> Mesh {
         for quarter in 0..=around {
             let angle = TAU * quarter as f32 / around as f32;
             let normal = [polar.sin() * angle.sin(), polar.cos(), polar.sin() * angle.cos()];
-            mesh.vertices.push(Vertex { position: [normal[0] * radius, normal[1] * radius, normal[2] * radius], normal, color });
+            mesh.vertices.push(Vertex { position: [normal[0] * radius, normal[1] * radius, normal[2] * radius], normal, material });
         }
     }
     let row = around + 1;
@@ -216,14 +244,21 @@ pub fn sphere(radius: f32, around: u32, up: u32, color: Vec3) -> Mesh {
 /// Les formes d'essai de l'étape 3, ouvertes par `?solid=…`. Aucun mot du langage : ils se
 /// choisissent après la chaise (étape 11).
 pub fn trial(name: &str) -> Option<Mesh> {
-    let gold = linear([0xE9, 0xB4, 0x4C]);
-    let green = linear([0x3F, 0x9A, 0x78]);
+    let gold = Material::paint(linear([0xE9, 0xB4, 0x4C]));
+    let green = Material::paint(linear([0x3F, 0x9A, 0x78]));
     match name {
         "cube" => Some(cube(1.0, gold)),
         "sphere" => Some(sphere(0.5, 64, 32, gold)),
         // La boule est devant le cube, et dessinée la première : sans profondeur, le cube la
         // recouvrirait. Vue de dos, c'est le cube qui la cache.
         "both" => Some(sphere(0.35, 64, 32, gold).with(cube(1.0, green), [0.0, 0.0, -1.1])),
+        // Les matières (étape 6) : en haut un métal, en bas une peinture ; de poli à mat, vers la droite.
+        "materials" => Some((0..10).fold(Mesh::default(), |all, i| {
+            let (column, metal) = ((i % 5) as f32, if i < 5 { 1.0 } else { 0.0 });
+            let color = if i < 5 { linear([0xFF, 0xD9, 0x9A]) } else { linear([0xB0, 0x30, 0x28]) };
+            let ball = sphere(0.45, 64, 32, Material { color, roughness: column / 4.0, metal });
+            all.with(ball, [column - 2.0, metal - 0.5, 0.0])
+        })),
         _ => None,
     }
 }
@@ -312,6 +347,21 @@ mod tests {
         assert!(camera.distance.is_finite());
         camera.turn(0.0, 100.0);
         assert!(camera.pitch < FRAC_PI_2, "jamais tête en bas");
+    }
+
+    #[test]
+    fn the_sky_turns_with_the_camera() {
+        // Un point vu par un rayon retombe, par la matrice, au même endroit de l'écran.
+        for aspect in [0.45, 1.8] {
+            let mut camera = Camera::around([2.0, 1.0, -3.0], 0.8);
+            camera.turn(2.1, -0.6);
+            let ([middle, right, up], eye) = (camera.rays(aspect), camera.eye());
+            for (x, y) in [(0.0, 0.0), (1.0, 1.0), (-0.5, 0.8)] {
+                let place = [0, 1, 2].map(|i| eye[i] + camera.distance * (middle[i] + x * right[i] + y * up[i]));
+                let seen = project(&camera.view_projection(aspect), place).unwrap();
+                assert!(near(seen[0], x) && near(seen[1], y), "{seen:?} au lieu de {x}, {y}");
+            }
+        }
     }
 
     #[test]

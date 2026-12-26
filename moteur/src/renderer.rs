@@ -2,6 +2,7 @@
 //! Le même code servira plus tard au navigateur natif (ADR-010).
 
 use crate::navigation::Sprite;
+use crate::sky;
 use crate::solid::{Camera, Mesh, Vertex};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::HtmlCanvasElement;
@@ -29,14 +30,16 @@ struct Frame {
     view_projection: [[f32; 4]; 4],
     eye: [f32; 4],
     sun: [f32; 4],
-    sky: [f32; 4],
-    ground: [f32; 4],
+    sun_color: [f32; 4],
+    rays: [[f32; 4]; 3],
 }
 
 /// L'étape des objets pleins (ADR-049, § 4), fabriquée seulement quand un objet est posé : une page
 /// de points n'en paie rien, et se dessine exactement comme avant.
 struct Solids {
     pipeline: wgpu::RenderPipeline,
+    /// Le ciel, derrière l'objet.
+    behind: wgpu::RenderPipeline,
     frame: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     vertices: wgpu::Buffer,
@@ -48,8 +51,6 @@ struct Solids {
 
 /// Présente partout, en WebGPU comme en WebGL 2.
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
-/// Le fond derrière un objet d'essai, en linéaire : un gris très sombre, pour voir ses bords noirs.
-const BACKDROP: [f64; 3] = [0.006, 0.007, 0.010];
 
 /// Assez pour une mosaïque : un écran de 4 K découpé en points de 6 pixels.
 const INSTANCES_MAX: u64 = 262_144;
@@ -261,20 +262,57 @@ impl Renderer {
         });
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("caméra et lumières"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-                count: None,
-            }],
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+            ],
+        });
+        let sky = device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("ciel"),
+                size: wgpu::Extent3d { width: sky::WIDTH as u32, height: sky::HEIGHT as u32, depth_or_array_layers: sky::LAYERS as u32 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytemuck::cast_slice(&sky::image().into_iter().map(sky::half).collect::<Vec<u16>>()),
+        );
+        let sky = sky.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        // Le ciel fait le tour en largeur ; en hauteur, il s'arrête au zénith et au sol.
+        let smooth_sky = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ciel"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("caméra et lumières"),
             layout: &bind_group_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sky) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&smooth_sky) },
+            ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("objets pleins"), bind_group_layouts: &[&bind_group_layout], push_constant_ranges: &[] });
-        const ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3];
+        const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("objets pleins"),
             layout: Some(&layout),
@@ -297,8 +335,25 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
+        let behind = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ciel"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_sky"), compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_sky"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: self.config.format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: Default::default(),
+            // Au plus loin, et seulement là où l'objet n'est pas : ce qu'il cache n'est pas calculé.
+            depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: false, depth_compare: wgpu::CompareFunction::LessEqual, stencil: Default::default(), bias: Default::default() }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
         let depth = self.depth_buffer();
-        self.solids = Some(Solids { pipeline, frame, bind_group, vertices, indices, count, depth });
+        self.solids = Some(Solids { pipeline, behind, frame, bind_group, vertices, indices, count, depth });
     }
 
     /// Les triangles posés ; zéro sans objet plein.
@@ -327,13 +382,14 @@ impl Renderer {
         let codes_itself = self.config.format.is_srgb();
         if let Some((camera, solids)) = solid {
             let eye = camera.eye();
-            let sun = crate::solid::normalize([0.45, 0.8, 0.55]);
+            let sun = sky::SUN;
+            let [r, g, b] = sky::SUN_COLOR;
             let frame = Frame {
                 view_projection: camera.view_projection(self.aspect()),
                 eye: [eye[0], eye[1], eye[2], 1.0],
-                sun: [sun[0], sun[1], sun[2], 0.95],
-                sky: [0.24, 0.28, 0.34, if codes_itself { 0.0 } else { 1.0 }],
-                ground: [0.09, 0.08, 0.07, 0.0],
+                sun: [sun[0], sun[1], sun[2], if codes_itself { 0.0 } else { 1.0 }],
+                sun_color: [r, g, b, 0.0],
+                rays: camera.rays(self.aspect()).map(|[x, y, z]| [x, y, z, 0.0]),
             };
             self.queue.write_buffer(&solids.frame, 0, bytemuck::bytes_of(&frame));
         }
@@ -349,10 +405,9 @@ impl Renderer {
         let view = image.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if let Some((_, solids)) = solid {
-            let [r, g, b] = BACKDROP.map(|c| if codes_itself { c } else { f64::from(crate::solid::encoded([c as f32; 3])[0]) });
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("objets pleins"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }), store: wgpu::StoreOp::Store } })],
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &solids.depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
@@ -366,6 +421,8 @@ impl Renderer {
             pass.set_vertex_buffer(0, solids.vertices.slice(..));
             pass.set_index_buffer(solids.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..solids.count, 0, 0..1);
+            pass.set_pipeline(&solids.behind);
+            pass.draw(0..3, 0..1);
         }
         // Les points : seuls, comme avant ; par-dessus un objet, sans effacer ce qui est dessiné.
         if solid.is_none() || !instances.is_empty() {
