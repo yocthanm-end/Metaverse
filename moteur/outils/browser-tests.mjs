@@ -157,13 +157,20 @@ async function session(target) {
   let n = 0;
   const waiting = new Map();
   const errors = [];
+  // Ce que la page a dit d'elle-même (console.warn, console.error) : montré quand un essai rate.
+  const notes = [];
   // Ce que Chrome annonce de lui-même (une demande retenue, par exemple), pour un essai qui l'écoute.
   const listeners = new Map();
   ws.onmessage = (m) => {
     const r = JSON.parse(m.data);
     if (r.method === "Runtime.exceptionThrown") {
       const d = r.params.exceptionDetails;
-      errors.push((d.exception?.description ?? d.text ?? "erreur").split("\n")[0]);
+      // Le moteur rejette avec un simple texte : il est dans `value`, pas dans `description`.
+      const value = d.exception?.value;
+      errors.push((d.exception?.description ?? (value === undefined ? d.text : `${d.text} ${value}`) ?? "erreur").split("\n")[0]);
+    }
+    if (r.method === "Runtime.consoleAPICalled" && ["warning", "error"].includes(r.params.type)) {
+      notes.push(r.params.args.map((a) => a.value ?? a.description ?? "").join(" ").split("\n").slice(0, 3).join(" / ").slice(0, 400));
     }
     if (r.method) listeners.get(r.method)?.(r.params);
     waiting.get(r.id)?.(r);
@@ -175,6 +182,7 @@ async function session(target) {
   return {
     send,
     errors,
+    notes,
     on(method, handler) {
       if (handler) listeners.set(method, handler);
       else listeners.delete(method);
@@ -3464,12 +3472,14 @@ try {
     const t0 = Date.now();
     let ok = false;
     let detail = "";
+    browser.notes.length = 0;
     try {
       [ok, detail] = await run(p, browser);
     } catch (e) {
       detail = String(e?.message ?? e);
     }
     if (!ok) failures += 1;
+    if (!ok) for (const note of [...new Set(browser.notes)].slice(0, 6)) detail += `\n      la page a dit : ${note}`;
     console.log(`${ok ? "OK  " : "RATÉ"} ${name} — ${detail} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   }
 } finally {

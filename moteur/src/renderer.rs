@@ -44,9 +44,9 @@ impl Renderer {
         let mut canvas = canvas;
         let mut last_error = String::from("aucune carte graphique accessible");
         // Pour mesurer le mode de secours sur un appareil qui a WebGPU : la page pose
-        // `window.__holoSansWebGPU` (adresse en « ?webgl »), et l'on passe directement à WebGL 2.
+        // `window.__holoWithoutWebGPU` (adresse en « ?webgl »), et l'on passe directement à WebGL 2.
         let without_webgpu = web_sys::window()
-            .and_then(|window| js_sys::Reflect::get(&window, &JsValue::from_str("__holoSansWebGPU")).ok())
+            .and_then(|window| js_sys::Reflect::get(&window, &JsValue::from_str("__holoWithoutWebGPU")).ok())
             .is_some_and(|value| value.is_truthy());
         for (backends, name) in [(wgpu::Backends::BROWSER_WEBGPU, "WebGPU"), (wgpu::Backends::GL, "WebGL 2")] {
             if without_webgpu && name == "WebGPU" {
