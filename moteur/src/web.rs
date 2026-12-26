@@ -530,12 +530,14 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     let camera = e.solid;
     e.nb_points = e.renderer.draw(&sprites, camera.as_ref(), (t / 1000.0) as f32)?;
 
-    if e.first_frame_ms.is_none() {
+    // La première image s'annonce tout de suite : une vue immobile se repose aussitôt après.
+    let first = e.first_frame_ms.is_none();
+    if first {
         e.first_frame_ms = Some(t);
     }
     e.images += 1;
     e.worst_ms = e.worst_ms.max(frame_duration);
-    if t - e.last_report >= 500.0 {
+    if first || t - e.last_report >= 500.0 {
         let seconds = ((t - e.last_report) / 1000.0).max(0.001);
         let fps = f64::from(e.images) / seconds;
         publish(&e, fps)?;
