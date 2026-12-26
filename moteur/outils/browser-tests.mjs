@@ -1098,8 +1098,8 @@ const tests = [
       check("aucune erreur dans la page", b.errors.length === 0 && second.errors.length === 0, [...b.errors, ...second.errors]);
       // 11. Gardé (keep), avec le serveur d'essai : la page rechargée repart du même dessin. Un dessin
       // forgé dans le navigateur (une couleur que la feuille ne propose pas, du code, un point hors de la
-      // feuille) est refusé : la feuille est vide. (holo serve met dans chaque page l'état qu'il garde
-      // pour le visiteur, et la page légère le préfère à keep : voir les limites d'ADR-115.)
+      // feuille) est refusé : la feuille est vide. (Avec holo serve aussi, depuis la
+      // correction de #275.)
       const home = `/exemples/lecons/${lesson}`;
       await p.open(home);
       await p.until(`document.querySelectorAll(".holo-Sketch[data-sketch-ready]").length === 3`, 20000);

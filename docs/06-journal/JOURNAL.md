@@ -6,6 +6,31 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-26 — Le dessin réparé sur les appareils modestes, `keep` avec `holo serve`, et les trois fonctions en pause terminées
+
+- **La méthode de Yocthan, à partir d'aujourd'hui** : on code tout d'abord, on essaie quand il dit « test » (PC, Chrome, téléphone, une seule fois, avec la 3D) ; rien n'entre dans `main` avant. Le travail est une seule chaîne de branches, chacune posée sur la précédente. Les essais automatiques tournent sur les machines de GitHub, ce qui ne prend ni la batterie ni la connexion du PC.
+- **Le dessin, refusé pour une limite dont le moteur ne se sert pas** (branche `essais/navigateur-github`) :
+  - Deux essais échouaient sur le nouveau dépôt, sur `main` aussi, alors que le même code passait en octobre : « pincer à deux doigts » et « la vue points se lit au lecteur d'écran ».
+  - La cause : le moteur demandait à WebGL 2 **huit** surfaces de dessin à la fois (la valeur ordinaire de wgpu) et n'en utilise qu'**une**. Le Chrome de décembre, sans carte graphique, en offre six, et la norme WebGL 2 n'en garantit que quatre : la vue points et les mondes étaient refusés. Des téléphones modestes étaient donc sans doute touchés depuis le début. Le moteur prend maintenant les limites de l'appareil quand elles sont plus basses (`renderer.rs`).
+  - Quand le dessin ne démarre vraiment pas, la page reste une page et le dit (elle restait coincée, à moitié en vue points, avec une erreur à chaque geste) ; un monde calculé l'écrit à l'écran.
+  - `?webgl` (forcer le mode de secours) ne marchait plus depuis la traduction en anglais (`ADR-060`) : le moteur cherchait encore `__holoSansWebGPU`.
+  - L'outil d'essai montre maintenant la vraie erreur, et ce que la page a écrit en console, quand un essai rate.
+- **`keep` avec `holo serve`** (#275, branche `langage/keep-holo-serve`) : ce que le navigateur a gardé passe par-dessus l'état de départ écrit par le serveur (`resume_over`), et cela seulement. Connecté, l'état du compte l'emporte seul et le navigateur n'écrit rien : après une déconnexion, l'appareil ne montre pas les valeurs du membre. L'essai échoue bien sans la correction, et aussi si le compte écrit dans le navigateur.
+- **Les trois fonctions en pause depuis le 10 octobre, posées l'une sur l'autre et finies** :
+  - le champ mot de passe (`ADR-114`, leçon 137, #246) ;
+  - la zone de dessin du visiteur, `Sketch` (`ADR-115`, leçon 138, #247) : son essai Chrome, inachevé en octobre, passe ; il a fallu écrire la décision et le guide ;
+  - prévenir quand la page est fermée, `Notification(push: true)` (`ADR-119`, leçon 142, #251) : la décision et le guide écrits.
+  - La suite des leçons va maintenant de 136 à 142 sans trou (136 → 137 → 138 → 139 → 140 → 141 → 142 → 1).
+- Exécuté sur les machines de GitHub : 356 essais Rust ; « toutes les leçons s'ouvrent » (141 leçons) ; les essais des leçons 137, 138 et 142, des comptes, du panier et des deux essais réparés.
+- Erreurs commises :
+  - Première hypothèse fausse : Claude a cru que Chrome ne savait plus dessiner sur Ubuntu 26.04. Une sonde l'a démenti en une minute (WebGL 2 marche sur 24.04 comme sur 26.04).
+  - Un essai de `keep` attendait un compte neuf vide : ce qui est fait sans JavaScript suit le compte (`ADR-081`), l'essai avait tort, pas le code.
+  - Une sonde écrite avec une faute de YAML, refusée par GitHub sans un mot.
+- **Vu en passant, à décider** : un visiteur qui remplit son panier avec JavaScript (`keep`), puis crée un compte, retrouve un panier vide dans son compte ; seul ce qu'il a fait sans JavaScript le suit. Rien n'est perdu (l'appareil le garde), mais ce n'est pas ce qu'il attend.
+- Reste : le paiement (#252), après la 3D ; le grand tableau du web, à mettre à jour à la fusion ; la phase d'essais, quand Yocthan dira « test ».
+
+---
+
 ## 2026-12-26 — La reprise : le PC rangé, deux textes retrouvés mis sur GitHub, le reste dans un fourre-tout
 
 - Contexte : Yocthan reprend le Metaverse aujourd'hui, sur le PC et sur son téléphone, après deux mois et demi sans activité (dernière fusion : PR 274, le 2026-10-10 ; dernière PR : 276, le 2026-10-12, toujours ouverte). Il a demandé un état des lieux, puis : « Mets tout ce qui est possible d'être mis en PR […] Et pour le reste, tu crées un dossier fourre-tout ».
