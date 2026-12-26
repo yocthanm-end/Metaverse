@@ -2,7 +2,7 @@
 
 Pour la session qui prend la suite (le PC de Yocthan peut s'éteindre, faute de courant). Cette note est tenue à jour sur la dernière branche de la chaîne. Le détail est dans le [journal](JOURNAL.md).
 
-**Au 2026-12-26, 17 h 30** — dépôt `yocthanm-end/Metaverse`.
+**Au 2026-12-26, 18 h : Yocthan continue sur son téléphone, la session du PC ne touche plus à rien** — dépôt `yocthanm-end/Metaverse`.
 
 ## Où on en est
 
@@ -17,6 +17,8 @@ Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusion
 | 5 | `langage/zone-de-dessin` | `ADR-115`, leçon 138 | fini |
 | 6 | `langage/notifications` | `ADR-119`, leçon 142 | fini |
 | 7 | `trois-d/premier-objet-plein` | la 3D, étapes 1 à 3 | fini |
+
+Les PR 2, 3 et 4 sont vertes. Sur les PR 5 et 6, la suite complète avait trouvé deux essais ratés, une seule cause : la copie hors-ligne refusait `sketch.js` (« Ressource hors du contrat »). Corrigé dans la PR 5 et remonté dans les 6 et 7. **À faire en arrivant : regarder que la suite complète des PR 5, 6 et 7 est verte.**
 
 ## La prochaine étape
 

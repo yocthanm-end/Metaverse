@@ -20,6 +20,7 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 - Erreurs commises :
   - Le moteur se reposait avant d'avoir annoncé sa première image : deux captures sur quatre ne trouvaient pas ses mesures. Il l'annonce maintenant tout de suite.
   - L'essai de la zone de dessin durait 384 secondes : un second onglet laissait le premier à l'arrière-plan, où Chrome retient les mouvements de souris. Il le remet devant.
+- Trouvé par la suite complète, après coup : la zone de dessin avait ajouté `sketch.js` à ce que la page demande de garder hors-ligne, mais pas à ce que le service worker accepte. **Toute copie hors-ligne était refusée**, pour toutes les pages. Un mot ajouté à la liste, dans la PR 5. La leçon : les essais propres d'une fonction ne suffisent pas, c'est la suite entière qui l'a vu.
 - Reste : l'étape 4, `holo prepare`, qui transforme un modèle glTF en `.holo3d` ; le modèle de la chaise (Poly Haven, CC0) est à télécharger.
 
 ---
