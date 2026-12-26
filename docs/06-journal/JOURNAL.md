@@ -33,7 +33,7 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
   - Les premiers points pâlissaient jusqu'à se perdre dans le ciel : un barreau couvre très peu de son carré.
   - Une première capture « au milieu du passage » ne montrait aucun passage. Refaite en comptant les images.
 - Limites : les ombres n'existent pas encore, le garde ne les règle donc pas. Un écran bloqué à 30 images par seconde (économie d'énergie) perd un cran de densité. Les seuils du garde sont des paris, à régler à l'étape 10 sur de vrais téléphones.
-- Vérifié : 387 essais Rust ; trois essais Chrome de la 3D, dont un avec une fausse horloge (l'appareil suit, puis peine) ; contre-épreuve : un passage brutal aux points fait échouer l'essai du recul. La suite Chrome entière, en cours au moment de cet envoi.
+- Vérifié : 387 essais Rust ; trois essais Chrome de la 3D, dont un avec une fausse horloge (l'appareil suit, puis peine) ; contre-épreuve : un passage brutal aux points fait échouer l'essai du recul. La suite Chrome entière, lancée en parties : 104 réussis sur 105. Le raté, « une page dans la page » (le focus du clavier, sans rapport avec la 3D), a réussi trois fois sur trois relancé seul ; la cause n'est pas établie.
 - Reste : l'étape 10, les mesures sur de vrais appareils, puis l'étape 11, les mots du langage.
 
 ---

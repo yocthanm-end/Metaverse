@@ -17,7 +17,7 @@ Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusion
 | 5 | `langage/zone-de-dessin` | `ADR-115`, leçon 138 | fini |
 | 6 | `langage/notifications` | `ADR-119`, leçon 142 | fini |
 | 7 | `trois-d/premier-objet-plein` | la 3D, étapes 1 à 3 | fini |
-| pas encore ouverte | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 9 : `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images ; le lointain en points et les paliers | suite Chrome entière en cours |
+| pas encore ouverte | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 9 : `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images ; le lointain en points et les paliers | fini |
 
 Les PR 2 à 6 sont vertes. La PR 7 est rouge pour un seul essai, « comptes : QR local relu », sans lien avec la 3D et réussi cinq fois sur cinq dans le nuage : **à relancer**.
 
