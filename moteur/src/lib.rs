@@ -28,6 +28,8 @@ pub mod state;
 pub mod stopwatch;
 pub mod files;
 pub mod fonts;
+// Découper une forme (ADR-111) : `form: hexagon` dans un style, huit formes nommées.
+pub mod forms;
 pub mod format;
 pub mod gestures;
 // Une grille qui place ses cases : plusieurs colonnes ou lignes, des zones nommées (ADR-104).
@@ -44,6 +46,8 @@ pub mod movement;
 pub mod navigation;
 // Des nombres négatifs (ADR-102) : `negative: [temperature]`.
 pub mod negative;
+// Le champ mot de passe (ADR-114) : la page ne le lit jamais ; il part seulement avec son formulaire.
+pub mod password;
 pub mod tools;
 pub mod flat;
 pub mod rules;
@@ -55,6 +59,8 @@ pub mod scroll;
 // Les filtres d'image dans les styles (ADR-108) : grayscale, blur, brightness… et backdrop-blur.
 pub mod filters;
 pub mod shared;
+// La zone de dessin du visiteur (ADR-115) : ses traits, des données lissées, simplifiées, bornées.
+pub mod sketch;
 pub mod styles;
 // Travailler un texte (ADR-103) : {code:upper}, {message:length}, {bio:max40}, Split ; et la table
 // des lettres d'Unicode, pour les compter comme une personne.
@@ -111,6 +117,9 @@ pub fn check_page(source: &str) -> Result<Program, Error> {
     let program = holo::read(source)?;
     blocks::check_blocks(&program)?;
     styles::check_styles(&program)?;
+    // Les champs mot de passe (ADR-114) : avant tout ce qui lit les valeurs, car ils n'en ont pas
+    // (`value:` refusé, avec la raison, même pour une valeur partagée).
+    password::check(&program)?;
     // Les valeurs partagées (ADR-079) : rien ne les change sans passer par le serveur.
     shared::check(&program)?;
     // Les listes calculées (lot 2 du web) : d'abord, car les lignes et les règles les nomment.
@@ -136,6 +145,8 @@ pub fn check_page(source: &str) -> Result<Program, Error> {
     visit::names(&program)?;
     // Les pages intégrées (ADR-117) : un site de la liste, en HTTPS, un titre, une image à côté.
     embed::check(&program)?;
+    // Les zones de dessin (ADR-115) : leur feuille, leur valeur, ce qui changerait un dessin.
+    sketch::check(&program)?;
     // Ce que l'affichage refuserait (une adresse en `javascript:`, une image hors du dossier)
     // est refusé dès la vérification : on fabrique la page à blanc (revue Codex, B-11).
     if program.root.name == "Page" {
@@ -263,6 +274,8 @@ pub fn vocabulary() -> String {
             "true", "false", "item", "circle", "square", "triangle", "diamond", "start", "center", "end", "between", "topLeft", "top", "topRight", "left", "right", "bottomLeft", "bottom",
             "bottomRight", "linear", "smooth", "out", "in", "back", "spring", "bounce", "forever", "grid", "row", "column", "diagonal", "date", "time", "color", "none", "uppercase",
             "lowercase", "capitalize", "underline", "line-through", "bold", "italic", "normal", "solid", "dashed", "dotted", "members", "everyone",
+            // Les formes de plus (ADR-111), pour `Shape(form:)` et `form:` dans un style.
+            "hexagon", "star", "heart", "wave",
         ]),
         list(&["count", "total", "year", "month", "day", "weekday", "hour", "minute", "account", "signedIn", "scroll"]),
         list(format::FORMATS),
@@ -323,8 +336,14 @@ pub fn visitor_page(source: &str, base: &str, state: &str, tried: &[String]) -> 
     let html = with_shared_mark(&program, flat::site_html_from(&program, &program.root, base, "", Some(&start))?, state);
     let written = state.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     let mut page = gestures::without_script(&html.replacen(" data-title=\"", &format!(" data-visit=\"{written}\" data-title=\""), 1), &shared::keyed_lists(&program));
-    for form in tried {
-        let errors: Vec<(String, String)> = form_errors(source, state, form).lines().filter_map(|line| line.split_once('|')).map(|(bind, message)| (bind.to_string(), message.to_string())).collect();
+    for tried in tried {
+        // Un mot de passe refusé (ADR-114) : le serveur n'a gardé que le code du refus, `Login:wrong`,
+        // jamais le mot de passe ; son message s'écrit sous le champ, dans la langue de la page.
+        let (form, code) = tried.split_once(':').unwrap_or((tried.as_str(), ""));
+        let mut errors: Vec<(String, String)> = form_errors(source, state, form).lines().filter_map(|line| line.split_once('|')).map(|(bind, message)| (bind.to_string(), message.to_string())).collect();
+        if password::is_code(code) && password::of_named_form(&program, form).is_some() {
+            errors.push((password::FIELD.to_string(), password::message(&program, form, code)));
+        }
         page = gestures::with_errors(&page, form, &errors);
     }
     Ok(page)
@@ -434,6 +453,8 @@ fn cut_shared(program: &Program, written: &str) -> String {
     written
         .split(';')
         .map(|chunk| match chunk.split_once("='") {
+            // Un dessin partagé (ADR-115) a ses propres bornes, déjà tenues : il n'est pas coupé.
+            Some((name, _)) if sketch::is_drawing(program, name) => chunk.to_string(),
             Some((name, code)) if program.shared.iter().any(|known| known == name) => {
                 let text = state::decode(code).unwrap_or_default();
                 format!("{name}='{}", state::encode(&text.chars().take(shared::SHARED_TEXT_MAX).collect::<String>()))
@@ -524,6 +545,9 @@ fn with_shared_mark(program: &Program, html: String, written: &str) -> String {
 /// L'état entier, tel qu'il voyage entre le moteur et la page : les nombres, ce que le moteur
 /// calcule, puis les textes. `cart=2;count=2;total=240;buyer='Ada`.
 fn write_all(program: &Program, numbers: &state::State, texts: &state::Texts, lists: &lists::Lists) -> String {
+    // Un dessin (ADR-115) est relu strictement avant d'être écrit : d'où qu'il vienne (une règle,
+    // des données, un état forgé), un dessin faux reprend son départ.
+    let texts = &sketch::sanitized(program, texts);
     // Les sons demandés par une règle de temps ou une règle qui guette suivent l'état, sous le
     // nom « ! » : ce n'est pas une valeur, la page le lit et le retire.
     let capabilities = state::requested_capabilities();
@@ -601,6 +625,15 @@ pub fn form_errors(source: &str, state: &str, form_name: &str) -> String {
         .map(|(field, message)| format!("{field}|{message}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Ce qui ne va pas dans le mot de passe d'un formulaire (ADR-114), d'après sa seule longueur, en
+/// caractères (des points de code Unicode) : `holo-password|Au moins 12 caractères.`. Le moteur ne
+/// reçoit jamais le mot de passe lui-même. `secure` : la page est en HTTPS, ou sur ce PC. Vide :
+/// il peut partir, ou le formulaire n'a pas de mot de passe.
+pub fn password_errors(source: &str, form_name: &str, length: usize, secure: bool) -> String {
+    let Ok(program) = check_page(source) else { return String::new() };
+    password::errors(&program, form_name, length, secure).into_iter().map(|(field, message)| format!("{field}|{message}")).collect::<Vec<_>>().join("\n")
 }
 
 /// Pour le serveur : ce qu'un formulaire a envoyé est-il bon ? Une ligne par erreur ; vide s'il
@@ -845,6 +878,62 @@ pub fn input(source: &str, state: &str, name: &str, written: &str) -> String {
     }
 }
 
+/// Un trait arrivé de la zone de dessin `name` (ADR-115) : sa couleur, son épaisseur, ses points
+/// bruts en unités de la feuille (`"12.5 30 14 31.25 …"`). Le moteur le lisse, le simplifie, le
+/// borne, l'ajoute au dessin, puis les règles qui guettent ce texte ont leur mot à dire. Rend le
+/// nouvel état, ou ce que la page dit au visiteur quand le trait n'est pas gardé.
+pub fn sketch_stroke(source: &str, state: &str, name: &str, color: &str, thickness: u32, points: &str) -> Result<String, String> {
+    let program = check_page(source).map_err(|e| e.message)?;
+    let french = sketch::french(&program);
+    let Some(sheet) = sketch::sheet_of(&program, name) else { return Err(sketch::Refusal::Unknown.said(french)) };
+    if program.shared.contains(&sheet.value) {
+        return Err(sketch::Refusal::Shared.said(french));
+    }
+    state::requested_capabilities();
+    let (numbers, texts) = (state::reread(&program, state), state::reread_texts(&program, state));
+    let before = texts.iter().find(|(known, _)| *known == sheet.value).map(|(_, text)| text.as_str()).unwrap_or("");
+    let drawn = sketch::add_stroke(&sheet, before, color, thickness, points).map_err(|refusal| refusal.said(french))?;
+    let after = state::input_text(&program, &texts, name, &drawn);
+    Ok(write_all(&program, &state::after_texts(&program, numbers, &texts, &after), &after, &lists::reread(&program, state)))
+}
+
+/// Ce que montre la zone de dessin `name` pour cet état (ADR-115) : ses traits en SVG, puis, après un
+/// retour à la ligne, ce qui a été dessiné, dit avec des mots. La page les pose quand la valeur change.
+pub fn sketch_view(source: &str, state: &str, name: &str) -> String {
+    let Ok(program) = check_page(source) else { return String::new() };
+    let Some(sheet) = sketch::sheet_of(&program, name) else { return String::new() };
+    let texts = state::reread_texts(&program, state);
+    let text = texts.iter().find(|(known, _)| *known == name).map(|(_, text)| text.as_str()).unwrap_or("");
+    let strokes = sketch::strokes(&sheet, text).unwrap_or_default();
+    format!("{}\n{}", sketch::strokes_svg(&strokes), sketch::described(&sheet, &strokes, sketch::french(&program)))
+}
+
+/// L'image enregistrée de la zone de dessin `name` (ADR-115), en SVG, fabriquée par le moteur
+/// d'après les traits relus : son titre est le nom de la zone, sa description celle du moteur. Le
+/// navigateur la dessine aussi en PNG. Vide si la zone ne propose pas d'enregistrer.
+pub fn sketch_svg(source: &str, state: &str, name: &str) -> String {
+    let Ok(program) = check_page(source) else { return String::new() };
+    let mut found = None;
+    let _ = rules::for_each_block(&program.root, &mut |block| {
+        if block.name == "Sketch" && found.is_none() {
+            if let Ok(sheet) = sketch::sheet(block) {
+                if sheet.value == name {
+                    let label = match block.argument("label").map(|a| &a.value) {
+                        Some(Value::Text(label)) => label.clone(),
+                        _ => String::new(),
+                    };
+                    found = Some((sheet, label));
+                }
+            }
+        }
+        Ok(())
+    });
+    let Some((sheet, label)) = found.filter(|(sheet, _)| sheet.png || sheet.svg) else { return String::new() };
+    let texts = state::reread_texts(&program, state);
+    let text = texts.iter().find(|(known, _)| *known == name).map(|(_, text)| text.as_str()).unwrap_or("");
+    sketch::image_svg(&sheet, &sketch::strokes(&sheet, text).unwrap_or_default(), &label, sketch::french(&program))
+}
+
 /// D'où viennent les données de la page, à quel rythme, et leur nom : `stock.json|30000|Stock`
 /// (0 : une seule fois ; sans nom, rien après la seconde barre). Vide si la page n'en demande pas.
 pub fn data(source: &str) -> String {
@@ -977,6 +1066,33 @@ pub fn resume(source: &str, kept: &str) -> String {
     // Seules les listes que la page dit garder sont reprises (ADR-044).
     let lists: lists::Lists = lists::reread(&program, kept).into_iter().map(|(name, elements)| if kept_values.contains(&name) { (name, elements) } else { (name.clone(), lists::initial(&program).into_iter().find(|(n, _)| *n == name).map(|(_, e)| e).unwrap_or_default()) }).collect();
     write_all(&program, &state::resume(&program, kept), &texts, &lists)
+}
+
+/// L'état qu'un serveur a écrit dans la page (`data-visit`, ADR-074), avec par-dessus ce que ce
+/// navigateur a gardé (`keep`), relu avec la même méfiance que `resume`. Seules les valeurs
+/// vraiment gardées passent : les autres, et celles que `keep` ne nomme pas, restent au serveur.
+pub fn resume_over(source: &str, state: &str, kept: &str) -> String {
+    let Ok(program) = check_page(source) else { return String::new() };
+    let names = state::kept_values(&program).unwrap_or_default();
+    let found: Vec<&str> = kept.split(';').filter_map(|chunk| chunk.split_once('=')).map(|(name, _)| name).filter(|name| names.iter().any(|known| known == name)).collect();
+    if found.is_empty() {
+        return state.to_string();
+    }
+    fn over<T>(mut base: Vec<(String, T)>, back: Vec<(String, T)>, found: &[&str]) -> Vec<(String, T)> {
+        for (name, value) in back.into_iter().filter(|(name, _)| found.contains(&name.as_str())) {
+            if let Some((_, place)) = base.iter_mut().find(|(known, _)| *known == name) {
+                *place = value;
+            }
+        }
+        base
+    }
+    let back = resume(source, kept);
+    write_all(
+        &program,
+        &over(state::reread(&program, state), state::reread(&program, &back), &found),
+        &over(state::reread_texts(&program, state), state::reread_texts(&program, &back), &found),
+        &over(lists::reread(&program, state), lists::reread(&program, &back), &found),
+    )
 }
 
 /// Les valeurs que la page retient le temps de la visite (ADR-113) : `prenom,personnes`. Vide

@@ -802,6 +802,13 @@ pub fn take_values(program: &Program, state: &State, texts: &Texts, json: &str) 
             Datum::Decimal(_) => {}
             Datum::Text(text) => {
                 // Le nom du membre connecté ne vient que du serveur (ADR-081), jamais de données.
+                // Un dessin reçu (ADR-115) : relu strictement pour sa feuille ; faux, il ne change pas.
+                if let Some(sheet) = crate::sketch::sheet_of(program, &key) {
+                    if let (Some(drawn), Some((_, place))) = (crate::sketch::clean(&sheet, &text), texts.iter_mut().find(|(known, _)| *known == key)) {
+                        *place = drawn;
+                    }
+                    continue;
+                }
                 if let Some((_, place)) = texts.iter_mut().find(|(known, _)| *known == key && !crate::account::GIVEN.contains(&known.as_str())) {
                     *place = clean(&text, TEXT_MAX);
                 }
@@ -1083,6 +1090,9 @@ pub fn write_texts(texts: &Texts) -> String {
 /// Relit les textes d'un état. Seuls ceux que la page déclare sont repris, et bornés.
 pub fn reread_texts(program: &Program, written: &str) -> Texts {
     let mut texts = initial_texts(program);
+    // Les dessins (ADR-115) se relisent strictement, avec leurs propres bornes : un dessin faux
+    // garde son départ.
+    let sheets = crate::sketch::sheets(program);
     for chunk in written.split(';') {
         if let Some((name, code)) = chunk.split_once("='") {
             // La date du jour ne se relit pas : le moteur la redonne. Le nom du membre connecté
@@ -1092,6 +1102,12 @@ pub fn reread_texts(program: &Program, written: &str) -> Texts {
                 continue;
             }
             if name == crate::dates::TODAY || crate::account::GIVEN.contains(&name) {
+                continue;
+            }
+            if let Some(sheet) = sheets.iter().find(|sheet| sheet.value == name) {
+                if let (Some((_, place)), Some(drawn)) = (texts.iter_mut().find(|(known, _)| known == name), decode(code).and_then(|text| crate::sketch::clean(sheet, &text))) {
+                    *place = drawn;
+                }
                 continue;
             }
             if let (Some((_, place)), Some(text)) = (texts.iter_mut().find(|(known, _)| known == name), decode(code)) {
@@ -1129,6 +1145,13 @@ pub fn choice_options(block: &Block) -> Vec<&str> {
 /// qu'un champ présente, et pas plus longue que ce champ ne le permet.
 pub fn input_text(program: &Program, texts: &Texts, name: &str, written: &str) -> Texts {
     let mut texts = texts.clone();
+    // Un dessin (ADR-115) : seulement un dessin juste pour sa feuille, sinon il ne change pas.
+    if let Some(sheet) = crate::sketch::sheet_of(program, name) {
+        if let (Some(drawn), Some((_, place))) = (crate::sketch::clean(&sheet, written), texts.iter_mut().find(|(known, _)| known == name)) {
+            *place = drawn;
+        }
+        return texts;
+    }
     let mut length = None;
     let mut lines = false;
     let mut choice: Option<Vec<String>> = None;
@@ -1216,7 +1239,8 @@ pub fn submission(program: &Program, state: &State, texts: &Texts, form_name: &s
     let form = crate::rules::named_block(program, form_name).filter(|b| b.name == "Form")?;
     let mut names: Vec<&str> = Vec::new();
     let _ = for_each_block(form, &mut |block| {
-        if matches!(block.name.as_str(), "Input" | "Checkbox" | "Choice" | "Slider") {
+        // Une zone de dessin envoie son dessin (ADR-115).
+        if matches!(block.name.as_str(), "Input" | "Checkbox" | "Choice" | "Slider" | "Sketch") {
             if let Some(Value::Name(value)) = block.argument("value").map(|a| &a.value) {
                 if !names.contains(&value.as_str()) {
                     names.push(value);
@@ -1254,7 +1278,7 @@ pub fn submission(program: &Program, state: &State, texts: &Texts, form_name: &s
 fn form_fields(form: &Block) -> Vec<(&Block, &str)> {
     let mut fields: Vec<(&Block, &str)> = Vec::new();
     let _ = for_each_block(form, &mut |block| {
-        if matches!(block.name.as_str(), "Input" | "Checkbox" | "Choice" | "Slider") {
+        if matches!(block.name.as_str(), "Input" | "Checkbox" | "Choice" | "Slider" | "Sketch") {
             if let Some(Value::Name(value)) = block.argument("value").map(|a| &a.value) {
                 if !fields.iter().any(|(_, known)| *known == value) {
                     fields.push((block, value.as_str()));
@@ -1310,6 +1334,9 @@ pub fn form_errors(program: &Program, numbers: &State, texts: &Texts, form_name:
         let message = match (block.name.as_str(), text, number) {
             ("Checkbox", _, Some(0)) if required => Some(say("Cette case doit être cochée.".into(), "This box must be checked.".into())),
             ("Choice", Some(""), _) if required => Some(say("Choisis une réponse.".into(), "Choose an answer.".into())),
+            // Une zone de dessin obligatoire (ADR-115) : un trait au moins.
+            ("Sketch", Some(""), _) if required => Some(say("Dessine avant d'envoyer.".into(), "Draw before sending.".into())),
+            ("Sketch", _, _) => None,
             (_, Some(t), _) if required && t.trim().is_empty() => Some(say("Ce champ est obligatoire.".into(), "This field is required.".into())),
             (_, Some(""), _) => None,
             (_, Some(t), _) if kind == "email" && !is_email(t.trim()) => Some(say("Écris une adresse e-mail, comme nom@exemple.fr.".into(), "Enter an email address, like name@example.com.".into())),
@@ -1372,6 +1399,18 @@ pub fn check_submission(program: &Program, json: &str) -> Vec<(String, String)> 
     for (_, value) in &fields {
         let sent = values.iter().find(|(k, _)| k == value).map(|(_, v)| v);
         let places = places(program, value);
+        // Un dessin (ADR-115) : relu strictement pour sa feuille, comme d'où qu'il vienne.
+        if let Some(sheet) = crate::sketch::sheet_of(program, value) {
+            match sent {
+                Some(Json::Text(t)) => match (crate::sketch::clean(&sheet, t), texts.iter_mut().find(|(n, _)| n == value)) {
+                    (Some(drawn), Some((_, place))) => *place = drawn,
+                    _ => errors.push((value.to_string(), "un dessin de cette feuille attendu".into())),
+                },
+                None => {}
+                Some(_) => errors.push((value.to_string(), "un dessin attendu".into())),
+            }
+            continue;
+        }
         if let Some((_, place)) = texts.iter_mut().find(|(n, _)| n == value) {
             match sent {
                 Some(Json::Text(t)) if t.chars().count() <= TEXT_MAX => *place = t.clone(),
@@ -1405,6 +1444,17 @@ pub fn check_submission(program: &Program, json: &str) -> Vec<(String, String)> 
         }
     }
     errors.extend(form_errors(program, &numbers, &texts, form_name));
+    // Le mot de passe (ADR-114) : à côté des valeurs, jamais parmi elles ; un seul, en texte, et
+    // seulement si le formulaire en a un. Les messages ne disent jamais ce qui a été envoyé. Que
+    // l'envoi vienne d'une page en HTTPS, c'est le serveur qui le sait : ici, on le suppose.
+    let sent: Vec<&Json> = top.iter().filter(|(k, _)| k == crate::password::KEY).map(|(_, v)| v).collect();
+    match (crate::password::of_form(form).is_some(), sent.as_slice()) {
+        (false, []) => {}
+        (false, _) => errors.push((crate::password::FIELD.to_string(), "champ inconnu".into())),
+        (true, []) => errors.extend(crate::password::errors(program, form_name, 0, true)),
+        (true, [Json::Text(typed)]) => errors.extend(crate::password::errors(program, form_name, typed.chars().count(), true)),
+        (true, _) => errors.push((crate::password::FIELD.to_string(), "un seul mot de passe, en texte".into())),
+    }
     errors
 }
 
@@ -1922,7 +1972,8 @@ pub fn check_state(program: &Program) -> Result<State, Error> {
                 return Err(Error { message: "« Choice » : deux options ont le même texte".into(), pos: block.pos });
             }
         }
-        if block.name == "Input" || block.name == "Checkbox" {
+        // Un champ mot de passe n'a pas de valeur (ADR-114) : il est vérifié dans password.rs.
+        if (block.name == "Input" || block.name == "Checkbox") && !crate::password::is_password(block) {
             let allowed: &[&str] = if block.name == "Input" { &["name", "value", "label", "min", "max", "lines", "type", "accept", "required", "suggestions"] } else { &["name", "value", "label", "required"] };
             let example = if block.name == "Input" { "Input(value: quantity, label: \"How many?\")" } else { "Checkbox(value: gift, label: \"Gift wrap\")" };
             for argument in &block.arguments {
@@ -2016,7 +2067,7 @@ pub fn check_state(program: &Program) -> Result<State, Error> {
                             return Err(Error { message: format!("« Input(type: {t}) » écrit un texte : sa valeur se déclare ainsi, state: State(arrivee: \"\")"), pos: argument.pos });
                         }
                     }
-                    (Some("type"), _) => return Err(Error { message: "« Input(type: …) » attend email, date, time, color ou file ; un nombre ou un texte se devinent tout seuls".into(), pos: argument.pos }),
+                    (Some("type"), _) => return Err(Error { message: "« Input(type: …) » attend email, date, time, color ou file (ou password, pour un mot de passe) ; un nombre ou un texte se devinent tout seuls".into(), pos: argument.pos }),
                     // `grow:` range le bloc dans Row ou Column (ADR-052) ; sa place est vérifiée ailleurs.
                     (Some("grow"), _) => {}
                     // Sa place dans une grille (ADR-104) : vérifiée avec la grille, dans grid.rs.
@@ -2556,6 +2607,9 @@ fn body(program: &Program, state: &State, name: &str) -> Option<Body> {
             match shape.as_str() {
                 "square" => (size, size / 2.0, false),
                 "circle" => (size, size / 2.0, true),
+                // La vague (ADR-111) ne retire que le dixième du bas de son carré : elle se touche
+                // comme un carré. L'hexagone, l'étoile et le cœur, eux, sont comme le triangle.
+                "wave" => (size, size / 2.0, false),
                 // Un triangle et un losange ne remplissent pas leur carré : un rond un peu plus petit.
                 _ => (size, size * 0.4, true),
             }
@@ -3329,17 +3383,18 @@ mod tests {
 
     #[test]
     fn a_text_is_compared_to_a_text() {
-        // Une taille choisie, une réponse écrite, deux mots de passe (ADR-063).
+        // Une taille choisie, une réponse écrite, deux codes (ADR-063). Ce furent deux mots de
+        // passe : un mot de passe n'entre plus dans les valeurs de la page (ADR-114).
         let source = r#"Page(
-  state: State(size: "M", answer: "", password: "", again: "", score: 0, label: """a;b|c=d"e%"""),
+  state: State(size: "M", answer: "", code: "", again: "", score: 0, label: """a;b|c=d"e%"""),
   children: [
     Choice(value: size, label: "Size", options: [ "S", "M", "L" ]),
     If(size, is: "L", children: [ "Large." ], else: [ "Not large." ]),
     If(size, not: "M", children: [ "Not medium." ]),
     Input(value: answer, label: "Capital of France"),
-    Input(value: password, label: "Password"),
+    Input(value: code, label: "Code"),
     Input(value: again, label: "Again"),
-    If(again, not: password, children: [ "The two differ." ]),
+    If(again, not: code, children: [ "The two differ." ]),
     If(label, is: """a;b|c=d"e%""", children: [ "Odd label." ]),
     Button(name: Pick, text: "Paris"),
     Button(name: Clear, text: "Clear"),
@@ -3360,14 +3415,14 @@ mod tests {
         let large = crate::input(source, &start, "size", "L");
         assert_eq!(
             crate::conditions(source, &large),
-            r#"size|is="L":1;size|not="M":1;again|not=password:0;label|is="a%3Bb%7Cc%3Dd%22e%25":1"#
+            r#"size|is="L":1;size|not="M":1;again|not=code:0;label|is="a%3Bb%7Cc%3Dd%22e%25":1"#
         );
         // À la lettre près : « l » n'est pas « L ».
         assert!(crate::conditions(source, &crate::input(source, &start, "size", "l")).starts_with(r#"size|is="L":0;"#));
         // Deux valeurs de texte comparées entre elles.
-        let typed = crate::input(source, &start, "password", "secret");
-        assert!(crate::conditions(source, &typed).contains("again|not=password:1"));
-        assert!(crate::conditions(source, &crate::input(source, &typed, "again", "secret")).contains("again|not=password:0"));
+        let typed = crate::input(source, &start, "code", "secret");
+        assert!(crate::conditions(source, &typed).contains("again|not=code:1"));
+        assert!(crate::conditions(source, &crate::input(source, &typed, "again", "secret")).contains("again|not=code:0"));
         // Une règle qui guette un texte : au moment où il devient « Paris », pas tant qu'il le reste.
         let score = |state: &str| state.split(';').find_map(|chunk| chunk.strip_prefix("score=")).unwrap_or("?").to_string();
         let mut state = start.clone();
@@ -3495,6 +3550,11 @@ mod tests {
         assert_eq!(crate::to_keep(source, "tip=12;gift=1;visits=9"), "tip=12;gift=1");
         assert_eq!(crate::resume(source, "tip=12;gift=1;visits=9;intrus=3"), "tip=12;gift=1;visits=0");
         assert_eq!(crate::resume(source, "n'importe quoi"), "tip=0;gift=0;visits=0");
+        // L'état écrit par holo serve : ce que le navigateur a gardé passe par-dessus, et rien d'autre.
+        // Une valeur que `keep` ne nomme pas, ou qui n'a pas été gardée, reste celle du serveur.
+        assert_eq!(crate::resume_over(source, "tip=3;gift=1;visits=7", "tip=12;visits=9;intrus=3"), "tip=12;gift=1;visits=7");
+        assert_eq!(crate::resume_over(source, "tip=3;gift=1;visits=7", ""), "tip=3;gift=1;visits=7");
+        assert_eq!(crate::resume_over(source, "tip=3;gift=1;visits=7", "n'importe quoi"), "tip=3;gift=1;visits=7");
         // Une case déjà cochée et un champ déjà rempli le sont dès le premier affichage.
         let filled_in = crate::flat_view(&source.replace("State(tip: 0, gift: 0", "State(tip: 8, gift: 1"), "").unwrap();
         assert!(filled_in.contains("value=\"8\" data-bind=\"tip\"") && filled_in.contains("<input type=\"checkbox\" data-bind=\"gift\" checked>"), "{filled_in}");

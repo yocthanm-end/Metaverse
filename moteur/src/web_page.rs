@@ -231,6 +231,13 @@ pub fn form_errors(source: &str, state: &str, form_name: &str) -> String {
     crate::form_errors(source, state, form_name)
 }
 
+/// Ce qui ne va pas dans le mot de passe d'un formulaire (ADR-114), d'après sa seule longueur, en
+/// caractères : `holo-password|message`. Le mot de passe lui-même n'entre jamais dans le moteur.
+#[wasm_bindgen]
+pub fn password_errors(source: &str, form_name: &str, length: usize, secure: bool) -> String {
+    crate::password_errors(source, form_name, length, secure)
+}
+
 /// Une date « 2026-10-07 » dans la langue de la page : « 7 octobre 2026 », « mercredi » (ADR-067).
 #[wasm_bindgen]
 pub fn format_date(text: &str, format: &str, language: &str) -> String {
@@ -293,6 +300,25 @@ pub fn input(source: &str, state: &str, name: &str, written: &str) -> String {
     crate::input(source, state, name, written)
 }
 
+/// Un trait arrivé de la zone de dessin `name` (ADR-115) : le nouvel état, ou ce qu'on dit au
+/// visiteur quand le trait n'est pas gardé (une exception).
+#[wasm_bindgen]
+pub fn sketch_stroke(source: &str, state: &str, name: &str, color: &str, thickness: u32, points: &str) -> Result<String, JsValue> {
+    crate::sketch_stroke(source, state, name, color, thickness, points).map_err(|reason| JsValue::from_str(&reason))
+}
+
+/// Ce que montre la zone de dessin `name` pour cet état (ADR-115) : ses traits, puis sa description.
+#[wasm_bindgen]
+pub fn sketch_view(source: &str, state: &str, name: &str) -> String {
+    crate::sketch_view(source, state, name)
+}
+
+/// L'image enregistrée de la zone de dessin `name` (ADR-115), en SVG, fabriquée par le moteur.
+#[wasm_bindgen]
+pub fn sketch_svg(source: &str, state: &str, name: &str) -> String {
+    crate::sketch_svg(source, state, name)
+}
+
 /// D'où viennent les données de la page, et à quel rythme.
 #[wasm_bindgen]
 pub fn data(source: &str) -> String {
@@ -321,6 +347,12 @@ pub fn to_keep(source: &str, state: &str) -> String {
 #[wasm_bindgen]
 pub fn resume(source: &str, kept: &str) -> String {
     crate::resume(source, kept)
+}
+
+/// L'état écrit par le serveur (`data-visit`), avec par-dessus ce que ce navigateur a gardé.
+#[wasm_bindgen]
+pub fn resume_over(source: &str, state: &str, kept: &str) -> String {
+    crate::resume_over(source, state, kept)
 }
 
 /// Les valeurs que la page retient le temps de la visite (ADR-113) : `prenom,personnes`.

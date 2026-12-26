@@ -5,13 +5,15 @@
   // dessin (les points, les mondes, la vue points) est un second moteur, chargé seulement quand
   // la page s'en sert : une page qui ne fait que bouger ne le télécharge jamais.
   import init, {
-    flat_view, effects, initial_state, arbitrate, submission, form_errors, format_value, format_date, list_html, page_title, from_query, address_query, address_names, chart_html, shapes_html, module_info, module_finished, module_input, module_received, delays, reads_time, set_now, set_second, reads_seconds, stopwatch_stopped, advance_clock, conditions, clocks, touched_ones, keypresses, imports, data, receive, input, drag, to_keep, resume, neighbour_worlds, view_settings, needs_drawing,
+    flat_view, effects, initial_state, arbitrate, submission, form_errors, format_value, format_date, list_html, page_title, from_query, address_query, address_names, chart_html, shapes_html, module_info, module_finished, module_input, module_received, delays, reads_time, set_now, set_second, reads_seconds, stopwatch_stopped, advance_clock, conditions, clocks, touched_ones, keypresses, imports, data, receive, input, drag, to_keep, resume, resume_over, neighbour_worlds, view_settings, needs_drawing,
     shared_names, with_shared, touches_shared, capability_export, capability_received,
     suggestions_html,
     visit_names, to_visit, from_visit,
     reads_scroll, scrolled,
     set_zone, format_hour,
     module_check,
+    sketch_stroke, sketch_view, sketch_svg,
+    password_errors,
   } from "/pkg-light/holo_engine.js";
   let host = null;
   const prepareHost = async () => {
@@ -21,9 +23,24 @@
       receive:capability_received,exported:capability_export,
       change:written=>changeState(store(written)),emit,pageKey:()=>addressOf(path)});
   };
+  // La zone de dessin du visiteur (ADR-115) : son module n'arrive que si la page en a une. La page
+  // recueille les points d'un trait ; le moteur le lisse, le simplifie, le borne et le garde.
+  let sketchArea = null;
+  let sketchLoading = null;
+  const prepareSketches = async () => {
+    if (!root.querySelector(".holo-Sketch[data-sketch]")) return;
+    sketchLoading ??= import("/sketch.js").then(({ sketches }) => sketches({
+      root, source: () => source, state: () => states.get(path) ?? "", change: (written) => changeState(store(written)),
+      input, stroke: sketch_stroke, view: sketch_view, image: sketch_svg,
+    }));
+    sketchArea = await sketchLoading;
+    sketchArea.prepare();
+  };
   let drawing = null;
   let drawingLoading = null;
-  const loadDrawing = () => (drawingLoading ??= import("/pkg/holo_engine.js").then(async (m) => { await m.default(); drawing = m; return m; }));
+  // Une coupure de réseau pendant le chargement ne condamne pas le dessin : on réessaiera.
+  const loadDrawing = () => (drawingLoading ??= import("/pkg/holo_engine.js").then(async (m) => { await m.default(); drawing = m; return m; })
+    .catch((error) => { drawingLoading = null; throw error; }));
   const start_engine = async (...a) => (await loadDrawing()).start_engine(...a);
   const start_mosaic = async (...a) => (await loadDrawing()).start_mosaic(...a);
   // Ceux-là ne servent qu'une fois le dessin lancé : il est donc déjà là.
@@ -184,6 +201,7 @@
   let frame = null;         // l'élément .holo-Page
   let page = null;          // son contenu, <main>
   let engineStarted = false;
+  let noDrawing = false;    // le dessin ne peut pas démarrer sur cet appareil : la page reste une page
   let sharpZoom = 1;          // le grossissement de la page vivante
   let inPoints = false;     // la page est vue comme un ensemble de points
   let entryInProgress = null; // l'entrée en vue points, tant qu'elle se prépare
@@ -274,13 +292,7 @@
     activePoints = activePoints === 1;
     document.body.classList.toggle("rotated", rotationAngle > 0 && active === 1);
     // L'état de départ, avec ce que la page a gardé d'une visite précédente (keep: […]).
-    if (!states.has(path)) {
-      let kept = "";
-      // Rangé sous l'adresse de la page : un modèle (/profil/{id}.holo) garde des valeurs pour
-      // chaque adresse qu'il sert, /profil/ada et /profil/bob chacune les siennes (ADR-090).
-      try { kept = localStorage.getItem(`holo:${addressOf(path)}`) ?? ""; } catch { /* stockage refusé : on part du départ */ }
-      states.set(path, resume(source, kept));
-    }
+    if (!states.has(path)) states.set(path, resume(source, keptHere()));
     // Ce que la page retient le temps de la visite (visit: [prenom], ADR-113), par-dessus : le
     // visiteur a pu le changer sur une autre page du site depuis.
     takeVisit();
@@ -294,7 +306,7 @@
     reduce = reduce === 1;
     zoomActive = active === 1;
     layout = ["grid", "line", "column", "diagonal"][storage];
-    pointsButton.style.display = zoomActive && activePoints ? "" : "none";
+    pointsButton.style.display = zoomActive && activePoints && !noDrawing ? "" : "none";
     // Une autre page commence accrochée.
     detachAllowed = detachAllowed === 1;
     detached = false;
@@ -793,6 +805,7 @@
     states.set(path, after);
     redrawLists();
     showValues();
+    sketchArea?.redraw();
     placePixels();
     keep();
     rememberVisit();
@@ -832,8 +845,16 @@
     const changedOnes = touched_ones(source, signal).split(";");
     beats.forEach((clock, rank) => { if (clock.values.some((value) => changedOnes.includes(value))) launch(clock, rank); });
   }
-  // Ce que la page garde d'une visite à l'autre reste dans le navigateur du visiteur.
+  // Rangé sous l'adresse de la page : un modèle (/profil/{id}.holo) garde des valeurs pour
+  // chaque adresse qu'il sert, /profil/ada et /profil/bob chacune les siennes (ADR-090).
+  function keptHere() {
+    try { return localStorage.getItem(`holo:${addressOf(path)}`) ?? ""; } catch { return ""; /* stockage refusé : on part du départ */ }
+  }
+  // Ce que la page garde d'une visite à l'autre reste dans le navigateur du visiteur. Connecté
+  // (ADR-081), c'est son compte qui garde, sur le serveur : rien n'est écrit ici, pour que
+  // l'appareil ne montre pas ses valeurs à qui vient après sa déconnexion.
   function keep() {
+    if (member) return;
     try {
       const kept = to_keep(source, states.get(path) ?? "");
       if (kept) localStorage.setItem(`holo:${addressOf(path)}`, kept);
@@ -1098,6 +1119,12 @@
       else if (field.type === "checkbox") fields.set(bind, field.checked ? "1" : "0");
       else fields.set(bind, field.value);
     }
+    // Un dessin à soi suit aussi le compte (ADR-115) : le serveur le relit comme une saisie.
+    for (const zone of root.querySelectorAll(".holo-Sketch[data-sketch]:not([data-sketch-shared])")) {
+      const name = zone.dataset.sketch;
+      const code = before.split(";").find((chunk) => chunk.startsWith(`${name}='`))?.slice(name.length + 2);
+      if (/^[A-Za-z0-9]+$/.test(name) && code !== undefined) { try { fields.set(name, decodeURIComponent(code)); } catch { /* illisible : rien */ } }
+    }
     fields.set("signal", signal);
     const query = addressNames.length ? address_query(source, before) : "";
     return { address: `${addressOf(path)}?${query ? `${query}&` : ""}mirror`, body: fields.toString() };
@@ -1246,7 +1273,7 @@
     }
     if (inWorld) {
       inWorld = false;
-      document.body.classList.remove("in-world");
+      document.body.classList.remove("in-world", "no-drawing");
       pause(true);
       modeButton.textContent = "Carrefour";
     }
@@ -1258,6 +1285,8 @@
     redrawLists();
     showValues();
     window.__holoWatchEntrances?.();
+    // Une zone de dessin (ADR-115) : on y dessine, et elle montre le dessin gardé (keep).
+    prepareSketches();
     frame = root.querySelector(".holo-Page");
     page = frame.querySelector("main");
     document.title = frame.dataset.title || "HoloCode";
@@ -1313,7 +1342,16 @@
     if (inHistory) history.pushState(null, "", `#~${seed}`);
     if (!engineStarted) {
       engineStarted = true;
-      await start_engine(area(), point, 1);
+      try {
+        await start_engine(area(), point, 1);
+      } catch (error) {
+        // Un monde calculé n'existe qu'en dessin : on le dit, et « Retour » ramène au site.
+        drawingFailed(error);
+        if (!inWorld) return;
+        state.textContent = "Ce monde ne peut pas se dessiner sur cet appareil. « Retour » ramène au site.";
+        document.body.classList.add("no-drawing");
+        announce(state.textContent);
+      }
     } else {
       remove_mosaic();
       change_world(point, 1);
@@ -1473,10 +1511,19 @@
     emit(`${planted.name}.tap`);
   }
 
+  // Le dessin n'a pas démarré : ni WebGPU ni WebGL 2 sur cet appareil, ou le module n'est pas
+  // arrivé. Dans le second cas (le réseau), on pourra réessayer ; dans le premier, non.
+  function drawingFailed(error) {
+    engineStarted = false;
+    noDrawing = drawing !== null;
+    if (noDrawing) pointsButton.style.display = "none";
+    console.warn(`le dessin n'a pas démarré : ${error?.message ?? error}`);
+  }
+
   // La page devient un ensemble de points, un par pixel. Au départ rien ne change à l'écran :
   // un point fait exactement un pixel.
   function enterPoints() {
-    if (inPoints || !crossroads.hidden || !activePoints) return Promise.resolve();
+    if (inPoints || !crossroads.hidden || !activePoints || noDrawing) return Promise.resolve();
     entryInProgress ??= (async () => {
       density = Math.min(requestedDensity, Math.sqrt(POINTS_MAX / (innerWidth * innerHeight)));
       const pixels = await pageImage();
@@ -1488,7 +1535,17 @@
       document.body.classList.add("in-points");
       if (!engineStarted) {
         engineStarted = true;
-        await start_mosaic(area(), colors, pixels.width, pixels.height, source, sharpZoom);
+        try {
+          await start_mosaic(area(), colors, pixels.width, pixels.height, source, sharpZoom);
+        } catch (error) {
+          // Sans dessin, la page reste la page : rien ne disparaît, et on le dit.
+          drawingFailed(error);
+          document.body.classList.remove("in-points");
+          image.removeAttribute("src");
+          plantedPixels = [];
+          announce("La vue points n'est pas disponible sur cet appareil : la page reste en vue web.");
+          return;
+        }
       } else {
         place_mosaic(colors, pixels.width, pixels.height, source, sharpZoom);
         pause(false);
@@ -1565,6 +1622,7 @@
     // page reste une page, on a grossi autant que permis.
     if (!activePoints || calm.matches) return;
     await enterPoints();
+    if (!inPoints) return; // le dessin n'a pas pu démarrer : la page reste grossie
     area().dispatchEvent(new WheelEvent("wheel", { deltaY, clientX, clientY, cancelable: true }));
   }
 
@@ -1844,22 +1902,30 @@
     const form = formElement(formName);
     if (!form) return 0;
     const errors = form_errors(source, states.get(path) ?? "", formName).split("\n").filter(Boolean).map((line) => line.split("|"));
+    // Le mot de passe (ADR-114) : le moteur ne reçoit que sa longueur, en caractères (des points de
+    // code, comme le fait NIST), et si la page est sûre ; jamais le mot de passe lui-même.
+    const secret = form.querySelector("input[data-secret]");
+    if (secret) errors.push(...password_errors(source, formName, [...secret.value].length, window.isSecureContext).split("\n").filter(Boolean).map((line) => line.split("|")));
     for (const old of form.querySelectorAll(".holo-error")) old.remove();
     for (const field of form.querySelectorAll("[aria-invalid]")) {
       field.removeAttribute("aria-invalid");
       field.removeAttribute("aria-describedby");
     }
+    // Le mot de passe garde son explication (12 caractères au moins…).
+    if (secret?.dataset.hint && !secret.disabled) secret.setAttribute("aria-describedby", secret.dataset.hint);
     let first = null;
     for (const [bind, message] of errors) {
       const group = form.querySelector(`[data-group="${CSS.escape(bind)}"]`);
-      const field = group ?? form.querySelector(`[data-bind="${CSS.escape(bind)}"]`);
+      const field = group ?? (bind === "holo-password" ? secret : form.querySelector(`[data-bind="${CSS.escape(bind)}"]`));
       if (!field) continue;
       const id = `holo-error-${formName}-${bind}`;
       const note = Object.assign(document.createElement("p"), { className: "holo-error", id, textContent: message });
-      (group ?? field.closest("label") ?? field).after(note);
+      if (field === secret) secret.closest(".holo-password").append(note);
+      else (group ?? field.closest("label") ?? field).after(note);
       field.setAttribute("aria-invalid", "true");
-      field.setAttribute("aria-describedby", id);
-      first ??= group ? group.querySelector("input") : field;
+      field.setAttribute("aria-describedby", field === secret && secret.dataset.hint ? `${secret.dataset.hint} ${id}` : id);
+      // Une zone de dessin (ADR-115) : le clavier va sur sa feuille.
+      first ??= group ? (group.querySelector("[data-sketch-sheet][tabindex]") ?? group.querySelector("input")) : field;
     }
     if (focus && first) {
       first.focus();
@@ -1874,8 +1940,17 @@
     const form = formElement(formName);
     if (form) form.dataset.tried = "1";
     if (showFormErrors(formName, true)) return;
-    const body = submission(source, states.get(path) ?? "", formName);
+    let body = submission(source, states.get(path) ?? "", formName);
     if (!body) return;
+    // Le mot de passe (ADR-114) : lu ici, au moment de partir, et seulement ici. Il part dans
+    // l'envoi, à côté des valeurs, jamais parmi elles. Montré, il est d'abord caché de nouveau :
+    // un gestionnaire de mots de passe reconnaît son champ, et le navigateur ne le garde pas
+    // comme un texte ordinaire.
+    const secret = form?.querySelector("input[data-secret]");
+    if (secret) {
+      hideSecret(secret);
+      body = `${body.slice(0, -1)},"password":${JSON.stringify(secret.value)}}`;
+    }
     submissionsInProgress.add(formName);
     form?.setAttribute("aria-busy", "true");
     const for_ = path;
@@ -1892,15 +1967,42 @@
     // 15 secondes au plus (ADR-068) : un serveur qui ne répond pas est un échec.
     const stop = new AbortController();
     const late = setTimeout(() => stop.abort(), 15000);
+    let refusal = "";
     try {
       // À l'adresse de la page : pour un modèle (ADR-078), le serveur y retrouve les valeurs.
       const response = await fetch(addressOf(path), { ...request, signal: stop.signal });
       arrived = response.ok;
+      // Un mot de passe refusé par le serveur (ce n'est pas celui du compte, le frein…) : son
+      // message, écrit par le moteur dans la langue de la page, va sous le champ.
+      if (secret && [401, 422, 429].includes(response.status)) {
+        refusal = (await response.text()).split("\n").find((line) => line.startsWith("holo-password|"))?.slice("holo-password|".length) ?? "";
+      }
     } catch { /* pas de réseau, pas de serveur pour recevoir, ou trop lent */ }
     clearTimeout(late);
     submissionsInProgress.delete(formName);
     form?.removeAttribute("aria-busy");
+    // Parti ou refusé, le mot de passe ne reste pas dans le champ.
+    if (secret && (arrived || refusal)) secret.value = "";
+    if (refusal) {
+      if (for_ === path) refuseSecret(form, formName, secret, refusal);
+      return;
+    }
     if (for_ === path) emit(`${formName}.${arrived ? "sent" : "failed"}`);
+  }
+  // Le mot de passe caché de nouveau, et son bouton « Montrer » relâché (ADR-114).
+  function hideSecret(secret) {
+    secret.type = "password";
+    secret.closest(".holo-password")?.querySelector(".holo-reveal")?.setAttribute("aria-pressed", "false");
+  }
+  // Le refus du serveur sous le champ, relié à lui ; le clavier y revient, le lecteur d'écran le dit.
+  function refuseSecret(form, formName, secret, message) {
+    for (const old of form.querySelectorAll(".holo-error")) old.remove();
+    const id = `holo-error-${formName}-holo-password`;
+    secret.closest(".holo-password").append(Object.assign(document.createElement("p"), { className: "holo-error", id, textContent: message }));
+    secret.setAttribute("aria-invalid", "true");
+    secret.setAttribute("aria-describedby", secret.dataset.hint ? `${secret.dataset.hint} ${id}` : id);
+    secret.focus();
+    announce(message);
   }
 
   // Un fichier choisi (ADR-059) : la page vérifie sa sorte et sa taille tout de suite, et le dit
@@ -2181,9 +2283,11 @@
     // réception, puis `Shop.done`, pour partir du même état. Sans cela, les valeurs de départ
     // remplaceraient un instant celles des données. Les effets (un son…) ne sont pas rejoués.
     // La page fabriquée par holo serve pour ce visiteur (ADR-074) : ses valeurs, gardées sur le
-    // serveur après des touchers faits sans JavaScript. Le moteur repart de là.
+    // serveur après des touchers faits sans JavaScript. Le moteur repart de là, avec par-dessus ce
+    // que ce navigateur a gardé (keep) : pour un visiteur que le serveur ne connaît pas, `visit`
+    // n'est que le départ de la page. Connecté, c'est l'état du compte, et lui seul.
     const visit = !location.hash.slice(1) && root.querySelector(".holo-Page")?.dataset.visit;
-    if (visit) states.set(path, visit);
+    if (visit) states.set(path, (!member && resume_over(source, visit, keptHere())) || visit);
     const received = !visit && !location.hash.slice(1) && root.querySelector(".holo-Page")?.dataset.received;
     if (received) {
       const dataName = data(source).split("|")[2];
@@ -2519,6 +2623,13 @@
     });
     // Écrire dans un champ, cocher une case : c'est l'arbitre du moteur qui change la valeur.
     root.addEventListener("input", (event) => {
+      // Le mot de passe (ADR-114) n'est rangé nulle part ; après un premier essai d'envoi, ses
+      // messages suivent ce qu'on corrige, comme ceux des autres champs.
+      if (event.target.matches?.("input[data-secret]")) {
+        const form = event.target.closest(".holo-Form");
+        if (form?.dataset.tried) showFormErrors(form.dataset.name, false);
+        return;
+      }
       const field = event.target.closest("[data-bind]");
       if (!field) return;
       const written = field.type === "checkbox" ? (field.checked ? "1" : "0") : field.type === "file" ? allowedFile(field) : field.value;

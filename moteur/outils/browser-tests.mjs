@@ -72,7 +72,11 @@ async function startServer() {
 // holo serve (ADR-074), sur un dossier d'essai à part : sa base ne salit pas le dépôt.
 async function startHoloServe(files) {
   const folder = mkdtempSync(join(tmpdir(), "holo-serve-"));
-  for (const file of files) writeFileSync(join(folder, file), readFileSync(join(repo, "exemples", "lecons", file)));
+  for (const file of files) {
+    // Une page rangée dans un dossier (la suite d'une leçon) : son dossier d'abord.
+    mkdirSync(join(folder, file, ".."), { recursive: true });
+    writeFileSync(join(folder, file), readFileSync(join(repo, "exemples", "lecons", file)));
+  }
   const port = 20000 + Math.floor(Math.random() * 2000);
   const binary = ["holo", "holo.exe"].map((name) => join(engine, "target", "release", name)).find(existsSync);
   const server = spawn(binary, ["serve", folder, String(port)], { cwd: engine, stdio: ["ignore", "pipe", "pipe"] });
@@ -157,13 +161,20 @@ async function session(target) {
   let n = 0;
   const waiting = new Map();
   const errors = [];
+  // Ce que la page a dit d'elle-même (console.warn, console.error) : montré quand un essai rate.
+  const notes = [];
   // Ce que Chrome annonce de lui-même (une demande retenue, par exemple), pour un essai qui l'écoute.
   const listeners = new Map();
   ws.onmessage = (m) => {
     const r = JSON.parse(m.data);
     if (r.method === "Runtime.exceptionThrown") {
       const d = r.params.exceptionDetails;
-      errors.push((d.exception?.description ?? d.text ?? "erreur").split("\n")[0]);
+      // Le moteur rejette avec un simple texte : il est dans `value`, pas dans `description`.
+      const value = d.exception?.value;
+      errors.push((d.exception?.description ?? (value === undefined ? d.text : `${d.text} ${value}`) ?? "erreur").split("\n")[0]);
+    }
+    if (r.method === "Runtime.consoleAPICalled" && ["warning", "error"].includes(r.params.type)) {
+      notes.push(r.params.args.map((a) => a.value ?? a.description ?? "").join(" ").split("\n").slice(0, 3).join(" / ").slice(0, 400));
     }
     if (r.method) listeners.get(r.method)?.(r.params);
     waiting.get(r.id)?.(r);
@@ -175,6 +186,7 @@ async function session(target) {
   return {
     send,
     errors,
+    notes,
     on(method, handler) {
       if (handler) listeners.set(method, handler);
       else listeners.delete(method);
@@ -884,6 +896,234 @@ const tests = [
       try { rmSync(folder, { recursive: true, force: true }); } catch { /* tant pis */ }
     }
   }],
+  ["une zone de dessin : au doigt, à la souris, au stylet et au clavier ; des traits lissés, simplifiés et bornés ; annuler, effacer ; la page défile hors de la feuille ; gardée, envoyée, partagée, enregistrée en SVG et en PNG ; ce qui est forgé est refusé ; sans JavaScript, le dessin se voit (leçon 138, serve)", async (p, b) => {
+    // ADR-115. holo serve sert la leçon : le formulaire, le mur partagé et les gestes forgés passent
+    // par le vrai serveur. Chaque étape note ce qu'elle a vu ; une seule différence fait rater l'essai.
+    const lesson = "138-une-zone-de-dessin.holo";
+    const served = await startHoloServe([lesson]);
+    const q = page(b, served.base);
+    const binary = ["holo", "holo.exe"].map((name) => join(engine, "target", "release", name)).find(existsSync);
+    const faults = [];
+    const seen = {};
+    const check = (name, ok, what) => { if (!ok) faults.push(`${name} : ${typeof what === "string" ? what : JSON.stringify(what)}`); };
+    const zone = (name) => `document.querySelector('[data-sketch="${name}"]')`;
+    const strokes = (name, where = q) => where.value(`${zone(name)}.querySelectorAll(".holo-sketch-strokes > :not(.holo-sketch-live)").length`);
+    const said = (name, where = q) => where.value(`${zone(name)}.querySelector(".holo-sketch-said").textContent`);
+    // Le dessin gardé par keep, tel que le moteur l'écrit (`#rrggbb épaisseur x,y …`).
+    const kept = (where = q, address = `/${lesson}`) => where.value(`(() => { const m = /(?:^|;)drawing='([^;]*)/.exec(localStorage.getItem("holo:${address}") ?? ""); return m ? decodeURIComponent(m[1]) : ""; })()`);
+    const box = (name, where = q) => where.value(`(() => { const s = ${zone(name)}.querySelector("[data-sketch-sheet]"); s.scrollIntoView({ block: "center" }); const r = s.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+    // Un trait à la souris ou au stylet, en parts de la feuille : [[0.1, 0.2], [0.5, 0.6], …].
+    const pointer = async (name, parts, pointerType = "mouse", where = q) => {
+      const [left, top, width, height] = await box(name, where);
+      const xy = ([fx, fy]) => ({ x: left + fx * width, y: top + fy * height });
+      await b.send("Input.dispatchMouseEvent", { type: "mousePressed", ...xy(parts[0]), button: "left", clickCount: 1, pointerType });
+      for (const part of parts.slice(1)) await b.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...xy(part), button: "left", buttons: 1, pointerType });
+      await b.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...xy(parts.at(-1)), button: "left", clickCount: 1, pointerType });
+      await pause(250);
+    };
+    const straight = (from, to, n) => Array.from({ length: n }, (_, i) => [from[0] + (to[0] - from[0]) * i / (n - 1), from[1] + (to[1] - from[1]) * i / (n - 1)]);
+    const arc = (n) => Array.from({ length: n }, (_, i) => [0.5 + 0.25 * Math.cos(Math.PI * i / (n - 1)), 0.45 + 0.3 * Math.sin(Math.PI * i / (n - 1))]);
+    const fingers = async (points, moves) => {
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points });
+      for (const step of moves) await b.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: step });
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await pause(400);
+    };
+    const tab = async (selector, back = false) => {
+      for (let i = 0; i < 40 && !(await q.value(`Boolean(document.activeElement?.matches(${JSON.stringify(selector)}))`)); i++) {
+        await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: back ? 8 : 0 });
+        await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: back ? 8 : 0 });
+      }
+      return q.value(`Boolean(document.activeElement?.matches(${JSON.stringify(selector)}))`);
+    };
+    const arrow = (key, times) => (async () => { for (let i = 0; i < times; i++) await q.key(key, key, { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[key]); })();
+    const ctrlZ = async () => {
+      await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 });
+      await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 });
+      await pause(250);
+    };
+    const axeSource = readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8");
+    let second = null;
+    try {
+      await b.send("Page.bringToFront");
+      await q.open(`/${lesson}`);
+      check("les trois zones se préparent", await q.until(`document.querySelectorAll(".holo-Sketch[data-sketch-ready]").length === 3`, 20000), b.errors);
+      // 1. Le lecteur d'écran : chaque zone est un groupe nommé ; la feuille, une zone de dessin nommée,
+      // décrite par ce qui a été dessiné ; les couleurs et les épaisseurs, des boutons ronds nommés.
+      const { nodes } = (await b.send("Accessibility.getFullAXTree")).result;
+      const named = (role) => nodes.filter((n) => !n.ignored && n.role?.value === role).map((n) => n.name?.value ?? "");
+      const sheet = nodes.find((n) => !n.ignored && n.role?.value === "application" && n.name?.value === "Ton dessin : un chat");
+      seen.reader = `${sheet?.name?.value} [${sheet?.properties?.find((x) => x.name === "roledescription")?.value?.value}] : ${sheet?.description?.value?.split(".")[0]}`;
+      check("la feuille au lecteur d'écran", seen.reader === "Ton dessin : un chat [zone de dessin] : Rien n'est encore dessiné", seen.reader);
+      check("les couleurs et les épaisseurs nommées", named("radio").join(",") === "noir,rouge,orange,vert,bleu,violet,fin,moyen,épais,bleu foncé,noir,fin,épais" && named("radiogroup").join(",") === "Couleur,Épaisseur,Couleur,Épaisseur", named("radio"));
+      check("les outils, de vrais boutons", ["Annuler", "Effacer", "Enregistrer en SVG", "Enregistrer en PNG"].every((name) => named("button").includes(name)), named("button"));
+      check("le mur partagé, une image nommée", named("image").includes("Le mur : le dernier chat qu'on y a mis"), named("image"));
+      // 2. À la souris : une droite de 31 points bruts devient deux points ; la couleur et l'épaisseur
+      // du départ (noir, moyen).
+      await pointer("drawing", straight([0.1, 0.2], [0.7, 0.5], 31));
+      seen.mouse = await kept();
+      check("à la souris, une droite simplifiée en deux points", /^#1a1a1a 5 \d+,\d+ \d+,\d+$/.test(seen.mouse) && (await strokes("drawing")) === 1, seen.mouse);
+      check("ce qui a été dessiné, dit avec des mots", (await said("drawing")) === "1 trait en noir, au centre.", await said("drawing"));
+      // Rouge et épais, choisis à la souris ; un arc de 40 points, gardé en quelques points, lissé.
+      await q.click('[data-sketch="drawing"] input[value="#c62828"]');
+      await q.click('[data-sketch="drawing"] input[value="12"]');
+      await pointer("drawing", arc(40));
+      const arcPoints = (await kept()).split("|")[1] ?? "";
+      check("un arc de 40 points, en rouge épais, simplifié", arcPoints.startsWith("#c62828 12 ") && arcPoints.split(" ").length - 2 >= 4 && arcPoints.split(" ").length - 2 <= 20, arcPoints);
+      check("la page montre une courbe (des quadratiques)", await q.value(`/Q/.test(${zone("drawing")}.querySelectorAll(".holo-sketch-strokes path")[1]?.getAttribute("d") ?? "")`), "pas de courbe");
+      // Au stylet : le même code que la souris et le doigt.
+      await pointer("drawing", straight([0.8, 0.8], [0.9, 0.9], 10), "pen");
+      seen.pen = await strokes("drawing");
+      check("au stylet, un troisième trait", seen.pen === 3, seen.pen);
+      // 3. Au clavier : Tab jusqu'à la feuille ; Entrée pose le crayon, les flèches tracent, Entrée le lève.
+      await q.value("document.activeElement?.blur(); window.scrollTo(0, 0)");
+      check("Tab atteint la feuille", await tab('[data-sketch="drawing"] [data-sketch-sheet]'), "non");
+      seen.howShown = await q.value(`getComputedStyle(${zone("drawing")}.querySelector(".holo-sketch-how")).display !== "none"`);
+      check("au clavier, la façon de dessiner se montre", seen.howShown, seen.howShown);
+      await q.key("Enter", "Enter", 13, "\r");
+      seen.down = await said("drawing");
+      check("Entrée pose le crayon", seen.down.startsWith("Crayon posé en 200, 150"), seen.down);
+      await arrow("ArrowRight", 6);
+      await arrow("ArrowDown", 4);
+      await q.key("Enter", "Enter", 13, "\r");
+      await pause(200);
+      const typed = (await kept()).split("|")[3] ?? "";
+      seen.keyboard = `${typed} — ${await said("drawing")}`;
+      check("au clavier, un trait gardé", typed.startsWith("#c62828 12 200,150 ") && typed.endsWith(" 260,190") && (await said("drawing")).startsWith("Trait gardé. 4 traits"), seen.keyboard);
+      // Échap oublie le trait en cours ; Ctrl+Z annule le dernier.
+      await q.key(" ", "Space", 32, " ");
+      await arrow("ArrowLeft", 3);
+      await q.key("Escape", "Escape", 27);
+      check("Échap oublie le trait en cours", (await said("drawing")) === "Trait oublié." && (await strokes("drawing")) === 4, await said("drawing"));
+      await ctrlZ();
+      check("Ctrl+Z annule", (await strokes("drawing")) === 3 && (await said("drawing")).startsWith("Annulé. 3 traits"), await said("drawing"));
+      // Choisir au clavier : Tab entre dans le groupe des couleurs, une flèche choisit.
+      check("Tab atteint les couleurs", await tab('[data-sketch="drawing"] input[data-sketch-color]'), "non");
+      await arrow("ArrowRight", 1);
+      seen.colour = await q.value(`${zone("drawing")}.querySelector("[data-sketch-color]:checked").value`);
+      check("une flèche choisit l'orange", seen.colour === "#e65100", seen.colour);
+      // Effacer, puis Annuler, au clavier : le dessin revient.
+      check("Tab atteint « Effacer »", await tab('[data-sketch="drawing"] [data-sketch-do="clear"]'), "non");
+      await q.key("Enter", "Enter", 13, "\r");
+      seen.cleared = `${await strokes("drawing")} — ${await said("drawing")}`;
+      check("Effacer", seen.cleared === "0 — Effacé : « Annuler » le rend. Rien n'est encore dessiné.", seen.cleared);
+      check("Maj+Tab atteint « Annuler »", await tab('[data-sketch="drawing"] [data-sketch-do="undo"]', true), "non");
+      await q.key("Enter", "Enter", 13, "\r");
+      seen.back = `${await strokes("drawing")} — ${await said("drawing")}`;
+      check("Annuler rend le dessin effacé", seen.back.startsWith("3 — Annulé. 3 traits"), seen.back);
+      // 4. L'image enregistrée : le SVG du moteur, tel quel ; le PNG, ce SVG dessiné, 1 600 sur 1 200.
+      await q.value(`(() => { window.__saved = []; HTMLAnchorElement.prototype.click = function () { window.__saved.push([this.download, this.href]); }; })()`);
+      await q.click('[data-sketch="drawing"] [data-sketch-do="svg"]');
+      await q.click('[data-sketch="drawing"] [data-sketch-do="png"]');
+      await q.until("window.__saved.length === 2", 5000);
+      const files = await q.value(`Promise.all(window.__saved.map(async ([name, href]) => { const bytes = new Uint8Array(await (await fetch(href)).arrayBuffer()); return [name, bytes.length, new TextDecoder().decode(bytes.slice(0, 4000)), [...bytes.slice(0, 8)].join(","), new DataView(bytes.buffer).getUint32(16), new DataView(bytes.buffer).getUint32(20)]; }))`);
+      const [svgFile, pngFile] = files ?? [];
+      const tags = [...new Set([...(svgFile?.[2] ?? "").matchAll(/<\/?([a-zA-Z]+)/g)].map((m) => m[1]))].join(",");
+      seen.saved = `${svgFile?.[0]} (${tags}) ; ${pngFile?.[0]} (${pngFile?.[4]} × ${pngFile?.[5]})`;
+      check("le SVG du moteur", svgFile?.[0] === "ton-dessin-un-chat.svg" && svgFile[2].startsWith("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"300\" viewBox=\"0 0 400 300\"><title>Ton dessin : un chat</title><desc>3 traits (") && tags === "svg,title,desc,rect,path" && !/script|href|style|foreignObject| on/i.test(svgFile[2]), svgFile);
+      check("le PNG, net", pngFile?.[0] === "ton-dessin-un-chat.png" && pngFile[3] === "137,80,78,71,13,10,26,10" && pngFile[4] === 1600 && pngFile[5] === 1200, pngFile?.slice(0, 2).concat(pngFile?.slice(3)));
+      // 5. Au doigt, sur un téléphone : on dessine sur la feuille sans que la page défile ; hors
+      // d'elle, la page défile ; à deux doigts sur la feuille, la page défile, et rien n'est dessiné.
+      try {
+        await b.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 2, mobile: true });
+        await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await pause(400);
+        const [left, top, width, height] = await box("drawing");
+        const fixed = await q.value("scrollY");
+        const x = left + width * 0.3, y = top + height * 0.3;
+        await fingers([{ x, y, id: 1 }], Array.from({ length: 20 }, (_, i) => [{ x: x + i * 6, y: y + i * 4, id: 1 }]));
+        seen.finger = [await strokes("drawing"), fixed, await q.value("scrollY")];
+        check("au doigt, un trait, et la page ne défile pas", seen.finger[0] === 4 && seen.finger[1] === seen.finger[2], seen.finger);
+        const outside = await q.value(`(() => { const r = [...document.querySelectorAll("main h2")][1].getBoundingClientRect(); return [r.left + 30, r.top + r.height / 2]; })()`);
+        const before = await q.value("scrollY");
+        await fingers([{ x: outside[0], y: outside[1], id: 1 }], Array.from({ length: 15 }, (_, i) => [{ x: outside[0], y: outside[1] - i * 12, id: 1 }]));
+        seen.outside = [before, await q.value("scrollY")];
+        check("hors de la feuille, le doigt fait défiler la page", seen.outside[1] > seen.outside[0] + 50, seen.outside);
+        const [l2, t2, w2, h2] = await box("drawing");
+        const atTwo = await q.value("scrollY");
+        await fingers([{ x: l2 + w2 * 0.4, y: t2 + h2 * 0.7, id: 1 }, { x: l2 + w2 * 0.6, y: t2 + h2 * 0.7, id: 2 }], Array.from({ length: 10 }, (_, i) => [{ x: l2 + w2 * 0.4, y: t2 + h2 * 0.7 - i * 8, id: 1 }, { x: l2 + w2 * 0.6, y: t2 + h2 * 0.7 - i * 8, id: 2 }]));
+        seen.two = [await strokes("drawing"), atTwo, await q.value("scrollY")];
+        check("à deux doigts sur la feuille, la page défile et rien n'est dessiné", seen.two[0] === 4 && seen.two[2] > seen.two[1] + 30, seen.two);
+        // Rien ne déborde ; la feuille laisse toujours de la place pour faire défiler ; chaque outil se touche (44 px).
+        seen.phone = await q.value(`(() => { const s = ${zone("drawing")}.querySelector("[data-sketch-sheet]").getBoundingClientRect(); const small = [...document.querySelectorAll(".holo-sketch-choice, .holo-sketch-do")].filter((e) => { const r = e.getBoundingClientRect(); return r.width < 44 || r.height < 44; }).length; return [document.documentElement.scrollWidth, Math.round(s.width) + "x" + Math.round(s.height), s.height <= innerHeight * 0.7 + 1, small]; })()`);
+        check("sur un téléphone, rien ne déborde, la feuille laisse de la place, les outils se touchent", seen.phone[0] <= 400 && seen.phone[2] && seen.phone[3] === 0, seen.phone);
+      } finally {
+        await b.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+        await b.send("Emulation.clearDeviceMetricsOverride");
+      }
+      // 7. Partagé : « Le mettre au mur » ; l'autre onglet le voit en direct. Un geste forgé (un dessin
+      // faux dans l'état envoyé) est refusé par holo serve : le mur ne change pas.
+      second = await b.tab();
+      const r = page(second, served.base);
+      await r.open(`/${lesson}`);
+      await r.until(`document.querySelectorAll(".holo-Sketch[data-sketch-ready]").length === 3`, 20000);
+      check("« Le mettre au mur » se montre", await q.until(`document.querySelector('[data-name="Wall"]')?.offsetParent !== null`, 5000), "caché");
+      await q.click('[data-name="Wall"]');
+      const live = await r.until(`document.querySelector('[data-sketch="wall"]').querySelectorAll(".holo-sketch-strokes > *").length === 4`, 10000);
+      seen.wall = `${await strokes("wall", r)} — ${await said("wall", r)}`;
+      check("le mur, en direct dans l'autre onglet", live && (await strokes("wall")) === 4, seen.wall);
+      const forgedGesture = await r.value(`fetch("/${lesson}", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ signal: "Wall.tap", state: "drawing='" + encodeURIComponent("#1a1a1a 5 10,10\\"/><script>") }) }).then(async (x) => x.status + " " + JSON.parse(await x.text()).accepted)`);
+      await pause(500);
+      seen.forgedWall = `${forgedGesture} ; mur : ${await strokes("wall", r)}`;
+      check("un geste partagé forgé, refusé", forgedGesture === "409 false" && (await strokes("wall", r)) === 4, seen.forgedWall);
+      // 8. Envoyé : le prénom et la signature partent ; holo serve range le dessin tel que le moteur
+      // l'écrit. Un dessin forgé est refusé par le serveur, en JSON comme sans JavaScript.
+      await q.type('input[data-bind="name"]', "Ada");
+      await pointer("signature", straight([0.1, 0.7], [0.9, 0.3], 25));
+      await q.click('[data-name="Sign"]');
+      const thanked = await q.until(`document.getElementById("page").innerText.includes("Merci : ta signature est partie.")`, 10000);
+      seen.sent = `${thanked}, signature vidée : ${(await strokes("signature")) === 0}`;
+      const messages = () => spawnSync(binary, ["messages", served.folder], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+      const message = messages().at(-1) ?? "";
+      check("le formulaire envoie la signature", thanked && (await strokes("signature")) === 0 && /"name":"Ada","signature":"#000080 3 \d+,\d+ \d+,\d+"/.test(message), `${seen.sent} ; ${message}`);
+      const forgedForm = await q.value(`Promise.all([${JSON.stringify("#000080 3 50,150 601,50")}, ${JSON.stringify("#ff0000 3 50,150")}, ${JSON.stringify("#000080 4 50,150")}].map((signature) => fetch("/${lesson}", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ form: "Book", values: { name: "Eve", signature } }) }).then(async (x) => x.status + " " + (await x.text()).split("\\n")[0])))`);
+      check("un formulaire forgé, refusé par holo serve", forgedForm.every((reply) => reply === "422 signature|un dessin de cette feuille attendu"), forgedForm);
+      const withoutScript = await fetch(`${served.base}/${lesson}`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `signal=Sign.tap&name=Eve&signature=${encodeURIComponent("#000080 3 50,150 601,50")}` });
+      seen.messages = messages().length;
+      check("sans JavaScript, une signature forgée n'est pas envoyée", withoutScript.status === 303 && seen.messages === 1, `${withoutScript.status}, ${seen.messages} message(s)`);
+      // 9. L'audit axe-core de la leçon, avec ses dessins.
+      await q.value(`${axeSource}\n;window.axe.version`);
+      const violations = await q.value(`window.axe.run(document, { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id + " : " + v.nodes.map((n) => n.html.slice(0, 90)).join(" | ")))`);
+      seen.axe = violations.length ? violations.join(" ; ") : "aucun défaut";
+      check("axe-core", violations.length === 0, violations);
+      // 10. Sans JavaScript : le mur se voit (le serveur fabrique ses traits) ; les outils restent cachés.
+      try {
+        await b.send("Emulation.setScriptExecutionDisabled", { value: true });
+        await q.open(`/${lesson}`, 300);
+        seen.plain = await q.value(`[${zone("wall")}.querySelectorAll(".holo-sketch-strokes > *").length, [...document.querySelectorAll(".holo-sketch-tools")].map((t) => getComputedStyle(t).display).join(","), document.querySelectorAll('[role="application"]').length, ${zone("wall")}.querySelector("[data-sketch-sheet]").getAttribute("role"), ${zone("wall")}.querySelector(".holo-sketch-said").textContent]`);
+      } finally {
+        await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      }
+      check("sans JavaScript, le mur se voit, sans outils", seen.plain?.[0] === 4 && seen.plain[1] === "none,none,none" && seen.plain[2] === 0 && seen.plain[3] === "img" && seen.plain[4].startsWith("4 traits"), seen.plain);
+      check("aucune erreur dans la page", b.errors.length === 0 && second.errors.length === 0, [...b.errors, ...second.errors]);
+      // 11. Gardé (keep), avec le serveur d'essai : la page rechargée repart du même dessin. Un dessin
+      // forgé dans le navigateur (une couleur que la feuille ne propose pas, du code, un point hors de la
+      // feuille) est refusé : la feuille est vide. (holo serve met dans chaque page l'état qu'il garde
+      // pour le visiteur, et la page légère le préfère à keep : voir les limites d'ADR-115.)
+      const home = `/exemples/lecons/${lesson}`;
+      await p.open(home);
+      await p.until(`document.querySelectorAll(".holo-Sketch[data-sketch-ready]").length === 3`, 20000);
+      await pointer("drawing", straight([0.2, 0.2], [0.8, 0.6], 20), "mouse", p);
+      await pointer("drawing", arc(30), "mouse", p);
+      const drawn = await kept(p, home);
+      await p.open(home);
+      await p.until(`document.querySelectorAll(".holo-Sketch[data-sketch-ready]").length === 3`, 20000);
+      seen.kept = `${await strokes("drawing", p)} traits, ${drawn.split(" ").length - 2 * drawn.split("|").length} points`;
+      check("gardé d'une visite à l'autre", (await strokes("drawing", p)) === 2 && (await kept(p, home)) === drawn && drawn.split("|").length === 2, seen.kept);
+      for (const forged of ["#123456 5 10,10 20,20", "#1a1a1a 5 10,10\"/><script>window.__pwned=1</script>", "#1a1a1a 5 401,10", "#1a1a1a 7 10,10"]) {
+        await p.value(`localStorage.setItem("holo:${home}", "drawing='" + encodeURIComponent(${JSON.stringify(forged)}))`);
+        await p.open(home);
+        await p.until(`document.querySelectorAll(".holo-Sketch[data-sketch-ready]").length === 3`, 20000);
+        const after = [await strokes("drawing", p), await said("drawing", p), await p.value("window.__pwned ?? 0"), b.errors.length];
+        check(`gardé forgé (${forged.slice(0, 24)}…), refusé`, after[0] === 0 && after[1] === "Rien n'est encore dessiné." && after[2] === 0 && after[3] === 0, after);
+      }
+      await p.value(`localStorage.removeItem("holo:${home}")`);
+      return [faults.length === 0, faults.length ? faults.join("\n      ") : `lecteur d'écran : ${seen.reader} ; souris : ${seen.mouse} ; stylet : ${seen.pen} traits ; clavier : ${seen.keyboard} ; effacé : ${seen.cleared}, annulé : ${seen.back} ; enregistré : ${seen.saved} ; doigt : ${seen.finger.join("/")}, hors de la feuille ${seen.outside.join(" → ")}, deux doigts ${seen.two.join("/")} ; téléphone : ${seen.phone.join(" ")} ; gardé : ${seen.kept} ; mur : ${seen.wall} ; ${seen.forgedWall} ; envoyé : ${seen.sent} ; formulaires forgés : ${forgedForm.length} refusés ; axe-core : ${seen.axe} ; sans JavaScript : ${seen.plain.join(" | ")}`];
+    } finally {
+      await second?.close();
+      served.stop();
+    }
+  }],
   ["des heures : un compte à rebours qui suit l'horloge, les vraies minutes la nuit du changement d'heure, la langue de la page, au clavier et sans JavaScript (leçon 132)", async (p, b) => {
     const lesson = "/exemples/lecons/132-des-heures.holo";
     const has = (words) => `document.getElementById("page").innerText.includes(${JSON.stringify(words)})`;
@@ -972,6 +1212,209 @@ const tests = [
     const ok = seen.real === 68 * 1440 + 5 * 60 && seen.now && seen.train && seen.concert && seen.machines === "18:45 PT2H15M P68DT5H 2026-12-31T20:30" && seen.live === false && seen.axe === "" && seen.phone
       && seen.oneMinute && seen.leaving && seen.tomorrow && seen.quiet && seen.night && seen.clockIn && seen.later && seen.earlier && seen.servedStart && seen.served;
     return [ok, `Paris, 24 octobre 16 h 30 : « Il est … » ${seen.now} ; le train dans 2 h et 15 min : ${seen.train} ; le concert dans 68 j et 5 h (Date compte ${seen.real} min) : ${seen.concert} ; pour les machines : ${seen.machines} ; région vivante : ${seen.live} ; l'onglet revient à 18:44 (1 min), 18:45 (maintenant), 18:46 (demain, dans 1 j et 59 min) : ${seen.oneMinute}, ${seen.leaving}, ${seen.tomorrow} ; rien d'annoncé : ${seen.quiet} ; de nuit, 8 h : ${seen.night} ; pointé à 18:46 : ${seen.clockIn} ; au clavier 14:15 : ${seen.later}, à la souris 13:15 : ${seen.earlier} ; sans JavaScript, 8 h et 30 min puis 8 h, 14:15 : ${seen.servedStart}, ${seen.served} ; téléphone, rien ne déborde : ${seen.phone} ; axe-core : ${seen.axe || "zéro défaut"}`];
+  }],
+  ["le champ mot de passe : la page ne le lit jamais ; il part seulement vers holo serve, qui n'en garde que l'empreinte ; le collage, « Montrer » au clavier et au lecteur d'écran, autocomplete ; celui du compte vérifié ; hors HTTPS, fermé ; sans JavaScript (leçon 137, serve)", async (p, b) => {
+    // ADR-114. Le mot de passe tapé est cherché partout où il ne doit pas être : l'état de la page
+    // (le panneau ?values), le stockage du navigateur, l'adresse, le texte et le HTML de la page, les
+    // demandes envoyées, la base de holo serve (et son journal d'écriture), son journal à l'écran.
+    const lesson = "137-un-mot-de-passe.holo";
+    const members = "137-mot-de-passe/annuler.holo";
+    const secret = "une phrase-de-passe introuvable 🔑";
+    const account = "une phrase assez longue pour Ada";
+    const served = await startHoloServe([lesson, members]);
+    const q = page(b, served.base);
+    const faults = [];
+    const check = (name, ok, seen) => { if (!ok) faults.push(`${name} : ${seen}`); };
+    const sent = [];
+    const field = `document.getElementById("holo-password-Protect")`;
+    const reveal = `document.querySelector('[aria-controls="holo-password-Protect"]')`;
+    // Le bouton « Montrer », tel que le lecteur d'écran le reçoit : son nom, et s'il est enfoncé.
+    const revealSaid = async () => {
+      const { nodes } = (await b.send("Accessibility.getFullAXTree")).result;
+      const node = nodes.find((n) => !n.ignored && n.role?.value === "button" && n.name?.value === "Montrer le mot de passe");
+      return node ? `${node.name.value}, ${node.properties?.find((x) => x.name === "pressed")?.value?.value ?? "?"}` : "(absent)";
+    };
+    // Partout où le mot de passe ne doit pas être, dans la page et le navigateur.
+    const leaks = (what) => q.value(`(() => {
+      const found = [];
+      const has = (text) => String(text ?? "").includes(${JSON.stringify(what)});
+      if (has(document.getElementById("holo-values")?.textContent)) found.push("l'état (?values)");
+      try { for (const store of [localStorage, sessionStorage]) for (let i = 0; i < store.length; i++) if (has(store.key(i)) || has(store.getItem(store.key(i)))) found.push("le stockage"); } catch { /* refusé */ }
+      if (has(decodeURIComponent(location.href))) found.push("l'adresse");
+      if (has(document.getElementById("page").innerText)) found.push("le texte de la page");
+      if (has(document.documentElement.outerHTML)) found.push("le HTML");
+      return found.join(", ") || "nulle part";
+    })()`);
+    const base = served.folder;
+    const written = (what) => {
+      const found = [];
+      const visit = (dir) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const path = join(dir, entry.name); if (entry.isDirectory()) visit(path); else if (readFileSync(path).includes(Buffer.from(what))) found.push(path.slice(base.length + 1)); } };
+      visit(join(base, "holo-data"));
+      return found.join(", ") || "nulle part";
+    };
+    const holo = ["holo", "holo.exe"].map((name) => join(engine, "target", "release", name)).find(existsSync);
+    const messages = () => spawnSync(holo, ["messages", base], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+    let violations = [];
+    try {
+      await b.send("Network.enable");
+      b.on("Network.requestWillBeSent", ({ request }) => sent.push({ url: request.url, method: request.method, body: request.postData ?? "" }));
+      await b.send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+      await b.send("Page.bringToFront");
+      // 1. Le champ, tel que le moteur le pose (avec le panneau des valeurs, ?values).
+      await q.open(`/${lesson}?values`);
+      if (!(await q.until("window.__holoStarted"))) return [false, "le moteur n'est pas arrivé"];
+      const attributes = await q.value(`[${field}.type, ${field}.autocomplete, ${field}.getAttribute("aria-required"), ${field}.spellcheck, ${field}.hasAttribute("maxlength"), ${field}.hasAttribute("name"), ${field}.hasAttribute("data-bind"), ${field}.disabled].join(" ")`);
+      check("le champ", attributes === "password new-password true false false false false false", attributes);
+      check("le bouton « Montrer », montré par la page légère", await q.value(`!${reveal}.hidden && ${reveal}.offsetHeight > 0`), "caché");
+      check("le lecteur d'écran, au départ", (await revealSaid()) === "Montrer le mot de passe, false", await revealSaid());
+      // 2. Le collage : le presse-papiers du navigateur, puis Ctrl+V dans le champ. Rien ne l'empêche.
+      await q.type('[data-bind="title"]', "Mon carnet");
+      await q.value(`(() => { window.__pasteRefused = null; addEventListener("paste", (e) => { window.__pasteRefused = e.defaultPrevented; }); ${field}.focus(); return true; })()`);
+      await b.send("Runtime.evaluate", { expression: `navigator.clipboard.writeText(${JSON.stringify(secret)})`, awaitPromise: true, userGesture: true });
+      await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, modifiers: 2, commands: ["paste"] });
+      await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, modifiers: 2 });
+      await pause(200);
+      const pasted = await q.value(`[${field}.value === ${JSON.stringify(secret)}, window.__pasteRefused].join(" ")`);
+      check("coller", pasted === "true false", pasted);
+      // 3. « Montrer », au clavier : Tab depuis le champ, puis Espace ; le lecteur d'écran dit l'état.
+      await q.key("Tab", "Tab", 9);
+      const onButton = await q.value(`document.activeElement === ${reveal}`);
+      await q.key(" ", "Space", 32, " ");
+      const shown = [await q.value(`${field}.type`), await revealSaid()].join(" ; ");
+      await q.key(" ", "Space", 32, " ");
+      const hidden = [await q.value(`${field}.type`), await revealSaid()].join(" ; ");
+      check("« Montrer » au clavier", onButton && shown === "text ; Montrer le mot de passe, true" && hidden === "password ; Montrer le mot de passe, false", `focus ${onButton}, montré : ${shown}, caché : ${hidden}`);
+      // Au doigt ou à la souris, puis on le laisse montré : il doit être caché de nouveau à l'envoi.
+      await q.click(`[aria-controls="holo-password-Protect"]`);
+      const clicked = await q.value(`${field}.type`);
+      // 4. La page ne le lit jamais : ni l'état, ni le stockage, ni l'adresse, ni le texte, ni le HTML.
+      const panel = await q.value(`document.getElementById("holo-values")?.textContent.includes('title = "Mon carnet"')`);
+      const beforeSending = await leaks(secret);
+      const sentBefore = sent.filter((r) => r.body.includes(secret)).length;
+      check("la page ne le lit jamais", panel && beforeSending === "nulle part" && sentBefore === 0, `panneau des valeurs ${panel}, trouvé : ${beforeSending}, demandes qui le portent : ${sentBefore}`);
+      // 5. Trop court : le moteur le dit sous le champ, le clavier y revient, rien ne part.
+      await q.value(`(() => { window.__kept = ${field}.value; ${field}.value = "court"; return true; })()`);
+      await q.click('[data-name="Send"]');
+      await q.until(`document.querySelector("#holo-error-Protect-holo-password")`, 5000);
+      const short = await q.value(`[document.querySelector("#holo-error-Protect-holo-password")?.textContent, ${field}.getAttribute("aria-invalid"), ${field}.getAttribute("aria-describedby"), document.activeElement === ${field}].join(" | ")`);
+      await pause(200);
+      const announced = await q.value(`document.getElementById("announcement").textContent`);
+      check("trop court", short === "Au moins 12 caractères. | true | holo-password-Protect-hint holo-error-Protect-holo-password | true" && announced === "Au moins 12 caractères." && !sent.some((r) => r.body.includes("court")), `${short} ; annoncé : ${announced}`);
+      // 6. L'envoi : il part une fois, vers holo serve, à côté des valeurs ; caché de nouveau, puis effacé.
+      await q.value(`(() => { ${field}.value = window.__kept; delete window.__kept; ${field}.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+      await q.click('[data-name="Send"]');
+      const arrived = await q.until(`document.getElementById("page").innerText.includes("Le carnet « Mon carnet » est protégé.")`, 10000);
+      const carried = sent.filter((r) => r.body.includes(JSON.stringify(secret).slice(1, -1)) || r.body.includes(secret));
+      const shape = carried.map((r) => { try { const body = JSON.parse(r.body); return `${r.method} ${r.url === `${served.base}/${lesson}` ? "la page" : r.url} ${Object.keys(body).join(",")} ${JSON.stringify(body.values)}`; } catch { return `${r.method} ${r.url} (pas du JSON)`; } });
+      const after = await q.value(`[${field}.type, ${reveal}.getAttribute("aria-pressed"), ${field}.value === ""].join(" ")`);
+      check("l'envoi", arrived && clicked === "text" && shape.join(" ; ") === `POST la page form,values,password {"title":"Mon carnet"}` && after === "password false true", `arrivé ${arrived}, montré avant ${clicked} ; ${shape.join(" ; ") || "aucune demande"} ; après : ${after}`);
+      check("après l'envoi, la page ne l'a toujours pas", (await leaks(secret)) === "nulle part", await leaks(secret));
+      violations = (await (async () => {
+        const axe = readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8");
+        await q.value(`${axe}\n;window.axe.version`);
+        return q.value('window.axe.run(document, { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id))');
+      })());
+      // 7. holo serve n'en garde que l'empreinte Argon2id : ni la base, ni son journal d'écriture, ni
+      // son journal à l'écran.
+      const kept = messages();
+      const print = kept.find((line) => line.includes("\"form\":\"Protect\"")) ?? "";
+      check("holo serve garde l'empreinte", /"submission":\{"form":"Protect","values":\{"title":"Mon carnet"\},"password":"\$argon2id\$v=19\$m=19456,t=2,p=1\$[^"]+"\}/.test(print), print || "(aucun message)");
+      check("rien en clair chez holo serve", written(secret) === "nulle part" && written("introuvable") === "nulle part" && !served.log().includes("introuvable") && !kept.join("\n").includes("introuvable"), `base : ${written("introuvable")} ; journal : ${served.log().includes("introuvable")}`);
+      // 8. Le mot de passe du compte, sur la page réservée : le faux est dit sous le champ, le bon envoie.
+      await q.open(`/account/signup?next=/${members}`, 300);
+      await q.type("#name", "Ada");
+      await q.type("#password", account);
+      await q.type("#again", account);
+      await q.click('main form button[type="submit"]');
+      await q.until(`location.pathname === "/${members}" && window.__holoStarted`, 20000);
+      const current = `document.getElementById("holo-password-Cancel")`;
+      const currentAttributes = await q.value(`${current}?.autocomplete`);
+      await q.type("#holo-password-Cancel", "pas le bon mot de passe");
+      await q.click('[data-name="Confirm"]');
+      await q.until(`document.querySelector("#holo-error-Cancel-holo-password")`, 10000);
+      const wrong = await q.value(`[document.querySelector("#holo-error-Cancel-holo-password")?.textContent, ${current}.value === "", document.activeElement === ${current}, document.getElementById("page").innerText.includes("Ta réservation est annulée.")].join(" | ")`);
+      await q.type("#holo-password-Cancel", account);
+      await q.click('[data-name="Confirm"]');
+      const cancelled = await q.until(`document.getElementById("page").innerText.includes("Ta réservation est annulée.")`, 10000);
+      const cancel = messages().find((line) => line.includes("\"form\":\"Cancel\"")) ?? "";
+      check("le mot de passe du compte", currentAttributes === "current-password" && wrong === "Ce n'est pas le mot de passe de ton compte. | true | true | false" && cancelled && cancel.includes(`"submission":{"form":"Cancel","values":{}}`), `${currentAttributes} ; faux : ${wrong} ; juste : ${cancelled} ; rangé : ${cancel}`);
+      check("rien du compte en clair", written(account) === "nulle part" && written("pas le bon") === "nulle part" && !served.log().includes("pas le bon"), `le bon : ${written(account)} ; le faux : ${written("pas le bon")}`);
+      // 9. Hors HTTPS : la page ouverte par l'adresse de ce PC sur le réseau local, comme un téléphone
+      // du même Wi-Fi. Le navigateur dit qu'elle n'est pas sûre : le champ se ferme, la note dit pourquoi.
+      const { networkInterfaces } = await import("node:os");
+      const lan = Object.values(networkInterfaces()).flat().find((a) => a?.family === "IPv4" && !a.internal)?.address;
+      let insecure = "pas d'adresse sur le réseau local : non essayé";
+      if (lan) {
+        const away = page(b, served.base.replace("localhost", lan));
+        await away.open(`/${lesson}`);
+        await away.until("window.__holoStarted", 20000);
+        insecure = await away.value(`[window.isSecureContext, ${field}.disabled, ${field}.getAttribute("aria-describedby"), document.getElementById("holo-password-Protect-note").hidden, document.getElementById("holo-password-Protect-note").textContent, ${reveal}.hidden].join(" | ")`);
+        check("hors HTTPS, fermé", insecure === "false | true | holo-password-Protect-note | false | Ce champ ne s'ouvre qu'en HTTPS : un mot de passe ne part jamais en clair. | true", insecure);
+        // Un envoi forgé quand même : refusé par holo serve, rien n'est rangé.
+        const before = messages().length;
+        const forged = await fetch(`${served.base.replace("localhost", lan)}/${lesson}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ form: "Protect", values: { title: "x" }, password: secret }) });
+        const refusal = `${forged.status} ${await forged.text()}`;
+        // Le journal de holo serve arrive par un tuyau, un peu après la réponse : il dit la raison, rien d'autre.
+        for (let i = 0; i < 20 && !served.log().includes("Mot de passe refusé"); i++) await pause(100);
+        const told = served.log().split("\n").find((line) => line.startsWith("Mot de passe refusé")) ?? "(rien)";
+        check("un envoi forgé hors HTTPS", refusal === "422 holo-password|Ce mot de passe ne part pas : la page n'est pas en HTTPS." && messages().length === before && told.includes("la demande n'est pas en HTTPS") && !told.includes("introuvable"), `${refusal} ; messages : ${messages().length - before} ; journal : ${told}`);
+        // Sans JavaScript non plus : holo serve fabrique la page avec le champ fermé.
+        const plain = await (await fetch(`${served.base.replace("localhost", lan)}/${lesson}`, { headers: { accept: "text/html" } })).text();
+        check("hors HTTPS, sans JavaScript", plain.includes(`<input disabled aria-describedby="holo-password-Protect-note"`) && !plain.includes(`name="holo-password-Protect"`), plain.match(/<input[^>]*data-secret[^>]*>/)?.[0] ?? "(pas de champ)");
+        // Le serveur d'essai, lui, ne sait rien des mots de passe : par le réseau local, seule la page
+        // légère ferme le champ, parce que le navigateur dit que la page n'est pas sûre.
+        const node = page(b, server.base.replace("localhost", lan));
+        await node.open(`/exemples/lecons/${lesson}`);
+        await node.until("window.__holoStarted", 20000);
+        const byBrowser = await node.value(`[window.isSecureContext, ${field}.disabled, document.getElementById("holo-password-Protect-note").hidden, ${reveal}.hidden].join(" ")`);
+        check("hors HTTPS, la page légère ferme le champ", byBrowser === "false true false true", byBrowser);
+        insecure += ` ; serveur d'essai : ${byBrowser}`;
+      }
+      // 10. Sur un téléphone (360 px) : rien ne déborde, le bouton « Montrer » tient dans l'écran, assez
+      // grand pour un doigt, et répond au doigt.
+      let phoneSaid = "";
+      try {
+        await b.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 760, deviceScaleFactor: 2, mobile: true });
+        await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await q.open(`/${lesson}`);
+        const box = await q.value(`(() => { ${reveal}.scrollIntoView({ block: "center" }); const r = ${reveal}.getBoundingClientRect(), f = ${field}.getBoundingClientRect(); return [document.documentElement.scrollWidth, Math.round(f.width), Math.round(r.right), Math.round(r.height), r.left + r.width / 2, r.top + r.height / 2]; })()`);
+        await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box[4], y: box[5] }] });
+        await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await pause(300);
+        const tapped = await q.value(`${field}.type + " " + ${reveal}.getAttribute("aria-pressed")`);
+        phoneSaid = `${box[0]} px de large, le champ ${box[1]} px, le bouton jusqu'à ${box[2]} px et ${box[3]} px de haut ; au doigt : ${tapped}`;
+        check("téléphone", box[0] <= 360 && box[2] <= 360 && box[3] >= 24 && tapped === "text true", phoneSaid);
+      } finally {
+        await b.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+        await b.send("Emulation.clearDeviceMetricsOverride");
+      }
+      // 11. Sans JavaScript, sur ce PC : le champ part avec le formulaire des gestes ; holo serve n'en
+      // garde que l'empreinte, et la page revient sans lui.
+      let withoutScript = "";
+      try {
+        await b.send("Emulation.setScriptExecutionDisabled", { value: true });
+        await q.open(`/${lesson}`, 300);
+        const attached = await q.value(`[${field}.getAttribute("form"), ${field}.name, ${reveal}.hidden].join(" ")`);
+        await q.value(`(() => { document.querySelector('[data-bind="title"]').value = "Sans script"; ${field}.value = ${JSON.stringify(secret)}; return true; })()`);
+        const count = messages().length;
+        await q.click('[data-name="Send"]');
+        await q.until(`document.readyState === "complete" && document.getElementById("page").innerText.includes("Le carnet « Sans script » est protégé.")`, 10000);
+        const last = messages().at(-1) ?? "";
+        withoutScript = `${attached} ; ${messages().length - count} message, ${/"password":"\$argon2id\$/.test(last) ? "son empreinte" : last} ; ${await leaks(secret)}`;
+        check("sans JavaScript", withoutScript === "holo-gestures holo-password-Protect true ; 1 message, son empreinte ; nulle part" && written(secret) === "nulle part", withoutScript);
+      } finally {
+        await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      }
+      check("axe-core", !violations.length, violations.join(", "));
+      if (b.errors.length) faults.push(`erreurs : ${b.errors.join(" | ")}`);
+      return [faults.length === 0, faults.length ? faults.join("\n      ") : `le champ : ${attributes} ; « Montrer » au clavier : ${shown}, puis ${hidden} ; collé : ${pasted} ; trop court : ${short} ; envoyé une fois : ${shape.join(" ; ")}, puis ${after} ; la page ne l'a lu nulle part ; holo serve : l'empreinte seule, rien en clair (base, WAL, journal) ; le compte : faux « ${wrong} », juste ${cancelled} ; hors HTTPS : ${insecure} ; téléphone : ${phoneSaid} ; sans JavaScript : ${withoutScript} ; axe-core : zéro défaut`];
+    } finally {
+      b.on("Network.requestWillBeSent", null);
+      await b.send("Network.disable");
+      await b.send("Browser.resetPermissions");
+      await b.send("Network.clearBrowserCookies");
+      served.stop();
+    }
   }],
   ["une grille : une case sur deux colonnes et deux lignes, des zones dans l'ordre de lecture ; rien ne déborde sur un téléphone (leçon 127)", async (p, b) => {
     const faults = [];
@@ -1282,9 +1725,9 @@ const tests = [
         if (f.hidden) faults.push(`${back ? "Maj + Tab" : "Tab"} : « ${f.name} » ${f.hidden} ${JSON.stringify(f.at)}`);
         return f.name;
       };
-      for (let i = 0; i < 10 && (await step(false)) !== "Leçon 1 : une page →"; i++);
+      for (let i = 0; i < 10 && (await step(false)) !== "Leçon 130 : partager la page →"; i++);
       for (let i = 0; i < 10 && (await step(true)) !== "Ce que c'est"; i++);
-      check("le clavier passe par le bas de la page et revient en haut", walk.includes("Leçon 1 : une page →") && walk.some((n) => n.startsWith("Les Perséides")) && walk.at(-1) === "Ce que c'est", walk);
+      check("le clavier passe par le bas de la page et revient en haut", walk.includes("Leçon 130 : partager la page →") && walk.some((n) => n.startsWith("Les Perséides")) && walk.at(-1) === "Ce que c'est", walk);
       summary.keyboard = walk.join(" → ");
       // Le piège connu d'un en-tête collé : un lien à l'écran, mais sous la barre (ou sous le bouton
       // du bas). Le navigateur le croit visible et ne défile pas ; la marge laissée au focus le fait
@@ -1464,6 +1907,144 @@ const tests = [
       && iphone.vibrate === "undefined" && iphone.said === "Ce navigateur ne fait pas vibrer." && iphone.saidGame === "Ce navigateur ne fait pas vibrer." && iphone.tries === "1" && iphone.caught === "1" && iphone.errors.length === 0
       && violations.length === 0;
     return [ok, `avant tout toucher : ${phone.untouched} vibration ; puis ${phone.buzz.map((m) => `[${m}]`).join(", ")} (le toucher, puis la rencontre), ${phone.tries} demandées, ${phone.caught} prise ; mouvement réduit : « ${reduced.said} », ${reduced.buzz - phone.buzz.length} vibration de plus, ${reduced.tries} demandées ; sans vibreur : navigator.vibrate ${iphone.vibrate}, « ${iphone.said} », ${iphone.tries} demandée, ${iphone.caught} prise, ${iphone.errors.length} erreur ; axe-core : ${violations.length ? violations.join(" ; ") : "zéro défaut"}`];
+  }],
+  ["découper une forme : une image en rond, en hexagone, en étoile, en cœur, en vague ; huit formes de Shape ; le cadre de focus se voit autour d'une forme qu'on touche et d'une image découpée ; au doigt, à la souris, au clavier, au lecteur d'écran, et sans JavaScript (leçon 134)", async (p, b) => {
+    // ADR-111 : `form:` dans un style découpe une image ou un dessin ; une Shape en polygone se
+    // dessine dans son bouton, qui n'est jamais découpé lui-même ; au focus du clavier, une image
+    // découpée se montre entière. Sans cela, `clip-path` coupe le cadre de focus (vu dans Chrome).
+    const lesson = "/exemples/lecons/134-decouper-une-forme.holo";
+    const faults = [];
+    const check = (name, ok, seen) => { if (!ok) faults.push(`${name} : ${seen}`); };
+    // Les découpes que reçoit la page : le nombre de sommets de chaque polygone, ou « none ».
+    const cuts = (where = p) => where.value(`(() => {
+      const of = (e, pseudo) => { const c = getComputedStyle(e, pseudo).clipPath; return c.startsWith("polygon(") ? c.split(",").length : c; };
+      const images = ["rond", "ruche", "etoile", "coeur", "vague"].map((n) => { const e = document.querySelector(".holo-s-" + n); return e ? n + ":" + of(e) + (n === "rond" ? " " + getComputedStyle(e).borderRadius : "") : n + ":absente"; });
+      const shapes = [...document.querySelectorAll(".holo-Shape")].map((e) => ([...e.classList].find((c) => c.startsWith("holo-forme-")) ?? "?").slice(11) + ":" + of(e) + "/" + of(e, "::before"));
+      return images.join(" ") + " | " + shapes.join(" ");
+    })()`);
+    const expected = "rond:none 50% ruche:6 etoile:10 coeur:40 vague:35 | circle:none/none square:none/none triangle:none/3 diamond:none/4 hexagon:none/6 star:none/10 heart:none/40 wave:none/35 star:none/10";
+    // Le cadre de focus, vu à l'écran : une capture autour du bloc, avant puis pendant le focus du
+    // clavier, et les pixels qui changent dans la bande de 8 px qui l'entoure. Sans cadre, aucun.
+    const { inflateSync } = await import("node:zlib");
+    const pixels = (png) => {
+      const data = Buffer.from(png, "base64");
+      let [at, width, height, bytes] = [8, 0, 0, 4];
+      const packed = [];
+      while (at < data.length) {
+        const [length, kind] = [data.readUInt32BE(at), data.toString("latin1", at + 4, at + 8)];
+        if (kind === "IHDR") [width, height, bytes] = [data.readUInt32BE(at + 8), data.readUInt32BE(at + 12), data[at + 17] === 6 ? 4 : 3];
+        if (kind === "IDAT") packed.push(data.subarray(at + 8, at + 8 + length));
+        at += 12 + length;
+      }
+      const [raw, stride] = [inflateSync(Buffer.concat(packed)), width * bytes];
+      const out = Buffer.alloc(height * stride);
+      for (let y = 0; y < height; y++) {
+        const filter = raw[y * (stride + 1)];
+        for (let x = 0; x < stride; x++) {
+          const [left, up, corner] = [x >= bytes ? out[y * stride + x - bytes] : 0, y ? out[(y - 1) * stride + x] : 0, x >= bytes && y ? out[(y - 1) * stride + x - bytes] : 0];
+          const guess = left + up - corner;
+          const paeth = Math.abs(guess - left) <= Math.abs(guess - up) && Math.abs(guess - left) <= Math.abs(guess - corner) ? left : Math.abs(guess - up) <= Math.abs(guess - corner) ? up : corner;
+          out[y * stride + x] = (raw[y * (stride + 1) + 1 + x] + [0, left, up, (left + up) >> 1, paeth][filter]) & 255;
+        }
+      }
+      return { width, height, bytes, out };
+    };
+    const shot = async (selector) => {
+      const box = await p.value(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); const r = e.getBoundingClientRect(); return [r.left + scrollX - 8, r.top + scrollY - 8, r.width + 16, r.height + 16]; })()`);
+      return pixels((await b.send("Page.captureScreenshot", { format: "png", clip: { x: box[0], y: box[1], width: box[2], height: box[3], scale: 1 } })).result.data);
+    };
+    const band = (before, during) => {
+      let changed = 0;
+      for (let y = 0; y < before.height; y++) for (let x = 0; x < before.width; x++) {
+        if (x >= 8 && x < before.width - 8 && y >= 8 && y < before.height - 8) continue;
+        const [i, j] = [(y * before.width + x) * before.bytes, (y * during.width + x) * during.bytes];
+        if (Math.abs(before.out[i] - during.out[j]) + Math.abs(before.out[i + 1] - during.out[j + 1]) + Math.abs(before.out[i + 2] - during.out[j + 2]) > 60) changed++;
+      }
+      return changed;
+    };
+    // Tab jusqu'au bloc, depuis rien : le focus du clavier, et le cadre qu'on voit, ou non.
+    const frame = async (selector) => {
+      await p.value(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({ block: "center" }); document.activeElement?.blur(); return true; })()`);
+      await pause(200);
+      const before = await shot(selector);
+      const reached = `document.activeElement === document.querySelector(${JSON.stringify(selector)})`;
+      for (let i = 0; i < 40 && !(await p.value(reached)); i++) await p.key("Tab", "Tab", 9);
+      if (!(await p.value(reached))) return { visible: false, seen: "pas atteint au clavier" };
+      await pause(200);
+      const changed = band(before, await shot(selector));
+      const state = await p.value(`(() => { const e = document.activeElement; return (e.matches(":focus-visible") ? "focus-visible" : "focus sans focus-visible") + ", découpe " + getComputedStyle(e).clipPath.slice(0, 12); })()`);
+      return { visible: changed >= 40 && state.startsWith("focus-visible"), seen: `${state}, ${changed} pixels du cadre autour` };
+    };
+    const count = () => p.value(`document.getElementById("page").innerText.match(/touché l'étoile (\\d+) fois/)?.[1] ?? "?"`);
+    // La page arrive légère : le moteur vient au premier geste, et le rejoue.
+    await p.open(lesson);
+    const seen = await cuts();
+    check("les découpes", seen === expected, seen);
+    // Le lecteur d'écran : l'étoile est un bouton nommé ; les images gardent leur texte.
+    const { nodes } = (await b.send("Accessibility.getFullAXTree")).result;
+    const said = (role, name) => nodes.some((n) => !n.ignored && n.role?.value === role && n.name?.value === name);
+    check("lecteur d'écran", said("button", "Etoile") && said("image", "Le lac au matin, dans un hexagone") && said("image", "Le lac au matin, dans un cœur"), nodes.filter((n) => !n.ignored && ["button", "image"].includes(n.role?.value)).map((n) => `${n.role.value} « ${n.name?.value} »`).join(", "));
+    // Au clavier : le cadre de la forme qu'on touche se voit autour d'elle, et l'étoile se touche.
+    const star = await frame('[data-name="Etoile"]');
+    check("le cadre de focus de l'étoile", star.visible, star.seen);
+    await p.key("Enter", "Enter", 13, "\r");
+    await p.until(`document.getElementById("page").innerText.includes("touché l'étoile 1 fois")`, 40000);
+    // Le moteur arrivé redessine la page : le clavier revient sur l'étoile, puis Espace.
+    for (let i = 0; i < 40 && !(await p.value(`document.activeElement === document.querySelector('[data-name="Etoile"]')`)); i++) await p.key("Tab", "Tab", 9);
+    await p.key(" ", "Space", 32, " ");
+    await p.until(`document.getElementById("page").innerText.includes("touché l'étoile 2 fois")`, 5000);
+    const keyboard = await count();
+    // L'image découpée qu'une règle écoute au survol : au focus, entière, avec son cadre ; le survol
+    // vient aussi du clavier (ADR-039).
+    const hexagon = await frame(".holo-s-ruche");
+    check("le cadre de focus de l'image découpée", hexagon.visible, hexagon.seen);
+    const hovered = await p.until(`document.getElementById("page").innerText.includes("Six côtés")`, 5000);
+    // À la souris : au milieu de l'étoile, puis dans un coin de son carré, hors de la branche : tout le carré se touche.
+    await p.value(`document.activeElement?.blur()`);
+    await p.click('[data-name="Etoile"]');
+    await p.until(`document.getElementById("page").innerText.includes("touché l'étoile 3 fois")`, 5000);
+    const corner = await p.value(`(() => { const r = document.querySelector('[data-name="Etoile"]').getBoundingClientRect(); return [r.left + 4, r.top + 4]; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) await b.send("Input.dispatchMouseEvent", { type, x: corner[0], y: corner[1], button: "left", clickCount: 1 });
+    await p.until(`document.getElementById("page").innerText.includes("touché l'étoile 4 fois")`, 5000);
+    const mouse = await count();
+    // Au doigt : un toucher au milieu de l'étoile.
+    const middle = await p.value(`(() => { const r = document.querySelector('[data-name="Etoile"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: middle[0], y: middle[1], id: 1 }] });
+    await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await p.until(`document.getElementById("page").innerText.includes("touché l'étoile 5 fois")`, 5000);
+    const finger = await count();
+    check("au clavier (Entrée, Espace), à la souris (le milieu, un coin), au doigt", keyboard === "2" && mouse === "4" && finger === "5" && hovered, `clavier ${keyboard}, souris ${mouse}, doigt ${finger}, survol au clavier : ${hovered}`);
+    if (b.errors.length) faults.push(`erreurs : ${b.errors.join(" | ")}`);
+    // L'audit d'accessibilité de la leçon.
+    await p.value(readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8") + "\n;0");
+    const violations = await p.value(`window.axe.run(document, { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id + " : " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | ")))`);
+    check("axe-core", violations.length === 0, violations.join(" ; "));
+    // Sur un téléphone (360 de large) : rien ne déborde.
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 760, deviceScaleFactor: 2, mobile: true });
+      await p.open(lesson, 600);
+      const wide = await p.value("document.documentElement.scrollWidth");
+      check("téléphone : rien ne déborde", wide <= 360, `${wide} px pour 360`);
+    } finally {
+      await b.send("Emulation.clearDeviceMetricsOverride");
+    }
+    // Sans JavaScript, la page de holo serve (ADR-074) : les mêmes découpes, et au clavier l'image
+    // découpée se montre entière. Ce n'est que du CSS, écrit par le serveur.
+    const served = await startHoloServe(["134-decouper-une-forme.holo", "paysage.svg"]);
+    const q = page(b, served.base);
+    let withoutScript = "", focusedWithout = "";
+    try {
+      await b.send("Emulation.setScriptExecutionDisabled", { value: true });
+      await q.open("/134-decouper-une-forme.holo", 300);
+      withoutScript = await cuts(q);
+      for (let i = 0; i < 40 && !(await q.value(`document.activeElement === document.querySelector(".holo-s-ruche")`)); i++) await q.key("Tab", "Tab", 9);
+      focusedWithout = await q.value(`(() => { const e = document.querySelector(".holo-s-ruche"); return document.activeElement === e ? getComputedStyle(e).clipPath : "pas atteinte"; })()`);
+    } finally {
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      served.stop();
+    }
+    check("sans JavaScript", withoutScript === expected && focusedWithout === "none", `${withoutScript} ; au focus : ${focusedWithout}`);
+    return [faults.length === 0, faults.length ? faults.join("\n      ") : `${seen} ; lecteur d'écran : un bouton « Etoile », les images nommées ; au clavier : l'étoile (${star.seen}), l'image en hexagone (${hexagon.seen}) ; touchée au clavier ${keyboard}, à la souris ${mouse} (le coin compris), au doigt ${finger} ; axe-core : zéro défaut ; téléphone : rien ne déborde ; sans JavaScript (holo serve) : les mêmes découpes, au focus « ${focusedWithout} »`];
   }],
   ["mélanger des sons : deux à la fois, le fondu qui monte puis descend, le volume qui suit sa glissière (leçon 135)", async (p, b) => {
     await p.open("/exemples/lecons/135-melanger-des-sons.holo");
@@ -3048,6 +3629,62 @@ const tests = [
       served.stop();
     }
   }],
+  ["holo serve : ce que keep a gardé revient au rechargement ; un compte garde les siennes, et ne les laisse pas à l'appareil (leçon 17, serve)", async (_, b) => {
+    const served = await startHoloServe(["17-garder.holo"]);
+    const q = page(b, served.base);
+    const lesson = "/17-garder.holo";
+    const shows = (kept, lost, timeout = 40000) => q.until(`document.readyState === "complete" && document.getElementById("page")?.innerText.includes("Gardé : ${kept}. Pas gardé : ${lost}.")`, timeout);
+    const tap = async (name, times) => { for (let i = 0; i < times; i++) await q.click(`[data-name="${name}"]`); };
+    const stored = () => q.value(`localStorage.getItem("holo:${lesson}") ?? "(rien)"`);
+    const forget = () => b.send("Network.clearBrowserCookies").then(() => b.send("Storage.clearDataForOrigin", { origin: served.base, storageTypes: "cookies,local_storage" }));
+    const password = "une phrase que je connais";
+    try {
+      await forget();
+      // Un visiteur que le serveur ne connaît pas : deux gardés, un perdu, puis on recharge.
+      await q.open(lesson, 300);
+      await tap("Garde", 2);
+      await tap("Perdu", 1);
+      const counted = await shows(2, 1);
+      await q.open(lesson, 300);
+      const back = await shows(2, 0);
+      // Le serveur le connaît un peu (un toucher sans JavaScript) : ce que keep ne nomme pas vient
+      // du serveur, ce que keep nomme vient de ce navigateur.
+      await b.send("Emulation.setScriptExecutionDisabled", { value: true });
+      await q.open(lesson, 300);
+      await q.click('[data-name="Perdu"]');
+      await shows(0, 1, 10000);
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      await q.open(lesson, 300);
+      const mixed = await shows(2, 1);
+      // Un compte : l'état du compte seul, et rien d'écrit dans le navigateur.
+      const before = await stored();
+      await q.open(`/account/signup?next=${lesson}`, 300);
+      await q.type("#name", "Dora");
+      await q.type("#password", password);
+      await q.type("#again", password);
+      await q.click('main form button[type="submit"]');
+      await q.until(`document.readyState === "complete" && location.pathname === "${lesson}"`, 10000);
+      const accountStart = await shows(0, 0);
+      await tap("Garde", 3);
+      const accountCounted = await shows(3, 0);
+      const mirrored = (await q.until("window.__holoMirrored", 5000)) && (await q.value("window.__holoMirrored.then(() => true)"));
+      const untouched = (await stored()) === before;
+      await q.open(lesson, 300);
+      const accountBack = await shows(3, 0);
+      // Déconnecté : l'appareil retrouve ce que LUI avait gardé, jamais les valeurs du compte.
+      await q.open("/account", 300);
+      await q.click('form[action="/account/signout"] button');
+      await q.until(`document.readyState === "complete" && location.search === "?done=signedout"`, 10000);
+      await q.open(lesson, 300);
+      const out = await q.until(`document.getElementById("page")?.innerText.includes("Gardé : 2.")`, 40000);
+      const ok = counted && back && mixed && accountStart && accountCounted && mirrored && untouched && accountBack && out;
+      return [ok, `compté : ${counted} ; rechargé, gardé 2 et perdu 0 : ${back} ; le serveur en sait un peu, 2 et 1 : ${mixed} ; compte neuf à zéro : ${accountStart}, compté 3 : ${accountCounted}, renvoyé : ${mirrored}, navigateur intact : ${untouched}, rechargé : ${accountBack} ; déconnecté, 2 de nouveau : ${out}${ok ? "" : ` ; page : ${await q.text().catch(() => "?")}`}`];
+    } finally {
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      await forget();
+      served.stop();
+    }
+  }],
   ["le panier suit le compte, sur deux appareils, avec et sans JavaScript (serve)", async (_, b) => {
     const served = await startHoloServe(["104-se-connecter.holo", "105-une-page-reservee.holo", "106-le-panier-qui-suit-le-compte.holo"]);
     const q = page(b, served.base);
@@ -3543,12 +4180,14 @@ try {
     const t0 = Date.now();
     let ok = false;
     let detail = "";
+    browser.notes.length = 0;
     try {
       [ok, detail] = await run(p, browser);
     } catch (e) {
       detail = String(e?.message ?? e);
     }
     if (!ok) failures += 1;
+    if (!ok) for (const note of [...new Set(browser.notes)].slice(0, 6)) detail += `\n      la page a dit : ${note}`;
     console.log(`${ok ? "OK  " : "RATÉ"} ${name} — ${detail} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   }
 } finally {

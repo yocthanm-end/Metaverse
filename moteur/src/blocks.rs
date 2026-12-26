@@ -4,7 +4,7 @@
 use crate::holo::{Block, Error, Program, Value};
 
 /// `Text` est du texte sans rôle ; `P`, `H1`, `H2` et `H3` sont un `Text` avec un rôle (ADR-020).
-pub const BLOCKS: &[&str] = &["Page", "Text", "P", "H1", "H2", "H3", "A", "Button", "Image", "List", "Point", "World", "On", "Zoom", "Points", "Relief", "Portals", "State", "Prices", "Row", "Column", "Grid", "If", "Hr", "Quote", "Code", "Every", "Board", "Input", "Checkbox", "When", "Component", "Use", "Data", "Sound", "Shape", "Scenes", "Scene", "Enter", "Loop", "H4", "H5", "H6", "Main", "Nav", "Header", "Footer", "Aside", "Stack", "Video", "Table", "Choice", "After", "Repeat", "Item", "Font", "Slider", "Progress", "Details", "Dialog", "Form", "Module", "Filter", "Days", "Drawing", "Rect", "Circle", "Line", "Path", "Chart", "Shared", "Stopwatch", "Transfer", "Device", "Notification", "Offline", "Term", "Address", "Abbreviation", "Fields", "Embed", "Split", "Minutes"];
+pub const BLOCKS: &[&str] = &["Page", "Text", "P", "H1", "H2", "H3", "A", "Button", "Image", "List", "Point", "World", "On", "Zoom", "Points", "Relief", "Portals", "State", "Prices", "Row", "Column", "Grid", "If", "Hr", "Quote", "Code", "Every", "Board", "Input", "Checkbox", "When", "Component", "Use", "Data", "Sound", "Shape", "Scenes", "Scene", "Enter", "Loop", "H4", "H5", "H6", "Main", "Nav", "Header", "Footer", "Aside", "Stack", "Video", "Table", "Choice", "After", "Repeat", "Item", "Font", "Slider", "Progress", "Details", "Dialog", "Form", "Module", "Filter", "Days", "Drawing", "Rect", "Circle", "Line", "Path", "Chart", "Shared", "Stopwatch", "Transfer", "Device", "Notification", "Offline", "Term", "Address", "Abbreviation", "Fields", "Embed", "Split", "Minutes", "Sketch"];
 
 /// Le titre le plus profond : `H6`, comme en HTML (correction d'ADR-020 du 2026-10-06 ; les
 /// longs documents en ont besoin). Le numéro dit toujours la place dans le plan, jamais la taille.
@@ -67,7 +67,8 @@ const BLOCK_SETTINGS: &[(&str, &[&str])] = &[
     ("Board", &["name", "children", "height"]),
     ("Point", &["name", "seed", "brightness", "fragments", "color", "palette", "budget", "inside", "above"]),
     // Des suggestions pendant qu'on écrit (ADR-100) : suggestions: ["Paris", "Lyon"], ou une liste de la page.
-    ("Input", &["name", "value", "label", "min", "max", "lines", "type", "accept", "required", "suggestions"]),
+    // Un mot de passe que le visiteur choisit (ADR-114) : Input(type: password, new: true, label: "…").
+    ("Input", &["name", "value", "label", "min", "max", "lines", "type", "accept", "required", "suggestions", "new"]),
     ("Slider", &["name", "value", "label", "min", "max"]),
     ("Progress", &["name", "value", "max", "label"]),
     ("Details", &["name", "summary", "children", "open"]),
@@ -105,6 +106,9 @@ const BLOCK_SETTINGS: &[(&str, &[&str])] = &[
     ("Minutes", crate::hours::MINUTES_PARAMS),
     // Une page dans la page (ADR-117) : son adresse, son titre, l'image de sa façade.
     ("Embed", &["name", "from", "label", "image"]),
+    // La zone de dessin du visiteur (ADR-115) : sa valeur, son nom, sa feuille, ses couleurs, ses
+    // épaisseurs, les images qu'on enregistre.
+    ("Sketch", crate::sketch::PARAMS),
 ];
 
 /// Les réglages de chaque bloc, pour l'éditeur (ADR-046) : il propose ceux du bloc où l'on écrit.

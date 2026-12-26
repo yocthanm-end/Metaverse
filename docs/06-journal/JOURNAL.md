@@ -6,6 +6,84 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-26 — La reprise : le PC rangé, deux textes retrouvés mis sur GitHub, le reste dans un fourre-tout
+
+- Contexte : Yocthan reprend le Metaverse aujourd'hui, sur le PC et sur son téléphone, après deux mois et demi sans activité (dernière fusion : PR 274, le 2026-10-10 ; dernière PR : 276, le 2026-10-12, toujours ouverte). Il a demandé un état des lieux, puis : « Mets tout ce qui est possible d'être mis en PR […] Et pour le reste, tu crées un dossier fourre-tout ».
+- **Dans cette PR** (branche `rangement/textes-retrouves-sur-le-pc`) :
+  - **Le texte de Codex sur ses refus** (`proposals/GPT5.6/choix-web-et-refus-2026-10-06/`, `README.md` et `COMPARAISON.md`, son tableau de 128 lignes). Il date du 2026-10-06 : Yocthan l'avait demandé pour que Claude et Gemini lisent son raisonnement. Il n'avait jamais quitté le PC : il était caché dans une copie de travail rangée sous `moteur/target/`, qu'un ménage des constructions aurait effacée. Publié tel quel, avec une note en tête : les liens vers les fichiers renommés par `ADR-060` (`etat.rs` → `state.rs`…) et le renvoi vers la réponse de Claude (`proposals/Claude/pourquoi-ces-refus-2026-10/`).
+  - **Le premier site de Yocthan**, `exemples/mon-site/mon-site.holo`, écrit pour lui le 2026-10-03 et gardé jusqu'ici hors de GitHub. `holo check` : `ok`.
+- **Dans `fourre-tout/`**, sur le PC seulement (ignoré par Git par `.git/info/exclude`, environ 1,5 Go, expliqué dans son `LISEZMOI.md`) : les exports d'issues du 8 octobre, la copie du dépôt et le zip préparés pour la revue de Codex du 3 octobre, la démonstration `TestByYou/` de Codex, les treize anciennes copies de relecture de `_voir/` (déplacées par `git worktree move`, toutes dans `main`), la copie où dormait le texte de Codex, et quatre branches locales jamais envoyées, toutes dépassées par `main` (`langage/lot5-serveur`, `sauvegarde/lot-9-avant-anglais`, `integration/lot9-corrections`, `outils/essais-telephone`), gardées dans `branches-depassees.bundle` (vérifié par `git bundle verify`) puis retirées de la liste des branches. Rien n'est effacé.
+- Pourquoi `TestByYou/` ne va pas sur GitHub : son bloc `Point(nom: Origine, graine: 1, …)` est refusé par le moteur d'aujourd'hui (« « Point » n'a pas de paramètre « nom » ; paramètres possibles : name, seed, … »), et son lanceur cherche `mesures.js` et `holo_moteur.js`, renommés depuis. On ne fusionne que ce qui marche.
+- Erreurs commises :
+  - Dans l'état des lieux, Claude avait écrit que les seize copies de `_voir/` étaient toutes dans `main`. C'est faux pour une : `_voir/DOCS` porte la branche de la PR 276, sur GitHub mais pas encore fusionnée. Vu avant de déplacer : elle reste à sa place.
+  - Claude avait d'abord rangé le texte de Codex parmi les choses à effacer : en regardant fichier par fichier, il s'est révélé n'être nulle part ailleurs.
+- Bloqué : le premier envoi de la branche a été refusé par GitHub (« You must verify your email address », erreur 403, et la PR refusée pour la même raison) : le compte `yocthanmabeka` doit faire vérifier son adresse e-mail dans ses réglages (https://github.com/settings/emails). La branche a attendu sur le PC. Le même jour, Yocthan a choisi d'avancer avec son autre compte GitHub, `yocthanm-end` (celui de Skidy, dont l'adresse est vérifiée) : le dépôt y est copié en entier, public, avec tout son historique (`main` et ses 234 commits, les 245 autres branches), sous le nom **`yocthanm-end/Metaverse`**, et cette PR y est ouverte. Les issues et les PR de l'ancien dépôt ne sont pas copiées (Git ne les porte pas). La ligne de la box coupait souvent : l'historique est parti par étapes de 10 commits.
+- Remarqué : le dépôt s'appelle encore `Oyo-Oyo` sur GitHub ; le renommage en `Metaverse_007` (`ADR-122`, PR 276) reste à faire par Yocthan. Les deux PR touchent le journal et `AGENTS.md` : la seconde fusionnée devra être remise à jour.
+- Reste : relire et fusionner la PR 276, puis renommer le dépôt ; reprendre #275, puis #246, #247 et #251 ; ensuite #184 (les mesures du téléphone, câble branché au PC) et le feu vert sur `docs/04-roadmap/PLAN-3D.md`.
+
+---
+
+## 2026-10-10 — Les douze dernières dettes dans `main` : la suite des leçons 124 → 141, et le grand tableau du web (v38), tout essayé et validé par Yocthan
+
+- Fait (la session du nuage) :
+  - **Les douze dernières dettes du web sont dans `main`** (issues 231 à 242, `ADR-102` à `ADR-113`, leçons 125 à 136), avec trois des fonctions ouvertes : les données d'un autre site, une page dans la page, des modules venus d'ailleurs (`ADR-116` à `ADR-118`, leçons 139 à 141). Les dernières fusionnées ce soir : les heures (PR 272) et découper une forme (PR 273).
+  - **La suite des leçons** : chaque leçon de 124 à 141 mène à la précédente et à la suivante (124 → 125 → … → 136 → 139 → 140 → 141 → 1), au lieu de revenir toutes à la 124 et de mener toutes à la 1. Les leçons 137, 138, 142 et 143 (le mot de passe, la zone de dessin, les notifications, le paiement) prendront leur place dans la suite quand elles seront dans `main`.
+  - **Le grand tableau du web** (la page en ligne « HoloCode face au web », versions 37 puis 38, puis `docs/01-holocode/TABLEAU-WEB.md`, refait depuis elle par `outils/web_table.py`) : 21 lignes de mots de plus, **505 mots, tous décidés** ; sur les 135 éléments de HTML, CSS et JavaScript, **121 oui, 7 en partie, 0 non**, 6 refusés exprès, 1 sans objet. Passés à « oui » : `iframe`, `grid`, `filter`, `clip-path`, le défilement, le glisser-déposer, les variables (les nombres négatifs), le texte, `Date`, `fetch` vers un autre site, `sessionStorage` (qui était le dernier « non »), l'import de modules, Web Audio, la vibration, le partage.
+  - Les 7 « en partie » qui restent : trois attendent la 3D (`canvas`/WebGL, la 3D de CSS, WebGL et WebGPU) ; quatre sont les fonctions ouvertes en cours : le mot de passe (246), le dessin du visiteur (247), les notifications envoyées par le serveur (251), le paiement (252).
+- Exécuté (conteneur du nuage) :
+  - `holo check` sur les seize leçons de 124 à 141 : `ok` chaque fois.
+  - `cargo test --release --locked` : **321** passent.
+  - Dans Chrome, « toutes les leçons s'ouvrent, sans erreur » : **139 leçons**, `OK`.
+  - L'essai Chrome de la leçon 129 suivait le clavier jusqu'au dernier lien de la leçon, « Leçon 1 : une page → » ; ce lien mène maintenant à la leçon 130 : l'essai attend « Leçon 130 : partager la page → », et passe.
+  - `python3 outils/web_table.py <la v38> docs/01-holocode/TABLEAU-WEB.md --check` : le fichier est celui que donne la page en ligne.
+- **Yocthan a essayé et validé le reste** : « valide tous les essais. J'ai déjà testé ». C'est noté dans le statut des trois décisions qui ne l'avaient pas encore : les heures (`ADR-109`), découper une forme (`ADR-111`), des modules venus d'ailleurs (`ADR-118`) ; leurs mots passent de « à l'essai » à « décidé » dans le tableau (version 38).
+- Reste : les fonctions ouvertes 246, 247, 251 (chacune avec un agent) et 252 ; puis leur place dans la suite des leçons et dans le tableau.
+
+---
+
+## 2026-10-10 — Découper une forme : `form:` dans les styles, huit formes nommées
+
+- Fait (issue #240, reprise par un agent de la session du nuage : l'agent du PC s'était arrêté avant d'écrire quoi que ce soit, puis le PC s'est éteint ; `ADR-111`, ACCEPTÉ : « tu le valides déjà, tu le fais déjà ») :
+  - `form:` dans un style découpe une image ou un dessin : c'est le mot de `Shape(form:)`, avec ses valeurs. Comparé, dans l'ADR, avec `clip-path` tel quel, `clip-path: hexagon`, `shape:`, `cut:`, un paramètre d'`Image` et un bloc `Cut`.
+  - Huit formes d'un seul mot : `circle`, `square`, `triangle`, `diamond`, et quatre nouvelles, `hexagon`, `star`, `heart`, `wave`. Ce sont des découpes fixes du moteur (`moteur/src/forms.rs`), en pourcentages de la boîte : elles suivent le bloc. Le rond arrondit les coins (`border-radius: 50%`) : son bord, son ombre et son cadre de focus suivent sa courbe.
+  - Le cadre de focus. En faisant les filtres, la session du PC avait vu qu'une `Shape(name:, form: triangle)` n'en avait aucun : `clip-path` le coupe. Désormais, une `Shape` en polygone se dessine dans son bouton (`::before`), qui n'est jamais découpé lui-même : son cadre se voit autour d'elle, et tout son carré se touche. Une image ou un dessin découpés se montrent entiers au focus du clavier (`:focus-visible { clip-path: none }`, écrit après les états).
+  - Refusés, avec la raison : `clip-path`, `clip`, `form: polygon(…)` ; `form` sur un texte, un conteneur, une vidéo, dans le style d'une `Shape`, au survol, à l'appui, au focus ; `border-radius` avec `form` ; une ombre ou un bord sur un polygone, même donnés par un autre style (le moteur suit la cascade et dit quoi retirer) ; un fond, une ombre ou un bord sur une `Shape` en polygone. `border: none` est maintenant accepté, comme en CSS.
+  - Sur un plateau, une rencontre (`When(A, meets: B)`) prend la vague pour un carré (`state.rs`) ; l'hexagone, l'étoile et le cœur, comme le triangle, pour un rond un peu plus petit.
+  - La leçon 134 : une bannière qui ondule sous un titre ; une photo en rond, en hexagone, en étoile, en cœur ; les huit formes de `Shape` ; une étoile à toucher. Liens vers la 124 et la 1.
+  - Le guide (chapitre « 6 duoquinquagies », et une ligne au chapitre des formes), `NOMS.md`, `DECISIONS.md`, le sommaire des leçons ; l'éditeur propose les quatre mots nouveaux.
+- Exécuté, dans `moteur/` :
+  - `cargo test --release --locked` : les cinq essais nouveaux passent (quatre dans `forms.rs`, un dans `flat.rs`). Celui des rencontres rate sans la ligne de la vague dans `state.rs` (« left: [Some(1), Some(0), … » : la vague ne touche pas le coin). L'essai qui prenait l'hexagone pour une forme inconnue prend maintenant le pentagone. 282 essais avant la première fusion de `main`, 303 après, 314 après la deuxième (avec l'essai des rencontres), 321 après la troisième.
+  - L'essai Chrome nouveau passe seul :
+    - les découpes reçues (6, 10, 40 et 35 sommets) et la `Shape` jamais découpée ;
+    - le cadre de focus, vu sur des captures : 316 pixels changent autour de l'étoile, 508 autour de l'image en hexagone ;
+    - Entrée et Espace, la souris (le milieu, puis un coin du carré), le doigt ; le lecteur d'écran ; axe-core ; un téléphone de 360 px ; `holo serve` sans JavaScript.
+  - Il sait échouer, essayé deux fois (avant et après la fusion de `main`), le code remis ensuite :
+    - la `Shape` découpée elle-même, comme avant : « le cadre de focus de l'étoile : focus-visible, découpe polygon(50% , 0 pixels du cadre autour », et le coin du carré ne répond plus ;
+    - sans la règle du focus : « le cadre de focus de l'image découpée : focus-visible, découpe polygon(25% , 0 pixels du cadre autour », et sans JavaScript l'image reste découpée au focus.
+  - `holo check` sur la leçon 134 et sur l'exemple de l'ADR : ok.
+  - Trois preuves complètes, `check-locked.sh`, une après chaque fusion de `main` :
+    - sur c10f258 (les PR 265 à 269 fusionnées) : `cargo test --release --locked` → 303 essais passent ; `cargo test` (debug) → 303 ; la suite Chrome entière (`CI=1`, axe-core 4.10.3) : 93 essais sur 96, 137 leçons ouvertes sans erreur ;
+    - sur 30c0bea (la PR 270 fusionnée, et l'essai des rencontres) : 314 et 314 ; 94 essais sur 97, 138 leçons ;
+    - sur 2a0b244 (les PR 271 et 272 fusionnées ; depuis, seulement ce journal) : `cargo test --release --locked` → 321 essais passent ; `cargo test` (debug) → 321 ; la suite Chrome entière : 95 essais sur 98, 139 leçons ouvertes sans erreur ;
+    - chaque fois : les deux WebAssembly, `holo` et les liaisons se construisent ; l'essai nouveau passe ; l'audit axe-core des parcours ne trouve aucun défaut ; les trois ratés sont ceux de ce conteneur, « pincer à deux doigts » (passe relancé seul), « la vue points se lit au lecteur d'écran », « parcours 8 et 9 » (la vidéo H.264 ne joue pas dans ce Chromium).
+- Erreurs en route :
+  - Dans l'essai Chrome, Entrée envoyée sans son caractère (`"\r"`) ne touche pas un bouton : corrigé.
+  - Le premier « accepté » de mon essai Rust était un vrai refus : l'ombre donnée par `Image` à l'image découpée en hexagone. La vérification avait raison ; c'est l'essai qui a été corrigé.
+  - `border: none` était refusé par le moteur. Il est accepté, pour que le style qui découpe puisse retirer le bord donné par un autre style.
+  - La fusion de `main` (PR 265 à 269) a laissé deux conflits que le script ne prévoit pas :
+    - dans `flat.rs` : la règle du focus des filtres et celle des formes, écrites au même endroit ;
+    - dans `styles.rs` : cinq ajouts des deux côtés.
+    Tous sont gardés des deux côtés, celui de `main` d'abord. Le message de la fusion gardait les lignes « # Conflicts » après les deux lignes de fin : corrigé avant l'envoi.
+  - La limite d'usage du compte a arrêté l'agent vers 19 h 15 ; la preuve lancée juste avant a fini seule, complète, à 19 h 26. Reprise à 21 h 37 : `main` avait reçu les PR 271 et 272, fusionnées sans conflit imprévu ; la preuve a été refaite.
+  - Un lancement de `remerge.sh` sans argument, depuis le dossier de travail, hors de tout dépôt git : il s'est arrêté sans rien toucher (vérifié).
+- Reste : d'autres formes (pentagone, octogone, flèche, bulle) ; une forme qu'on oriente ; la vague en haut d'un bloc ; une ombre et un bord qui suivent un polygone ; découper un conteneur sans couper son texte ; passer d'une forme à l'autre en douceur. La ligne `clip-path` du grand tableau du web peut passer à « oui ».
+
+![La leçon 134 : la bannière qui ondule sous son titre, la photo en rond, en hexagone, en étoile, en cœur, les huit formes de Shape, l'étoile à toucher](images/2026-10-10-formes-lecon-134.png)
+
+![L'étoile qu'on touche, au focus du clavier : son cadre se voit autour d'elle](images/2026-10-10-formes-cadre-de-focus.png)
+
+---
+
 ## 2026-10-10 — Les calculs sur les heures : un compte à rebours qui suit l'horloge
 
 - Fait (issue #238, un agent de la session du nuage, qui l'a reprise quand le PC s'est éteint ; `ADR-109`, ACCEPTÉ d'avance par Yocthan : « tu le valides déjà, tu le fais déjà ») :
