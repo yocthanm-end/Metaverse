@@ -271,12 +271,13 @@ pub async fn start_room(canvas: HtmlCanvasElement, width: f32, depth: f32, heigh
     // L'ombre d'un pied de table doit se voir : un coin tous les six centimètres, moins dans une grande pièce.
     let mesh = room.mesh((width * depth).sqrt() / 60.0);
     let shapes = vec![Shape { triangles: mesh.triangles(), error: 0.0 }];
+    let spots = scene::spots(&mesh, scene::Place::default());
     let free = tier.is_none();
     launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(Solid { shapes, mesh, tier, level: None, free, through: Sides::default() })).await?;
     with_view(|view, renderer, _| {
         view.room = true;
         view.surface = std::mem::take(&mut view.surface).hollow();
-        renderer.open_stage((view.camera.center, view.camera.radius), view.guard.settings().shadows);
+        renderer.open_stage((view.camera.center, view.camera.radius), spots, view.guard.settings().shadows);
         let (center, radius) = room.ball();
         view.camera = crate::solid::Camera::around(center, radius);
         expect_images(view, renderer, model.images, None, None)

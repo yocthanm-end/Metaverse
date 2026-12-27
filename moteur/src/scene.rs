@@ -40,6 +40,12 @@ impl Place {
     }
 }
 
+/// Où est chaque sommet de cet objet posé là, et de quel côté il regarde : de quoi calculer la lumière qu'il
+/// reçoit du ciel.
+pub fn spots(mesh: &Mesh, place: Place) -> Vec<[Vec3; 2]> {
+    mesh.vertices.iter().map(|v| [place.put(v.position), normalize(place.lean(v.normal))]).collect()
+}
+
 /// Un objet de la scène, et ce qu'on en montre.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Piece {
@@ -203,6 +209,7 @@ mod tests {
         assert!(near(place.put([0.0, 0.0, 1.0]), [2.0, 0.5, -2.0]));
         let moved = place.moved(&Mesh { vertices: vec![Vertex { position: [0.0; 3], normal: [0.0, 0.0, 1.0], material: Material::paint([0.5; 3]), paint: Paint::NONE }], indices: vec![] });
         assert!(near(moved.vertices[0].normal, [1.0, 0.0, 0.0]) && near(moved.vertices[0].position, place.at));
+        assert_eq!(spots(&moved, Place::default()), [[place.at, moved.vertices[0].normal]]);
         assert_eq!(Place::default().rows(), [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]);
     }
 

@@ -52,7 +52,6 @@ struct Part {
 struct Object {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    vertex_count: u32,
     /// Pour chaque niveau, une part par groupe d'images.
     levels: Vec<Vec<Part>>,
     /// Ses images sont prêtes ; sinon, sa matière unie.
@@ -380,17 +379,18 @@ impl Renderer {
         }
     }
 
-    /// Pose une pièce : l'objet déjà là en est les murs et le sol. `shadows` : le côté de l'image des ombres.
-    pub fn open_stage(&mut self, ball: (Vec3, f32), shadows: u32) {
+    /// Pose une pièce : l'objet déjà là en est les murs et le sol. `spots` : ses sommets (`scene::spots`) ;
+    /// `shadows` : le côté de l'image des ombres.
+    pub fn open_stage(&mut self, ball: (Vec3, f32), spots: Vec<[Vec3; 2]>, shadows: u32) {
         if let Some(solids) = self.solids.as_mut() {
-            solids.stage = Some(Stage::new(&self.device, self.config.format, [&solids.lens_layout, &solids.images_layout], ball, solids.object.vertex_count, shadows, self.adds));
+            solids.stage = Some(Stage::new(&self.device, self.config.format, [&solids.lens_layout, &solids.images_layout], ball, spots, shadows, self.adds));
         }
     }
 
     /// Un objet de plus dans la pièce, posé à chacune de ces places. Rend son numéro.
     pub fn add_piece(&mut self, mesh: &Mesh, shapes: &[detail::Shape], places: &[Place]) -> Option<usize> {
         let object = self.object(mesh, shapes, &self.solids.as_ref()?.images_layout);
-        Some(self.solids.as_mut()?.stage.as_mut()?.add(&self.device, object, places))
+        Some(self.solids.as_mut()?.stage.as_mut()?.add(&self.device, object, mesh, places))
     }
 
     /// Combien d'images encore avant que la lumière de la scène soit finie.
@@ -431,7 +431,6 @@ impl Renderer {
         Object {
             vertices: buffer("sommets", bytemuck::cast_slice(&mesh.vertices), wgpu::BufferUsages::VERTEX),
             indices: buffer("triangles", bytemuck::cast_slice(&sorted), wgpu::BufferUsages::INDEX),
-            vertex_count: mesh.vertices.len() as u32,
             levels,
             painted: false,
             shape: (std::mem::size_of_val(&mesh.vertices[..]) + sorted.len() * 4) as u64,
@@ -714,7 +713,7 @@ impl Renderer {
         }
         if let (Some((_, Look { scene: Some((pieces, shadows)), .. })), Some(Solids { stage: Some(stage), object: room, .. })) = (object, self.solids.as_mut()) {
             stage.sharpen(&self.device, *shadows);
-            stage.shade(&self.device, &self.queue, room, pieces);
+            stage.shade(&self.device, &self.queue, pieces);
             stage.write(&self.queue, room, pieces);
         }
         let solid = object.zip(self.solids.as_ref());

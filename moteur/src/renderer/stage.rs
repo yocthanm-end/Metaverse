@@ -3,7 +3,7 @@
 //! soleil dans une image, et la part du ciel que voit chaque sommet dans une table.
 
 use super::*;
-use crate::scene::{from_light, skies, Piece, Place, SKIES};
+use crate::scene::{from_light, skies, spots, Piece, Place, SKIES};
 
 /// Le côté de l'image d'une direction du ciel ; et combien de directions se calculent à chaque image.
 const SKY_SIDE: u32 = 512;
@@ -45,6 +45,8 @@ struct Placed {
 struct Table {
     view: wgpu::TextureView,
     placed: usize,
+    /// Ce qu'il faut lire pendant qu'on la calcule.
+    reading: Option<wgpu::BindGroup>,
 }
 
 pub(super) struct Stage {
@@ -52,10 +54,12 @@ pub(super) struct Stage {
     passing: wgpu::RenderPipeline,
     caster: wgpu::RenderPipeline,
     gatherer: wgpu::RenderPipeline,
-    /// Le soleil, puis chaque direction du ciel ; et l'image de ce que voit celle qu'on calcule.
+    /// Le soleil, puis chaque direction du ciel.
     casting: wgpu::BindGroupLayout,
     casters: wgpu::BindGroup,
-    once: (wgpu::TextureView, wgpu::BindGroup),
+    /// Ce que voit celle qu'on calcule, et de quoi le lire.
+    map: wgpu::TextureView,
+    seeing: wgpu::BindGroupLayout,
     lights: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
@@ -72,8 +76,8 @@ pub(super) struct Stage {
     soft: bool,
     pub(super) objects: Vec<Object>,
     placed: Vec<Placed>,
-    /// Les cases que prend la pièce, les objets posés après elle.
-    cells: u32,
+    /// Une case par sommet, ceux de la pièce d'abord : où il est, et de quel côté il regarde.
+    spots: Vec<[Vec3; 2]>,
     /// Où est chaque chose, pour la lumière ; puis ce qu'on en montre, qui change à chaque image.
     fixed: wgpu::Buffer,
     shown: wgpu::Buffer,
@@ -106,9 +110,9 @@ fn vertices(device: &wgpu::Device, contents: &[Instance]) -> wgpu::Buffer {
 }
 
 impl Stage {
-    /// `ball` : la boule qui contient la pièce ; `cells` : ses sommets ; `soft` : l'appareil sait remplir la
+    /// `ball` : la boule qui contient la pièce ; `spots` : ses sommets ; `soft` : l'appareil sait remplir la
     /// table du ciel ; sinon, il n'y a que l'ombre du soleil.
-    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, [frame, images]: [&wgpu::BindGroupLayout; 2], ball: (Vec3, f32), cells: u32, side: u32, soft: bool) -> Stage {
+    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, [frame, images]: [&wgpu::BindGroupLayout; 2], ball: (Vec3, f32), spots: Vec<[Vec3; 2]>, side: u32, soft: bool) -> Stage {
         use wgpu::ShaderStages;
         let module = |label, source: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let shader = module("scène", [include_str!("../solid.wgsl"), include_str!("../scene.wgsl")].concat());
@@ -124,17 +128,21 @@ impl Stage {
             entry(2, ShaderStages::VERTEX, image(wgpu::TextureSampleType::Float { filterable: false })),
             entry(3, ShaderStages::FRAGMENT, comparing),
         ]);
-        let casting = group("une lumière", &[entry(0, ShaderStages::VERTEX, uniform(true, 80))]);
-        let seeing = group("ce qu'elle voit", &[entry(0, ShaderStages::VERTEX, image(wgpu::TextureSampleType::Depth)), entry(1, ShaderStages::VERTEX, comparing)]);
+        let casting = group("une lumière", &[entry(0, ShaderStages::VERTEX_FRAGMENT, uniform(true, 80))]);
+        let seeing = group("ce qu'elle voit", &[
+            entry(0, ShaderStages::FRAGMENT, image(wgpu::TextureSampleType::Depth)),
+            entry(1, ShaderStages::FRAGMENT, comparing),
+            entry(2, ShaderStages::FRAGMENT, image(wgpu::TextureSampleType::Float { filterable: false })),
+        ]);
         let pipelines = |groups: &[&wgpu::BindGroupLayout]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("scène"), bind_group_layouts: groups, push_constant_ranges: &[] });
         let buffers = [
             wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &ATTRIBUTES },
             wgpu::VertexBufferLayout { array_stride: INSTANCE, step_mode: wgpu::VertexStepMode::Instance, attributes: &ROWS },
         ];
-        let drawing = |label, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, (start, end): (&str, Option<&str>), targets: &[Option<wgpu::ColorTargetState>], primitive, bias: Option<wgpu::DepthBiasState>, multisample| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let drawing = |label, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, (start, end): (&str, Option<&str>), buffers: &[wgpu::VertexBufferLayout], targets: &[Option<wgpu::ColorTargetState>], primitive, bias: Option<wgpu::DepthBiasState>, multisample| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(layout),
-            vertex: wgpu::VertexState { module, entry_point: Some(start), compilation_options: Default::default(), buffers: &buffers },
+            vertex: wgpu::VertexState { module, entry_point: Some(start), compilation_options: Default::default(), buffers },
             fragment: end.map(|end| wgpu::FragmentState { module, entry_point: Some(end), compilation_options: Default::default(), targets }),
             primitive,
             depth_stencil: bias.map(|bias| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less, stencil: Default::default(), bias }),
@@ -144,23 +152,17 @@ impl Stage {
         });
         let scene = pipelines(&[frame, images, &layout]);
         // Un mur vu de dehors ne se dessine pas : on regarde dans la pièce.
-        let objects = |entry| drawing("scène", &scene, &shader, ("vs_scene", Some(entry)), &[Some(format.into())], wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() }, Some(Default::default()), SMOOTH);
+        let objects = |entry| drawing("scène", &scene, &shader, ("vs_scene", Some(entry)), &buffers, &[Some(format.into())], wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() }, Some(Default::default()), SMOOTH);
         // Une feuille de plante n'a pas d'épaisseur : elle fait de l'ombre des deux côtés. Et sans cet écart,
         // une surface se ferait de l'ombre à elle-même, en rayures.
-        let caster = drawing("ombres", &pipelines(&[&casting]), &light, ("vs", None), &[], Default::default(), Some(wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 }), Default::default());
+        let caster = drawing("ombres", &pipelines(&[&casting]), &light, ("vs", None), &buffers, &[], Default::default(), Some(wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 }), Default::default());
         // Chaque direction s'ajoute aux précédentes.
         let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
         let target = wgpu::ColorTargetState { format: TABLE, blend: Some(wgpu::BlendState { color: add, alpha: add }), write_mask: wgpu::ColorWrites::ALL };
-        let gatherer = drawing("table du ciel", &pipelines(&[&casting, &seeing]), &light, ("vs_gather", Some("fs_gather")), &[Some(target)], wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::PointList, ..Default::default() }, None, Default::default());
-        let map = depth_map(device, SKY_SIDE);
-        let seen = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ce qu'elle voit"),
-            layout: &seeing,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&map) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&closer(device)) }],
-        });
+        let gatherer = drawing("table du ciel", &pipelines(&[&casting, &seeing]), &light, ("vs_table", Some("fs_table")), &[], &[Some(target)], Default::default(), None, Default::default());
         let lights = device.create_buffer(&wgpu::BufferDescriptor { label: Some("lumière"), size: std::mem::size_of::<Lights>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sun = depth_map(device, side);
-        let front = Table { view: texture(device, wgpu::TextureFormat::Rgba8Unorm, 1, 1), placed: 0 };
+        let front = Table { view: texture(device, wgpu::TextureFormat::Rgba8Unorm, 1, 1), placed: 0, reading: None };
         let bind_group = lit(device, &layout, &lights, &sun, &front.view);
         let mut stage = Stage {
             pipeline: objects("fs_scene"),
@@ -169,7 +171,8 @@ impl Stage {
             gatherer,
             casters: casters(device, &casting, ball, 1),
             casting,
-            once: (map, seen),
+            map: depth_map(device, SKY_SIDE),
+            seeing,
             lights,
             layout,
             bind_group,
@@ -183,7 +186,7 @@ impl Stage {
             soft,
             objects: Vec::new(),
             placed: Vec::new(),
-            cells,
+            spots,
             fixed: vertices(device, &[]),
             shown: vertices(device, &[]),
         };
@@ -197,11 +200,11 @@ impl Stage {
 
     /// Un objet de plus, posé à chacune de ces places : ses triangles et ses images ne prennent la mémoire
     /// qu'une fois. Rend son numéro.
-    pub(super) fn add(&mut self, device: &wgpu::Device, object: Object, places: &[Place]) -> usize {
+    pub(super) fn add(&mut self, device: &wgpu::Device, object: Object, mesh: &Mesh, places: &[Place]) -> usize {
         let number = self.objects.len();
         for place in places {
-            self.placed.push(Placed { object: number, place: *place, first: self.cells });
-            self.cells += object.vertex_count;
+            self.placed.push(Placed { object: number, place: *place, first: self.spots.len() as u32 });
+            self.spots.extend(spots(mesh, *place));
         }
         self.objects.push(object);
         self.arrange(device);
@@ -218,7 +221,7 @@ impl Stage {
     }
 
     pub(super) fn memory(&self) -> u64 {
-        self.objects.iter().map(|object| object.shape + object.images).sum::<u64>() + u64::from(self.side).pow(2) * 4 + u64::from(SKY_SIDE).pow(2) * 4 + u64::from(self.cells) * 8
+        self.objects.iter().map(|object| object.shape + object.images).sum::<u64>() + u64::from(self.side).pow(2) * 4 + u64::from(SKY_SIDE).pow(2) * 4 + self.spots.len() as u64 * 40
     }
 
     /// Combien d'images encore avant que la lumière soit finie.
@@ -242,7 +245,7 @@ impl Stage {
 
     /// Calcule la lumière quand des objets viennent d'arriver : l'ombre du soleil tout de suite, le ciel en
     /// quelques images. Les murs n'en cachent rien : elle entre comme dans une maison de poupée.
-    pub(super) fn shade(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, room: &Object, pieces: &[Piece]) {
+    pub(super) fn shade(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pieces: &[Piece]) {
         if !self.stale && self.back.is_none() {
             return;
         }
@@ -253,9 +256,9 @@ impl Stage {
             let lights = Lights { sun: from_light(sky::SUN, center, radius), soft: [1.3 / self.side as f32, if self.side > 1024 { 4.0 } else { 3.0 }, 0.0, 0.0] };
             queue.write_buffer(&self.lights, 0, bytemuck::bytes_of(&lights));
             if self.soft {
-                let rows = self.cells.div_ceil(ROW).max(1);
+                let rows = (self.spots.len() as u32).div_ceil(ROW).max(1);
                 self.casters = casters(device, &self.casting, self.ball, rows);
-                self.back = Some(Table { view: texture(device, TABLE, ROW, rows), placed: self.placed.len() });
+                self.back = Some(Table { view: texture(device, TABLE, ROW, rows), placed: self.placed.len(), reading: Some(self.reading(device, queue, rows)) });
                 self.next = 0;
             }
             self.cast(&mut encoder, &self.sun, 0, SUN_ERROR, pieces);
@@ -263,7 +266,7 @@ impl Stage {
         if let Some(back) = &self.back {
             let until = (self.next + AT_ONCE).min(SKIES);
             for sky in self.next..until {
-                self.cast(&mut encoder, &self.once.0, sky + 1, SKY_ERROR, pieces);
+                self.cast(&mut encoder, &self.map, sky + 1, SKY_ERROR, pieces);
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("table du ciel"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &back.view, resolve_target: None, ops: wgpu::Operations { load: if sky == 0 { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store } })],
@@ -273,22 +276,53 @@ impl Stage {
                 });
                 pass.set_pipeline(&self.gatherer);
                 pass.set_bind_group(0, &self.casters, &[((sky + 1) * STEP) as u32]);
-                pass.set_bind_group(1, &self.once.1, &[]);
-                let all = self.placed.iter().map(|placed| &self.objects[placed.object]);
-                for (object, slot) in std::iter::once(room).chain(all).zip(0..) {
-                    place(&mut pass, object, &self.fixed, slot);
-                    pass.draw(0..object.vertex_count, 0..1);
-                }
+                pass.set_bind_group(1, back.reading.as_ref(), &[]);
+                pass.draw(0..3, 0..1);
             }
             self.next = until;
         }
         queue.submit(Some(encoder.finish()));
         if self.next == SKIES {
             if let Some(back) = self.back.take() {
-                self.front = back;
+                self.front = Table { reading: None, ..back };
                 self.relight(device);
             }
         }
+    }
+
+    /// Où est chaque sommet, dans une image de nombres, à côté de ce que voit une lumière.
+    fn reading(&self, device: &wgpu::Device, queue: &wgpu::Queue, rows: u32) -> wgpu::BindGroup {
+        use wgpu::util::DeviceExt;
+        // Les places d'abord, sur `rows` lignes, puis les côtés.
+        let whole = (ROW * rows) as usize;
+        let mut numbers = vec![[0f32; 4]; whole * 2];
+        for (i, [[x, y, z], [nx, ny, nz]]) in self.spots.iter().enumerate() {
+            (numbers[i], numbers[whole + i]) = ([*x, *y, *z, 0.0], [*nx, *ny, *nz, 0.0]);
+        }
+        let spots = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("où est chaque sommet"),
+                size: wgpu::Extent3d { width: ROW, height: rows * 2, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytemuck::cast_slice(&numbers),
+        ).create_view(&Default::default());
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ce qu'elle voit"),
+            layout: &self.seeing,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&self.map) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&closer(device)) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&spots) },
+            ],
+        })
     }
 
     /// Dessine ce que voit cette lumière, en profondeur.
