@@ -6,6 +6,24 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — `Model` : une chaise dans une page, en une ligne (étape 11 du plan 3D)
+
+![La leçon 145 dans Chrome, à la taille d'un téléphone : la chaise, puis tournée, puis de près](images/2026-12-27-model-chaise-en-une-ligne.png)
+
+(En WebGL 2, au palier léger : c'est l'aspect le plus simple de l'objet.)
+
+- Contexte : « Oui, construis `Model` comme ça » (Yocthan), après « Quelles sont tes propositions en vrai ? ». Même branche. `ADR-122`, leçon 145.
+- Fait :
+  - **Le mot** : `Model(source: "chaise.holo3d", label: "…")`, refusé sans description ; un `.glb` renvoie à `holo prepare`.
+  - **`holo prepare` écrit aussi la photo et le fichier léger** : une seule commande, et rien de plus dans la page. La photo est calculée sans carte graphique (`src/photo.rs`), avec les formules de `solid.wgsl`.
+  - **La page** (`web/model.js`) : la photo d'abord, l'objet à sa place quand il est prêt, les gestes, quatre objets à la fois. `chaise-legere.holo3d` s'appelle maintenant `chaise.light.holo3d`.
+- Mesuré, dans le nuage : 1,7 sur 255 d'écart moyen entre la photo et l'objet ; environ 1 Mo téléchargé au palier léger (le moteur 797 Ko, l'objet 152, la photo 45), sans compter le décodeur d'images ; SUITE
+- Erreurs commises :
+  - **L'objet trop clair en WebGL 2.** La zone de dessin y est transparente et s'ajoutait au fond de la page. La page d'essai est noire : cela ne se voyait pas depuis l'étape 3. Un fond noir sous elle, et l'essai compare maintenant à la photo.
+  - **Les gestes perdus sans WebGPU.** Le moteur remplace la zone de dessin quand il se replie sur WebGL 2 ; les gestes restaient sur l'ancienne. Ils sont maintenant sur un cadre autour.
+  - **L'objet penchait quand on défilait par-dessus.** Il attend de connaître le sens du doigt.
+- Pas vérifié : un vrai téléphone ; la photo qui revient si WebGPU lâche en route (elle ne revient pas).
+
 ## 2026-12-26 — Le lointain et les paliers (étapes 8 et 9 du plan 3D)
 
 ![La chaise qu'on éloigne : complète, simplifiée, en points de moins en moins nombreux, puis un seul point](images/2026-12-26-chaise-au-loin.png)
