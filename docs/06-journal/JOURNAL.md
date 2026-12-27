@@ -6,6 +6,25 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — `Room` : une pièce meublée s'écrit en quelques lignes (leçon 147)
+
+- Contexte : le moteur savait dessiner la pièce, sans mot pour l'écrire. Claude a proposé les mots ; Yocthan : « Oui, construis Room avec sa leçon 147 ».
+- Fait (`ADR-126`) :
+  - **`Room(label:, width:, depth:, children: [ Model(…) ])`**, en mètres. Dans une pièce, un `Model` reçoit `at:` (sa place sur un plan vu d'en haut), `turn:` et `on:`.
+  - **Un mur arrête un meuble**, et **un objet posé sur un autre descend jusqu'à le toucher** : on ne mesure jamais la hauteur d'une table. Si la table tourne, le vase tourne avec elle.
+  - **Les photos d'abord** : la page arrive avec la photo de chaque meuble. Elles restent sans JavaScript, sans carte graphique, ou si un fichier manque.
+  - Quand l'appareil ralentit, les images des meubles rapetissent toutes seules. C'était la limite notée dans l'entrée précédente.
+  - La leçon 147, le guide, les noms, le tableau (527 mots) dans le dépôt et en ligne.
+- Mesuré sur le PC : 60 images par seconde en tournant, en WebGPU (34 500 triangles, 147 Mo comptés) comme en WebGL 2 au palier léger (24 400 triangles, 62 Mo), comme avant les mots. Pas encore mesuré sur le téléphone.
+- Essais : 415 essais Rust, la conformité, et dans Chrome les quatre essais `(3D`, les quatre `(Model)` et le nouveau `(Room)`.
+- Captures, au format du téléphone : [la leçon](images/2026-12-27-lecon-147.jpg), [en grand](images/2026-12-27-lecon-147-en-grand.jpg), [sans carte graphique](images/2026-12-27-lecon-147-photos.jpg).
+- Erreurs commises :
+  - Dans la première pièce, le petit pot flottait à 14 cm au-dessus de sa planche : la hauteur était écrite à la main. C'est ce qui a donné `on:`.
+  - Un trait clair au bord droit d'une capture a fait croire à un défaut du dessin. Il vient de la capture, quand elle simule un écran d'une largeur à demi-pixel. Sur 786 ou 1080 pixels, il n'existe pas.
+- Reste à faire : la mesurer sur le Flip 5 quand Yocthan dit « test » ; ni porte, ni fenêtre, ni meuble qui bouge pour l'instant.
+
+---
+
 ## 2026-12-27 — Une pièce meublée : plusieurs objets et leurs ombres
 
 - Contexte : Yocthan, pour la suite de la 3D. « Donc on part sur une pièce meublée et après on va voir le reste. » Aucun mot nouveau dans le langage pour l'instant : l'image d'abord, à l'adresse `/mondes/big-bang.holo?solid=room`.
