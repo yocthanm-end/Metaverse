@@ -1,7 +1,7 @@
 # HoloCode, et HTML, CSS, JavaScript : le grand tableau
 
-- Relevé de Claude, tenu à jour à chaque changement du langage (dernier : 2026-10-10). La même chose, à filtrer, sur la page en ligne tenue à jour pour Yocthan.
-- D’abord **tous les mots de HoloCode** (505 mots : 505 décidés, 0 à l’essai), puis **chaque élément de HTML, CSS et JavaScript** (135) et ce que HoloCode en a.
+- Relevé de Claude, tenu à jour à chaque changement du langage (dernier : 2026-12-27). La même chose, à filtrer, sur la page en ligne tenue à jour pour Yocthan.
+- D’abord **tous les mots de HoloCode** (518 mots : 518 décidés, 0 à l’essai), puis **chaque élément de HTML, CSS et JavaScript** (135) et ce que HoloCode en a.
 - **Existe ?** : le jugement de Claude, élément par élément (oui, en partie, non) ; ce n’est pas une mesure. Le tableau ne donne pas de pourcentage : aucune méthode reproductible ne mesure la part d’un élément du web qu’on obtient en HoloCode (consigne de Yocthan du 2026-10-07). Les comptes se refont en comptant les lignes.
 - Les refus sont expliqués dans [`proposals/Claude/pourquoi-ces-refus-2026-10/`](../../proposals/Claude/pourquoi-ces-refus-2026-10/README.md).
 
@@ -9,11 +9,11 @@
 
 | | Mesure | Détail |
 |---|---|---|
-| **HoloCode** | 505 mots | 505 décidés, 0 à l’essai |
-| HTML | 62 éléments | 57 oui, 2 en partie, 0 non, 3 refusés |
+| **HoloCode** | 518 mots | 518 décidés, 0 à l’essai |
+| HTML | 62 éléments | 58 oui, 1 en partie, 0 non, 3 refusés |
 | CSS | 35 éléments | 32 oui, 1 en partie, 0 non, 2 refusés |
-| JavaScript | 38 éléments | 32 oui, 4 en partie, 0 non, 1 refusés, 1 sans objet |
-| HTML, CSS, JS ensemble | 135 éléments | 121 oui, 7 en partie, 0 non, 6 refusés, 1 sans objet |
+| JavaScript | 38 éléments | 33 oui, 3 en partie, 0 non, 1 refusés, 1 sans objet |
+| HTML, CSS, JS ensemble | 135 éléments | 123 oui, 5 en partie, 0 non, 6 refusés, 1 sans objet |
 
 # Partie 1 — Les mots de HoloCode
 
@@ -66,6 +66,7 @@
 | `Chart` | Un graphique d'après une liste : barres, courbe ou parts ; un tableau caché pour le lecteur d'écran | `svg + table (une bibliothèque de graphiques, en JavaScript)` | Décidé (ADR-087) |
 | `Video` | Une vidéo, avec ses boutons, jamais lancée seule | `video controls` | Décidé (ADR-038) |
 | `Embed` | La page d'un autre site dans la page, derrière une façade : rien ne part vers lui avant un toucher, enfermée ensuite | `iframe, et une façade écrite à la main` | Décidé (ADR-117) |
+| `Model` | Un objet en 3D dans la page : sa photo d'abord, puis l'objet, qu'on tourne et qu'on approche, au doigt, à la souris ou au clavier ; en grand au toucher | `<model-viewer>, ou three.js et son chargeur glTF` | Décidé (ADR-123) |
 
 ## Blocs : la disposition
 
@@ -247,6 +248,7 @@
 | `grid, row, column, diagonal` | La disposition du carrefour | — | Décidé (ADR-021) |
 | `true, false` | Oui, non | `true, false` | Décidé (ADR-009) |
 | `bars, line, pie` | Les sortes d'un graphique : des barres, une courbe, des parts | `type: 'bar', 'line', 'pie' (Chart.js)` | Décidé (ADR-087) |
+| `all, front` | Tous les côtés d'un objet, ou sa face avant ; avec back, left, right, top et bottom, les côtés par où on le traverse | — | Décidé (ADR-124) |
 
 ## Signaux et capacités
 
@@ -394,6 +396,7 @@
 | `Device` | L'appareil du visiteur, demandé sur le toucher d'un bouton : la position, le presse-papiers, la caméra, le micro ; rien n'est envoyé | `navigator.geolocation, navigator.clipboard, getUserMedia` | Décidé (ADR-094) |
 | `Notification` | Une notification locale, sur permission ; un rappel tant que la page est ouverte, sans « push » | `Notification.requestPermission, showNotification` | Décidé (ADR-095) |
 | `Offline` | La copie d'une page publique, demandée par le visiteur ; le réseau d'abord ; rien n'est mis en attente ni rejoué | `service worker + CacheStorage` | Décidé (ADR-096) |
+| `Sketch` | Une zone où le visiteur dessine, au doigt, à la souris, au stylet ou au clavier ; chaque trait est une donnée, bornée et relue par le moteur | `canvas, getContext("2d"), les événements de pointeur` | Décidé (ADR-115) |
 
 ## Blocs : ouvrir et fermer
 
@@ -411,6 +414,8 @@
 | `volume, loop` | Le volume d'un son (de 0 à 1) ; un son qui recommence sans fin | `audio.volume, loop` | Décidé (ADR-061) |
 | `fade, volume: pluie (une valeur)` | Un son qui monte ou descend en douceur ; un volume qui suit une valeur de la page | `Web Audio : GainNode, linearRampToValueAtTime()` | Décidé (ADR-112) |
 | `from, label, image (dans Embed)` | L'adresse de la page intégrée, son titre, l'image de sa façade, rangée chez l'auteur | `iframe src, title ; une image de façade` | Décidé (ADR-117) |
+| `source, label (dans Model)` | Le fichier .holo3d fait par holo prepare, et ce que l'objet montre, pour qui ne le voit pas | `model-viewer src, alt` | Décidé (ADR-123) |
+| `through (dans Model)` | Permet de traverser la matière en zoomant : all, un côté, ou une liste de côtés ; sans lui, elle reste pleine | — | Décidé (ADR-124) |
 
 ## Paramètres : agir
 
@@ -425,6 +430,9 @@
 | `kind: share, kind: vibration, for (dans Device)` | Partager la page par la feuille du téléphone, sinon l'adresse copiée ; faire vibrer le téléphone, un temps borné | `navigator.share(), navigator.vibrate()` | Décidé (ADR-107, ADR-110) |
 | `title, body, after (dans Notification)` | Le titre, le texte, et le délai d'un rappel | `Notification(title, { body }), setTimeout` | Décidé (ADR-095) |
 | `files (dans Offline)` | Les fichiers que la copie emporte avec la page | `cache.addAll` | Décidé (ADR-096) |
+| `type: password, new: true` | Un mot de passe que la page ne lit jamais ; new: true quand le visiteur le choisit, sinon c'est celui de son compte | `input type=password, autocomplete` | Décidé (ADR-114) |
+| `colors, thickness, export (dans Sketch)` | Les couleurs et les épaisseurs proposées ; les images qu'on peut enregistrer : svg, png | `du JavaScript, toBlob()` | Décidé (ADR-115) |
+| `push (dans Notification)` | Prévenir même page fermée, depuis le serveur de l'auteur, sans prestataire | `pushManager.subscribe(), un service worker, des clés VAPID` | Décidé (ADR-119) |
 
 ## Paramètres : la page
 
@@ -589,7 +597,7 @@
 | `Image(caption:)` | `figure, figcaption` | une image et sa légende | Oui | Déjà là | Ajouté le 2026-10-06 (ADR-042). |
 | `Video(source:, label:, captions:)` | `video, track` | une vidéo, ses sous-titres | Oui | Déjà là | Ajouté le 2026-10-06 (ADR-038) ; les sous-titres le 2026-10-07 (ADR-073). |
 | `Sound(…) et .play ; Sound(label:) pour un lecteur` | `audio` | un son, un lecteur | Oui | Déjà là | Ajouté le 2026-10-06 (ADR-042). |
-| `Point, World, Shape` | `canvas, WebGL` | un dessin libre, de la 3D | En partie | Oui, utile | Des points et quatre formes ; pas de dessin libre ni de modèles 3D. |
+| `Sketch, Drawing, Model, Point, World` | `canvas, WebGL` | un dessin libre, de la 3D | En partie | Oui, utile | Le visiteur dessine librement dans une zone (Sketch, ADR-115) ; un objet en 3D se pose en une ligne (Model, ADR-123) ; les mondes de points. Pas encore de scène à plusieurs objets, ni de code de dessin. |
 | `Drawing(label:, width:, height:, children: [ Rect, Circle, Line, Path ])` | `svg dans la page` | un dessin vectoriel | Oui | Déjà là | Ajouté le 2026-10-07 (ADR-086) : en SVG, nommé pour le lecteur d'écran ; une mesure peut suivre un nombre de la page. |
 | `Embed(from:, label:, image:), Page(embeds:) ; Point(inside: "x.holo")` | `iframe, embed, object` | une page dans la page | Oui | Déjà là | Ajouté le 2026-10-10 (ADR-117) : la page d'un site listé dans Page(embeds:), derrière une façade (une image de l'auteur, le titre, un vrai bouton) ; rien ne part vers l'autre site avant le toucher ; ensuite enfermée (ni formulaire, ni fenêtre, ni navigation de la page), et holo serve n'accepte un cadre que de ces sites (frame-src). Sans JavaScript, un lien. |
 
@@ -610,7 +618,7 @@
 | `Choice(value:, label:, options:)` | `input radio` | un choix parmi plusieurs | Oui | Déjà là | Ajouté le 2026-10-06 (ADR-038). |
 | `Slider(value:, label:, min:, max:)` | `input range` | un curseur à glisser | Oui | Déjà là | Ajouté le 2026-10-06 (ADR-042). |
 | `Input(type: date \| time \| color)` | `input date, heure, couleur` | choisir une date, une couleur | Oui | Déjà là | Ajouté le 2026-10-06 (ADR-042). |
-| `Input(type: file, accept:, max:) dans un Form` | `input email, mot de passe, fichier` | adresse, secret, envoi de fichier | En partie | Déjà là | Le fichier : ajouté le 2026-10-07 (ADR-059) ; l'e-mail aussi (ADR-068). Le mot de passe est sur les pages de compte que fabrique le moteur (ADR-081) : une page n'en demande pas elle-même. |
+| `Input(type: email \| password \| file) dans un Form` | `input email, mot de passe, fichier` | adresse, secret, envoi de fichier | Oui | Déjà là | Le fichier (ADR-059) et l'e-mail (ADR-068) ; le mot de passe depuis le 2026-12-26 (ADR-114) : la page ne le lit jamais, il part seulement avec son formulaire, en HTTPS ou sur ce PC, et le serveur n'en garde que l'empreinte, ou le vérifie. |
 | `label: (obligatoire)` | `label` | le nom d'un champ | Oui | Déjà là | Mieux que HTML : impossible de l'oublier. |
 | `Input(…, lines: 5)` | `textarea` | un texte long | Oui | Déjà là | Ajouté le 2026-10-06 (ADR-038). |
 | `Choice(…, menu: true)` | `select, option` | une liste déroulante | Oui | Déjà là | Ajouté le 2026-10-06 (ADR-038). |
@@ -750,10 +758,10 @@
 | En HoloCode | Élément du web | Rôle | Existe ? | Doit exister ? | Pourquoi |
 |---|---|---|---|---|---|
 | `Sound(volume:, loop:, fade:), Sound(volume: pluie), play, stop` | `Web Audio` | jouer, régler un son | Oui | Déjà là | Volume, boucle, arrêt (ADR-061) ; le 2026-10-10 (ADR-112), un fondu et un volume qui suit une valeur : plusieurs sons se mélangent. |
-| `Shape, Drawing, Drawing(shapes:)` | `Canvas 2D` | dessiner librement | En partie | Plus tard | Le dessin déclaré existe (`Drawing`, ADR-086), et un module peut rendre une liste de formes vérifiées (ADR-088) ; le dessin trait par trait reste refusé ; deux cents formes par liste. |
-| `le moteur dessine des points` | `WebGL, WebGPU` | la 3D | En partie | Oui, utile | Pas encore d'objets pleins : l'essai de la chaise. |
+| `Sketch(value:, label:), Shape, Drawing, Drawing(shapes:)` | `Canvas 2D` | dessiner librement | En partie | Déjà là | Depuis le 2026-12-26, le visiteur dessine lui-même, au doigt, à la souris, au stylet ou au clavier (`Sketch`, ADR-115). L'auteur déclare ses dessins (`Drawing`, ADR-086), et un module peut rendre une liste de deux cents formes vérifiées (ADR-088) ; le code qui dessine trait par trait reste refusé. |
+| `Model(source:, label:, through:) ; les mondes de points` | `WebGL, WebGPU` | la 3D | En partie | Oui, utile | Depuis le 2026-12-27, un objet plein, avec sa matière et ses images, sous un ciel calculé (ADR-123) : sa photo d'abord, puis on le tourne et on l'approche jusqu'à voir sa matière en points ; si l'auteur le permet, on la traverse (ADR-124). Pas encore de scène à plusieurs objets, ni d'ombres. |
 | `Device(kind: position \| camera \| microphone \| vibration), request, play, stop` | `géolocalisation, caméra, vibration` | l'appareil du visiteur | Oui | Déjà là | Ajouté le 2026-10-09 (ADR-094) : demandé sur le toucher d'un bouton, rien n'est envoyé, une capture s'arrête d'office ; la vibration le 2026-10-10 (ADR-110), d'un toucher ou d'une règle de jeu, un temps borné. |
 | `Device(kind: clipboard \| share), write, request` | `presse-papiers, partage` | copier, partager | Oui | Déjà là | Copier dans le presse-papiers, sur un toucher (ADR-094) ; partager la page par la feuille du téléphone, sinon l'adresse copiée (ADR-107, 2026-10-10). |
-| `Notification(title:, body:, after:), show, stop` | `Notification` | prévenir le visiteur | En partie | Déjà là | Ajouté le 2026-10-09 (ADR-095) : une notification locale, sur permission, tant que la page est ouverte. Pas de « push » envoyé par le serveur. |
+| `Notification(title:, body:, after:, push:), show, stop, request, send` | `Notification` | prévenir le visiteur | Oui | Déjà là | Ajouté le 2026-10-09 (ADR-095) : une notification locale, sur permission. Depuis le 2026-12-26 (ADR-119), push: true prévient page fermée : envoyée par le serveur de l'auteur (holo serve), chiffrée de bout en bout, sans compte chez un prestataire. Sur iPhone et iPad, seulement pour une page ajoutée à l'écran d'accueil. |
 | `Page(access: members), signedIn, {account}, /account/passkeys, /account/delete` | `paiement, comptes` | payer, se connecter | En partie | Déjà là | Les comptes : ajoutés le 2026-10-08 (ADR-081), gardés par holo serve dans la base du site, un mot de passe puis un code à 6 chiffres, sans prestataire. Le 2026-10-09 : les clés d'accès (ADR-082) ; le QR, dix codes de secours, l'effacement du compte, sauvegardes comprises, et un frein par adresse (ADR-083). Pas encore de paiement. |
 | `/account/passkeys` | `WebAuthn (clés d'accès)` | se connecter sans mot de passe | Oui | Déjà là | Ajouté le 2026-10-09 (ADR-082) : une clé d'accès (l'empreinte, le visage ou le code de l'appareil), vérifiée chez l'auteur par le serveur en Rust, sans service extérieur. Sur un téléphone, HTTPS est obligatoire. Sans JavaScript, la clé n'existe pas : le mot de passe et le code restent. |
