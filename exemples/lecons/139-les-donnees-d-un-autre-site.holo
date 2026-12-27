@@ -52,7 +52,7 @@ Page(
 
     Hr(),
     Row(gap: 16px, align: between, children: [
-      A("← Leçon 137 : un mot de passe que la page ne lit jamais", to: "137-un-mot-de-passe.holo"),
+      A("← Leçon 138 : une zone de dessin", to: "138-une-zone-de-dessin.holo"),
       A("Leçon 140 : une page dans la page →", to: "140-une-page-dans-la-page.holo"),
     ]),
   ],
