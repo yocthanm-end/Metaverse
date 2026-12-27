@@ -6,6 +6,26 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — Dans la matière : le bois devient des points, et l'œil ne traverse plus la chaise
+
+![La leçon 145 au format d'un téléphone, sur le PC : la chaise entière, l'assise, puis le bois en points de 0,3 mm et de 0,02 mm, avec le panneau « Dans la matière »](images/2026-12-27-chaise-dans-la-matiere.png)
+
+- Contexte : une vidéo de Yocthan sur son téléphone. « Fais les bords lisses et les images plus fines » ; « pourquoi la fragmentation commence si tôt ? » ; « créer un élément pour notifier que nous sommes à l'intérieur d'un autre élément » ; les zooms traversent le bois, « comme si on pouvait le transpercer par la main » ; de près, « ça ne se transforme pas en millions de pixels que nous avons imaginé ».
+- Fait (`ADR-123`, règles 3, 5 et 8 ; même leçon) :
+  - **Bords lisses** : quatre mesures par pixel.
+  - **Images fines** : 2 048 points au lieu de 1 024, dans un fichier à part (`….fine.holo3d`, 1,9 Mo), demandé seulement quand on s'approche.
+  - **Au loin, l'objet reste entier** jusqu'à la taille d'une icône (26 pixels) ; les points ne commencent qu'après.
+  - **L'œil ne traverse plus la matière** : il s'arrête à moins d'un millimètre du bois, et en fait le tour. Si l'on vise un vide, il va vers le bois le plus proche.
+  - **De tout près, la surface devient des points**, qui se divisent en quatre à mesure qu'on avance, de 0,3 à 0,02 mm.
+  - **Un panneau** dit « Dans la matière », avec la taille d'un point ; le lecteur d'écran l'annonce une fois.
+- Vérifié sur le PC : 401 tests Rust ; les six essais Chrome de la 3D, dont un nouveau. Le téléphone reste à mesurer : les bords lisses et les points coûtent à sa carte graphique.
+- Erreurs commises :
+  - **Écran noir en WebGPU** : un nom de variable (`from`) est réservé dans la langue des programmes de dessin. Nos tests l'acceptaient, Chrome le refusait. Un test Rust le vérifie maintenant.
+  - **J'ai accusé la carte graphique à tort.** Le premier affichage prenait vingt secondes : je l'ai mis sur le compte d'une boucle du dessin, et je l'ai réécrite pour rien. C'était mon serveur d'essai, qui compressait le moteur à fond au premier chargement (dix-sept secondes). Il met une demi-seconde maintenant. Mesurer d'abord où passe le temps.
+  - Un essai qui rate recopiait tout le programme envoyé à la page au lieu de dire l'erreur. Corrigé ; l'essai « en grand » avait raté une fois sur GitHub sans qu'on sache pourquoi.
+
+---
+
 ## 2026-12-27 — La chaise s'ouvre en grand, tourne dans tous les sens, et l'on touche presque le bois
 
 ![Sur le Flip 5 de Yocthan : la chaise ouverte en grand, puis approchée, puis vue de dessus](images/2026-12-27-chaise-en-grand-flip5.png)

@@ -17,9 +17,9 @@ Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusion
 | 5 | `langage/zone-de-dessin` | `ADR-115`, leçon 138 | fini |
 | 6 | `langage/notifications` | `ADR-119`, leçon 142 | fini |
 | 7 | `trois-d/premier-objet-plein` | la 3D, étapes 1 à 3 | fini |
-| 8 | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 9 et 11 : `Model` (`ADR-123`, leçon 145), `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images ; le lointain en points et les paliers | fini |
+| 8 | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 9 et 11 : `Model` (`ADR-123`, leçon 145), `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images ; le lointain en points et les paliers ; en grand au toucher, bords lisses, images fines de près, la matière en points et le panneau « Dans la matière » | à mesurer sur le téléphone |
 
-Les PR 2 à 8 sont vertes. Sur le PC, la suite Chrome entière passe aussi (106 sur 106, en vrai WebGPU).
+Les PR 2 à 7 sont vertes. La 8 a raté une fois l'essai « un objet 3D en grand » sur GitHub (commit `a098343`), sans dire pourquoi : le message est réparé, lire le résultat du dernier envoi. Sur le PC, les 401 tests Rust et les six essais Chrome de la 3D passent.
 
 ## La prochaine étape
 
@@ -28,11 +28,12 @@ Les PR 2 à 8 sont vertes. Sur le PC, la suite Chrome entière passe aussi (106 
 - À essayer aussi, sur le téléphone : la leçon 145 (tourner, pincer, défiler par-dessus la chaise).
 - Fait sur le Flip 5, par le câble : 59,7 images par seconde partout, tableau dans `moteur/README.md`. Compter avec `frames_drawn`, jamais les images de la page, et sans toucher l'écran.
 - Fait aussi : 15 minutes débranché, aucune image en retard, 4 % de batterie, pas de chauffe.
+- **À refaire sur le Flip 5** : ces mesures datent d'avant les bords lisses et les points de matière. À regarder surtout : l'approche jusqu'au bout, au palier `high`.
 - À mesurer encore : le Flip 3 ; un téléphone modeste. `/mondes/big-bang.holo?solid=chair&measures=1`, puis avec `&webgl` ; `&tier=high`, `normal` ou `light` fixe le palier.
 - À régler d'après ces mesures : les seuils du garde (`WINDOW`, `CALM`, dans `src/detail.rs`), qui sont des paris. `outils/mesures/duree.js` fait zoomer sans arrêt : il convient aussi à la chaise.
 - À mesurer aussi : le calcul du ciel (0,11 s en natif dans le nuage), le décodage des images, la mémoire de l'onglet par le câble.
 - WebGPU se vérifie dans le nuage : les réglages de Chrome sont dans le journal, à l'étape 7.
-- Refaire la chaise : télécharger le glTF de Poly Haven avec ses images, puis `holo prepare Rockingchair_01_1k.gltf chaise.holo3d --rights "…"` ; la légère et la photo s'écrivent avec elle. Les images du modèle vont dans `textures/`, à côté.
+- Refaire la chaise : télécharger le glTF de Poly Haven avec ses images, puis `holo prepare Rockingchair_01_1k.gltf chaise.holo3d --rights "…"` ; la légère, la fine (si les images font 2 048 points ou plus) et la photo s'écrivent avec elle. La chaise actuelle vient de l'original en 2K. Les images du modèle vont dans `textures/`, à côté.
 - Fait au retour du PC : tout se construit sous Windows, et les quatre essais Chrome de la 3D y passent en vrai WebGPU (Intel UHD), à 60 images par seconde. Le détail est dans le journal.
 
 Ensuite : le paiement (#252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo`).
