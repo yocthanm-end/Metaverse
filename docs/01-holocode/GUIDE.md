@@ -2398,6 +2398,54 @@ Page(
 
 La leçon est `136-se-souvenir-le-temps-d-une-visite.holo`, avec sa seconde page, `136-inscription/etape-2.holo`.
 
+## 6 quinquinquagies. Le champ mot de passe : `Input(type: password)`
+
+Demander un mot de passe sans jamais le lire : pour qu'un visiteur en choisisse un, ou pour confirmer une action avec le mot de passe de son compte (`ADR-114`).
+
+```holo
+Page(
+  title: "Protect a notebook",
+  state: State(title: "", sent: 0),
+  children: [
+    Form(name: Protect, children: [
+      Input(value: title, label: "Notebook name", required: true),
+      Input(type: password, new: true, label: "A password for this notebook"),
+      Button(name: Send, text: "Protect"),
+    ]),
+    If(sent, is: 1, children: [ P("The notebook is protected.") ]),
+  ],
+  rules: [ On(Send.tap, effect: Protect.send), On(Protect.sent, effect: sent.set(1)) ],
+)
+```
+
+- **`Input(type: password, label: "…")`**, dans un `Form`, un seul par formulaire. Sans `value:` : **la page ne le lit jamais**, ni une règle, ni un texte `{…}`, ni l'état, ni `keep`, `visit`, l'adresse ou les valeurs partagées. Il part seulement avec son formulaire, vers ton serveur, à côté des valeurs.
+- **`new: true`** : un mot de passe que le visiteur choisit. `holo serve` n'en garde que l'empreinte (Argon2id, comme les comptes) : tu ne peux pas le lire ; `holo messages` te montre l'empreinte, dans une écriture que savent vérifier les bibliothèques Argon2.
+- **Sans `new`**, c'est le mot de passe du compte du visiteur, sur une page réservée aux membres : `holo serve` le vérifie, avec le frein des comptes (cinq essais ratés, puis une attente), puis l'oublie. Pour confirmer une action :
+
+```holo
+Page(
+  title: "My booking",
+  access: members,
+  state: State(booked: 1),
+  children: [
+    Form(name: Cancel, children: [
+      Input(type: password, label: "Your password, to confirm"),
+      Button(name: Confirm, text: "Cancel my booking"),
+    ]),
+  ],
+  rules: [ On(Confirm.tap, effect: Cancel.send), On(Cancel.sent, effect: booked.set(0)) ],
+)
+```
+
+- **En HTTPS, ou sur ce PC** : ailleurs (un téléphone qui ouvre `http://<adresse du PC>:8080`), le champ se ferme et dit pourquoi, car le mot de passe passerait en clair sur le Wi-Fi. Pour un téléphone, sers le site en HTTPS par un proxy, avec `HOLO_ORIGIN`, comme pour les clés d'accès.
+- **Le moteur pose le reste**, sans réglage : coller est toujours permis ; un bouton « Montrer », au doigt, à la souris et au clavier, dont le lecteur d'écran dit le nom et l'état (enfoncé ou non) ; `autocomplete`, pour que le gestionnaire de mots de passe sache quoi proposer ; aucune règle de composition : 12 caractères au moins pour un nouveau, 128 au plus, et rien n'est coupé en silence.
+- **Sans JavaScript**, il marche aussi, sans le bouton « Montrer » : il part avec le formulaire des gestes, et `holo serve` le prend à part avant tout le reste.
+- **Créer un compte et se connecter restent les pages du moteur** (`/account/signup`, `/account/signin`) : ce champ ne crée ni compte ni session.
+- Refusés, avec la raison : `value:` ; hors d'un formulaire, ou deux dans un formulaire ; le mot de passe du compte sur une page qui n'est pas réservée ; `min:`, `max:`, `required:`, `suggestions:` ; un champ ordinaire qui demande un mot de passe (`Input(value: motDePasse, label: "Mot de passe")`).
+- Le serveur d'essai (`node outils/server.mjs`) ne reçoit pas de mot de passe : il demande `holo serve`.
+
+La leçon est `137-un-mot-de-passe.holo`, avec sa suite, `137-mot-de-passe/annuler.holo`.
+
 ## 6 septemquinquagies. Les données d'un autre site : `Data(from: "https://…")`
 
 Une page montre les données d'un autre site : la météo, un cours, le résumé d'un article. C'est son serveur, `holo serve`, qui va les chercher, jamais le navigateur du visiteur (`ADR-116`).
@@ -3008,6 +3056,7 @@ Toutes les limites, telles que le moteur les applique (chacune refusée avec un 
 | Les données d'un autre site (`ADR-116`) | HTTPS ; 4 s pour se connecter, 8 s en tout ; 64 Ko ; une demande au plus par adresse et par `every` (60 s au moins, dix minutes sans `every`), un échec gardé une minute ; 32 sites permis, 64 adresses gardées, 8 par site |
 | Les modules | 8 par page ; un fichier de 4 Mo, refusé dès qu'il dépasse ; un temps de 10 ms à 5 s ; une mémoire de 64 Ko à 16 Mo |
 | Un fichier envoyé par un formulaire | 10 Mo au plus (`max:` de 1 KB à 10 MB) |
+| Un mot de passe (`ADR-114`) | un par formulaire ; un nouveau de 12 à 128 caractères, celui du compte 128 au plus, comptés lettre à lettre, jamais coupés ; cinq essais ratés, puis une attente qui double (une heure au plus) ; trente envois par minute et par adresse, comme les comptes |
 | La vue points | 200 000 points à l'écran |
 
 ## 9. Les unités
@@ -3159,6 +3208,7 @@ Tout ce que le moteur sait faire doit avoir son mot dans le langage. Voici où l
 | Envoyer un formulaire | `Form(name:)`, `Contact.send`, `sent`, `failed` | fait |
 | Un compte, une page réservée aux membres | `Page(access: members)`, `signedIn`, `{account}`, `A(to: "/account/signin")` | fait, avec `holo serve` (`ADR-081`) |
 | Une clé d'accès, un QR, des codes de secours, effacer son compte | rien à écrire : les pages de compte de `holo serve` | fait (`ADR-082`, `ADR-083`) |
+| Un mot de passe que la page ne lit jamais : confirmer avec celui de son compte, ou en choisir un | `Input(type: password, label:)`, `new: true`, dans un `Form` | fait, avec `holo serve` (`ADR-114`) |
 | Chercher, filtrer, trier ; une page d'une liste | `computed: [ Filter(…, offset:, limit:, total:) ]` | fait (`ADR-062`, `ADR-084`) |
 | Un fichier de ses valeurs, exporté puis importé | `Transfer(file:, values:)`, `export`, `import` | fait (`ADR-093`) |
 | L'appareil : la position, le presse-papiers, la caméra, le microphone | `Device(kind:)`, `request`, `write`, `stop` | fait (`ADR-094`) |
@@ -3194,6 +3244,7 @@ L'exemple le plus complet : [`exemples/boutique-comparee/boutique.holo`](../../e
 - Pour les données d'un autre site (`ADR-116`) : choisir et nommer une valeur rangée plus bas dans la réponse (`current.temperature_2m`) ; la dernière valeur, avec son âge, pendant une panne ; une clé donnée par une variable d'environnement ; un proxy choisi par l'auteur.
 - Pour les valeurs partagées (`ADR-080`) : un champ qui change un nombre ou une liste partagés (seul un texte partagé se prépare, puis se confirme) ; une condition sur l'élément d'une ligne partagée, que le serveur ne vérifie pas encore ; une valeur « une fois par compte ».
 - Pour les comptes (`ADR-081` à `ADR-083`) : changer son mot de passe ; un compte créé par une clé d'accès seule ; de nouveaux codes de secours sans retirer le code à 6 chiffres ; la clé d'accès essayée sur un vrai téléphone, en HTTPS.
+- Pour le champ mot de passe (`ADR-114`) : la liste des mots de passe courants ou volés ; le bouton « Montrer » sur les pages de compte ; vérifier plus tard un mot de passe choisi (`new: true`) ; un mot de passe qui se vérifie sans `holo serve`.
 - Pour les capacités du navigateur (`ADR-093` à `ADR-096`) : la caméra ne prend pas de photo, le microphone ne donne pas de son ; pas de rappel après la fermeture de la page (il faudrait un serveur de « push ») ; pas d'import en CSV ni par glisser-déposer ; pas de copie hors-ligne d'une page qui a un compte, un formulaire ou des valeurs partagées, ni d'envoi mis en attente.
 - Pour les listes de définitions (`ADR-097`) : pas de liste de termes qui change pendant la visite (`Repeat(over:)`), ni de définition faite de plusieurs paragraphes.
 - Pour les nombres négatifs (`ADR-102`) : une glissière, une valeur partagée, l'adresse et un fichier exporté ne prennent pas encore de nombre négatif.
