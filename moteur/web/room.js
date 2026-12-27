@@ -17,7 +17,8 @@ const FURNITURE = [
 
 export async function showRoom(canvas, { engine, tier, folder = "/exemples/lecons/", signal }) {
   const modest = tier ? tier === "light" : window.__holoWithoutWebGPU || !(await navigator.gpu?.requestAdapter().catch(() => null));
-  const file = (name) => download(`${folder}${name}${modest ? ".light" : ""}.holo3d`, signal);
+  // La plante n'a qu'un fichier : ses feuilles ne se simplifient pas davantage.
+  const file = (name) => download(`${folder}${name}${modest && name !== "147-plante" ? ".light" : ""}.holo3d`, signal);
   const furniture = FURNITURE.map(([name, ...places]) => ({ bytes: file(name), places }));
   // Trois décodeurs à la fois : l'un ne fait pas attendre les autres, et l'appareil garde de quoi vivre.
   const { dress } = await import("/basis/images.js");

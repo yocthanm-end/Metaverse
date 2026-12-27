@@ -3597,6 +3597,52 @@ const tests = [
       await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
     }
   }],
+  ["une pièce meublée : huit meubles à leur place, l'ombre du soleil et celle du ciel ; un mur ne se voit que du dedans ; on s'approche sans entrer dans un meuble ; elle se repose ; WebGL 2 compris (3D)", async (p, b) => {
+    // PLAN-3D, « Après la chaise ». Les places sont celles de `web/room.js`, vues d'une fenêtre de 1000 × 700.
+    const faults = [];
+    const seen = [];
+    // La clarté autour de ces points, en moyenne sur neuf pixels.
+    const lights = async (places) => {
+      const shot = (await b.send("Page.captureScreenshot", { format: "png" })).result.data;
+      return p.value(`(async () => {
+        const image = await createImageBitmap(await (await fetch("data:image/png;base64,${shot}")).blob());
+        const pen = new OffscreenCanvas(image.width, image.height).getContext("2d"); pen.drawImage(image, 0, 0);
+        return ${JSON.stringify(places)}.map(([x, y]) => { const d = pen.getImageData(x - 1, y - 1, 3, 3).data; let sum = 0; for (let i = 0; i < 36; i++) if (i % 4 < 3) sum += d[i]; return Math.round(sum / 9); });
+      })()`);
+    };
+    const frames = () => p.value(`import("/pkg/holo_engine.js").then((m) => m.frames_drawn())`);
+    if (!phone) await b.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    try {
+      for (const query of ["solid=room", "solid=room&webgl"]) {
+        await p.open(`/mondes/big-bang.holo?${query}`, 300);
+        if (!(await p.until("window.__holoReady", 60000))) { faults.push(`${query} : elle ne vient pas ; ${await p.value(`document.getElementById("error")?.textContent ?? "aucune erreur"`)}`); continue; }
+        // La lumière du ciel se calcule en quelques images, puis plus rien ne se dessine.
+        let last = -1;
+        for (let i = 0; i < 40 && last !== (last = await frames()); i++) await pause(500);
+        const { backend, triangles, gap_mm: far } = await p.value("window.__holo");
+        if (query.includes("webgl") && backend !== "WebGL 2") faults.push(`?webgl : ${backend}`);
+        // Le mur ; le parquet au soleil, puis à l'ombre de la table ; le canapé noir ; le vase blanc.
+        const [wall, sunny, shaded, sofa, vase] = await lights([[500, 200], [350, 500], [552, 460], [600, 400], [592, 420]]);
+        if (!(wall > 500 && sunny > 180 && shaded < sunny * 0.6 && sofa < 150 && vase > 550)) faults.push(`${query} : mur ${wall}, soleil ${sunny}, ombre ${shaded}, canapé ${sofa}, vase ${vase}`);
+        // Un demi-tour : le mur du fond passe devant nous, et s'efface ; on voit toujours le parquet.
+        await p.value(`import("/pkg/holo_engine.js").then((m) => m.turn_solid(Math.PI, 0))`);
+        await pause(600);
+        const [through] = await lights([[500, 480]]);
+        if (!(through > 60 && through < 480)) faults.push(`${query}, de dos : un mur nous cache la pièce (${through})`);
+        await p.value(`import("/pkg/holo_engine.js").then((m) => m.turn_solid(-Math.PI, 0))`);
+        // S'approcher du vase, jusqu'au bout : tout près, jamais dedans.
+        for (let i = 0; i < 25; i++) await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 592, y: 420, deltaX: 0, deltaY: -300 });
+        await pause(800);
+        const near = await p.value("window.__holo");
+        if (!(near.gap_mm > 0 && near.gap_mm < 60)) faults.push(`${query}, de près : à ${near.gap_mm} mm`);
+        seen.push(`${backend} : ${triangles} triangles à ${(far / 1000).toFixed(1)} m ; parquet ${sunny} au soleil, ${shaded} à l'ombre ; de près, à ${near.gap_mm.toFixed(1)} mm`);
+      }
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : seen.join(" · ")];
+    } finally {
+      if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
+    }
+  }],
   ["un objet 3D dans une page (Model) : sa photo d'abord, puis l'objet au même endroit ; tourné et approché au doigt, à la souris et au clavier ; la page défile ; quatre objets à la fois ; sans JavaScript ou sans carte graphique, la photo (serve)", async (_, b) => {
     // ADR-123, leçon 145, servie par holo serve.
     const lesson = "145-un-objet-en-3d.holo";

@@ -6,6 +6,26 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — Une pièce meublée : plusieurs objets et leurs ombres
+
+- Contexte : Yocthan, pour la suite de la 3D. « Donc on part sur une pièce meublée et après on va voir le reste. » Aucun mot nouveau dans le langage pour l'instant : l'image d'abord, à l'adresse `/mondes/big-bang.holo?solid=room`.
+- Fait :
+  - **Plusieurs objets dans la même image**, chacun à sa place, en mètres. Le même vase posé deux fois ne se télécharge et ne s'habille qu'une fois. Chaque objet a son niveau de détail ; si la scène est trop lourde, on simplifie d'abord là où cela se voit le moins.
+  - **Une pièce** : un sol en parquet à sa taille réelle (3,4 m l'image), quatre murs qui ne se voient que du dedans, comme une maison de poupée. L'œil entre par le mur effacé, et n'entre jamais dans un meuble.
+  - **Les ombres, calculées une seule fois** puisque rien ne bouge (`ADR-049`) : celle du soleil dans une image, et la lumière du ciel, en 96 directions, dans une table (une case par sommet), en douze images. Ensuite, elles ne coûtent presque rien.
+  - Huit meubles de Poly Haven (CC0), les droits écrits dans chaque fichier : 4,4 Mo en complet, 1,4 Mo en léger, plus la chaise de la leçon 145.
+- Mesuré sur le PC (Intel UHD) : 60 images par seconde en tournant, en WebGPU (31 000 triangles, 147 Mo comptés) et en WebGL 2 au palier léger (24 000 triangles, 62 Mo) ; prête en 2 à 3 secondes. Pas encore mesuré sur le téléphone.
+- Essais : un nouvel essai Chrome dans les deux modes ; les sept essais 3D d'avant passent sans changement ; les essais Rust de la scène.
+- Captures : [en entier](images/2026-12-27-piece-meublee.jpg), [de près](images/2026-12-27-piece-meublee-pres.jpg).
+- Erreurs commises :
+  - Écran noir : `from` est un nom réservé en WGSL, erreur déjà faite sur la chaise. `tests/shaders.rs` relit maintenant tous les dessins en une seconde, au lieu de quatre minutes de construction.
+  - En WebGL 2 sous Windows, la carte graphique lâchait le dessin : la table du ciel s'écrivait par points, ce que la traduction vers Direct3D refuse. Elle s'écrit maintenant comme une image ordinaire. Je mesurais 60 images par seconde sur un écran blanc : seule la capture l'a montré. L'essai Chrome lit donc les couleurs.
+  - Un premier jet calculait le ciel en 16 directions à chaque image : l'ombre faisait des marches d'escalier sur le mur.
+  - Deux fichiers identiques pour la plante, annoncés comme une amélioration. Repéré à leur taille, corrigé.
+- Reste à faire : quand le garde change de palier, les images des meubles ne changent pas encore de taille ; et les mots du langage, à décider avec Yocthan.
+
+---
+
 ## 2026-12-27 — Le panier rempli avant d'avoir un compte le rejoint
 
 - Contexte : le trou relevé le 26. Un visiteur remplit son panier, crée un compte, et le trouve vide. Yocthan a choisi : « Le panier le suit ». Il a aussi changé l'ordre : « on va faire le paiement en dernier ».
