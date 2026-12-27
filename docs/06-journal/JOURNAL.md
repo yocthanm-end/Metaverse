@@ -17,7 +17,7 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
   - **Le mot** : `Model(source: "chaise.holo3d", label: "…")`, refusé sans description ; un `.glb` renvoie à `holo prepare`.
   - **`holo prepare` écrit aussi la photo et le fichier léger** : une seule commande, et rien de plus dans la page. La photo est calculée sans carte graphique (`src/photo.rs`), avec les formules de `solid.wgsl`.
   - **La page** (`web/model.js`) : la photo d'abord, l'objet à sa place quand il est prêt, les gestes, quatre objets à la fois. `chaise-legere.holo3d` s'appelle maintenant `chaise.light.holo3d`.
-- Mesuré, dans le nuage : 1,7 sur 255 d'écart moyen entre la photo et l'objet ; environ 1 Mo téléchargé au palier léger (le moteur 797 Ko, l'objet 152, la photo 45), sans compter le décodeur d'images ; SUITE
+- Mesuré, dans le nuage : 1,7 sur 255 d'écart moyen entre la photo et l'objet ; environ 1 Mo téléchargé au palier léger (le moteur 797 Ko, l'objet 152, la photo 45), sans compter le décodeur d'images ; 391 essais Rust et 106 essais Chrome sur 106, du premier coup.
 - Erreurs commises :
   - **L'objet trop clair en WebGL 2.** La zone de dessin y est transparente et s'ajoutait au fond de la page. La page d'essai est noire : cela ne se voyait pas depuis l'étape 3. Un fond noir sous elle, et l'essai compare maintenant à la photo.
   - **Les gestes perdus sans WebGPU.** Le moteur remplace la zone de dessin quand il se replie sur WebGL 2 ; les gestes restaient sur l'ancienne. Ils sont maintenant sur un cadre autour.
