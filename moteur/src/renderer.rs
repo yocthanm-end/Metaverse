@@ -44,9 +44,9 @@ impl Renderer {
         let mut canvas = canvas;
         let mut last_error = String::from("aucune carte graphique accessible");
         // Pour mesurer le mode de secours sur un appareil qui a WebGPU : la page pose
-        // `window.__holoSansWebGPU` (adresse en « ?webgl »), et l'on passe directement à WebGL 2.
+        // `window.__holoWithoutWebGPU` (adresse en « ?webgl »), et l'on passe directement à WebGL 2.
         let without_webgpu = web_sys::window()
-            .and_then(|window| js_sys::Reflect::get(&window, &JsValue::from_str("__holoSansWebGPU")).ok())
+            .and_then(|window| js_sys::Reflect::get(&window, &JsValue::from_str("__holoWithoutWebGPU")).ok())
             .is_some_and(|value| value.is_truthy());
         for (backends, name) in [(wgpu::Backends::BROWSER_WEBGPU, "WebGPU"), (wgpu::Backends::GL, "WebGL 2")] {
             if without_webgpu && name == "WebGPU" {
@@ -87,11 +87,12 @@ impl Renderer {
             wgpu::Backend::Gl => "WebGL 2",
             _ => "autre",
         };
-        let limits = if backend == "WebGL 2" {
-            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
-        } else {
-            wgpu::Limits::default().using_resolution(adapter.limits())
-        };
+        // Les limites ordinaires, ou celles de l'appareil s'il offre moins : une seule limite trop haute
+        // fait refuser tout le dessin, même si le moteur ne s'en sert pas. Il ne dessine que dans une
+        // surface à la fois ; WebGL 2 n'en garantit que quatre, et wgpu en demande huit.
+        let real = adapter.limits();
+        let usual = if backend == "WebGL 2" { wgpu::Limits::downlevel_webgl2_defaults() } else { wgpu::Limits::default() }.using_resolution(real.clone());
+        let limits = if usual.check_limits(&real) { usual } else { real };
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {

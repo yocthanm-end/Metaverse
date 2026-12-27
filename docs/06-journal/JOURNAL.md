@@ -6,6 +6,23 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-26 — La reprise : le PC rangé, deux textes retrouvés mis sur GitHub, le reste dans un fourre-tout
+
+- Contexte : Yocthan reprend le Metaverse aujourd'hui, sur le PC et sur son téléphone, après deux mois et demi sans activité (dernière fusion : PR 274, le 2026-10-10 ; dernière PR : 276, le 2026-10-12, toujours ouverte). Il a demandé un état des lieux, puis : « Mets tout ce qui est possible d'être mis en PR […] Et pour le reste, tu crées un dossier fourre-tout ».
+- **Dans cette PR** (branche `rangement/textes-retrouves-sur-le-pc`) :
+  - **Le texte de Codex sur ses refus** (`proposals/GPT5.6/choix-web-et-refus-2026-10-06/`, `README.md` et `COMPARAISON.md`, son tableau de 128 lignes). Il date du 2026-10-06 : Yocthan l'avait demandé pour que Claude et Gemini lisent son raisonnement. Il n'avait jamais quitté le PC : il était caché dans une copie de travail rangée sous `moteur/target/`, qu'un ménage des constructions aurait effacée. Publié tel quel, avec une note en tête : les liens vers les fichiers renommés par `ADR-060` (`etat.rs` → `state.rs`…) et le renvoi vers la réponse de Claude (`proposals/Claude/pourquoi-ces-refus-2026-10/`).
+  - **Le premier site de Yocthan**, `exemples/mon-site/mon-site.holo`, écrit pour lui le 2026-10-03 et gardé jusqu'ici hors de GitHub. `holo check` : `ok`.
+- **Dans `fourre-tout/`**, sur le PC seulement (ignoré par Git par `.git/info/exclude`, environ 1,5 Go, expliqué dans son `LISEZMOI.md`) : les exports d'issues du 8 octobre, la copie du dépôt et le zip préparés pour la revue de Codex du 3 octobre, la démonstration `TestByYou/` de Codex, les treize anciennes copies de relecture de `_voir/` (déplacées par `git worktree move`, toutes dans `main`), la copie où dormait le texte de Codex, et quatre branches locales jamais envoyées, toutes dépassées par `main` (`langage/lot5-serveur`, `sauvegarde/lot-9-avant-anglais`, `integration/lot9-corrections`, `outils/essais-telephone`), gardées dans `branches-depassees.bundle` (vérifié par `git bundle verify`) puis retirées de la liste des branches. Rien n'est effacé.
+- Pourquoi `TestByYou/` ne va pas sur GitHub : son bloc `Point(nom: Origine, graine: 1, …)` est refusé par le moteur d'aujourd'hui (« « Point » n'a pas de paramètre « nom » ; paramètres possibles : name, seed, … »), et son lanceur cherche `mesures.js` et `holo_moteur.js`, renommés depuis. On ne fusionne que ce qui marche.
+- Erreurs commises :
+  - Dans l'état des lieux, Claude avait écrit que les seize copies de `_voir/` étaient toutes dans `main`. C'est faux pour une : `_voir/DOCS` porte la branche de la PR 276, sur GitHub mais pas encore fusionnée. Vu avant de déplacer : elle reste à sa place.
+  - Claude avait d'abord rangé le texte de Codex parmi les choses à effacer : en regardant fichier par fichier, il s'est révélé n'être nulle part ailleurs.
+- Bloqué : le premier envoi de la branche a été refusé par GitHub (« You must verify your email address », erreur 403, et la PR refusée pour la même raison) : le compte `yocthanmabeka` doit faire vérifier son adresse e-mail dans ses réglages (https://github.com/settings/emails). La branche a attendu sur le PC. Le même jour, Yocthan a choisi d'avancer avec son autre compte GitHub, `yocthanm-end` (celui de Skidy, dont l'adresse est vérifiée) : le dépôt y est copié en entier, public, avec tout son historique (`main` et ses 234 commits, les 245 autres branches), sous le nom **`yocthanm-end/Metaverse`**, et cette PR y est ouverte. Les issues et les PR de l'ancien dépôt ne sont pas copiées (Git ne les porte pas). La ligne de la box coupait souvent : l'historique est parti par étapes de 10 commits.
+- Remarqué : le dépôt s'appelle encore `Oyo-Oyo` sur GitHub ; le renommage en `Metaverse_007` (`ADR-122`, PR 276) reste à faire par Yocthan. Les deux PR touchent le journal et `AGENTS.md` : la seconde fusionnée devra être remise à jour.
+- Reste : relire et fusionner la PR 276, puis renommer le dépôt ; reprendre #275, puis #246, #247 et #251 ; ensuite #184 (les mesures du téléphone, câble branché au PC) et le feu vert sur `docs/04-roadmap/PLAN-3D.md`.
+
+---
+
 ## 2026-10-10 — Les douze dernières dettes dans `main` : la suite des leçons 124 → 141, et le grand tableau du web (v38), tout essayé et validé par Yocthan
 
 - Fait (la session du nuage) :
