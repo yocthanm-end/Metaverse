@@ -6,6 +6,22 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — Le panier rempli avant d'avoir un compte le rejoint
+
+- Contexte : le trou relevé le 26. Un visiteur remplit son panier, crée un compte, et le trouve vide. Yocthan a choisi : « Le panier le suit ». Il a aussi changé l'ordre : « on va faire le paiement en dernier ».
+- Fait (`ADR-125`, qui précise `ADR-081`) :
+  - Au premier affichage comme membre, l'appareil présente au serveur ce que `keep` gardait, pour chaque page du site. Le compte le prend s'il n'a encore rien pour cette page ; l'appareil l'oublie alors. Rien à écrire dans la page.
+  - Si le compte a déjà son panier, il le garde, et l'appareil ne perd pas le sien.
+  - Le serveur relit avec méfiance : seulement ce que `keep` nomme, et un champ garde son `max`.
+  - La leçon 106 a maintenant `keep: [panier]` et un lien « Créer un compte » : on peut le voir soi-même, avec `holo serve`.
+- Choix de sécurité : une page à valeurs partagées (les places d'un concert) ne prend rien du navigateur. Une réservation inventée y rendrait une place que personne n'avait prise.
+- Essais : le parcours entier dans Chrome (deux pages, le compte créé, un autre appareil, la déconnexion, un compte qui a déjà son panier), qui échoue sans le changement ; tous les essais de comptes ; 40 essais Rust sur les comptes et le serveur.
+- Erreurs commises :
+  - J'avais écrit le nom de la balise du membre dans la page d'entrée. La copie hors-ligne cherche justement ce mot pour refuser une page privée : elle aurait refusé toutes les pages. Un essai Rust de l'`ADR-096` l'a montré.
+  - Un premier jet oubliait les touchers partis sans moteur, sur une connexion lente : le compte n'aurait reçu qu'une partie de ce que la page montrait. L'essai de la leçon 17 l'a montré.
+
+---
+
 ## 2026-12-27 — Les huit PR dans `main`, et la suite décidée
 
 - Contexte : Yocthan, après la leçon 146. « Le travail d'aujourd'hui est bien fait. Donc, tu fusionnes. » « Fusionne les 8. » Pour la suite : « tu fais d'abord ce que j'ai validé, et après, le point 3, 4 et 5, qu'on le fasse petit à petit ».

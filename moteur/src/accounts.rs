@@ -280,7 +280,7 @@ fn cleared_cookie() -> String {
 pub(crate) fn bring_visits(base: &Connection, cookie: &str, member: i64) {
     if let Some(visitor) = crate::server::visitor_of(cookie) {
         let key = format!("account:{member}");
-        let _ = base.execute("INSERT OR IGNORE INTO visits (visitor, page, state, tried, updated) SELECT ?1, page, state, tried, updated FROM visits WHERE visitor = ?2", params![key, visitor]);
+        let _ = base.execute("INSERT OR IGNORE INTO visits (visitor, page, state, tried, updated, carried) SELECT ?1, page, state, tried, updated, 1 FROM visits WHERE visitor = ?2", params![key, visitor]);
         let _ = base.execute("DELETE FROM visits WHERE visitor = ?1", params![visitor]);
     }
 }
@@ -1243,6 +1243,66 @@ mod tests {
         let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
         let reopened = Site::open(&folder, &web).unwrap();
         assert!(text(reopened.answer(&ask("GET", "/cart.holo", &phone, b""))).contains("Panier : <span data-state=\"cart\">4</span>"));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn what_the_device_kept_joins_the_account() {
+        // ADR-125 : une page avec `keep`, remplie avec JavaScript avant d'avoir un compte. Le moteur
+        // présente une fois ce que l'appareil gardait ; le serveur le relit avec méfiance.
+        let (site, folder) = site();
+        let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+        write("shop.holo", "Page(title: \"Shop\", state: State(cart: 0, tip: 0, secret: 5, tasks: [], note: \"\"), keep: [cart, tip, tasks, note], children: [ P(\"Panier : {cart}, secret {secret}\"), Input(label: \"Pourboire\", value: tip, max: 50), Input(label: \"Note\", value: note), Repeat(over: tasks, children: [ P(\"{item}\") ]), Button(name: Add, text: \"Ajouter\") ], rules: [ On(Add.tap, effect: cart.add(1)) ])");
+        write("seats.holo", "Page(title: \"Places\", state: State(booked: 0), shared: Shared(seats: 3), keep: [booked], children: [ P(\"Places : {seats}\"), If(booked, is: 1, children: [ Button(name: Cancel, text: \"Annuler\") ]) ], rules: [ On(Cancel.tap, effect: [seats.add(1), booked.set(0)]) ])");
+        let bring = |url: &str, cookie: &str, kept: &str| {
+            let mut asked = ask("POST", url, cookie, kept.as_bytes());
+            asked.content_type = "text/plain;charset=utf-8";
+            site.answer(&asked)
+        };
+        let shown = |cookie: &str| text(site.answer(&ask("GET", "/shop.holo", cookie, b"")));
+        let kept = "cart=3;tip=900;secret=1;intrus=9;note='pour%20Ada;tasks=[pain,sel]";
+
+        // Sans compte, ou depuis un autre site : rien n'entre.
+        assert_eq!(bring("/shop.holo?keep", "", kept).status, 401);
+        let phone = sign_up(&site, "Grace", "une phrase assez longue");
+        let mut elsewhere = ask("POST", "/shop.holo?keep", &phone, kept.as_bytes());
+        elsewhere.origin = "https://ailleurs.example";
+        assert_eq!(site.answer(&elsewhere).status, 403);
+        assert_eq!(bring("/nulle-part.holo?keep", &phone, kept).status, 404);
+        assert!(shown(&phone).contains("Panier : <span data-state=\"cart\">0</span>"));
+
+        // Une page à son départ ne prend pas la place d'un autre appareil.
+        assert_eq!(bring("/shop.holo?keep", &phone, "cart=0;tip=0").status, 200);
+        // Le panier rejoint le compte ; une valeur hors bornes, ou que `keep` ne nomme pas, non.
+        let brought = bring("/shop.holo?keep", &phone, kept);
+        assert_eq!((brought.status, header(&brought, "Cache-Control")), (200, "private, no-store"));
+        let state = text(brought);
+        assert!(state.contains("cart=3;") && state.contains("secret=5") && !state.contains("intrus") && state.contains("tip=50;") && state.contains("note='pour%20Ada"), "{state}");
+        // Sur un autre appareil du même compte, sans rien d'autre à faire.
+        let computer = session(&sign_in(&site, "", "grace", "une+phrase+assez+longue"));
+        let page = shown(&computer);
+        assert!(page.contains("Panier : <span data-state=\"cart\">3</span>") && page.contains("pain") && page.contains("sel"), "{page}");
+        // Une seule fois : un compte qui a déjà quelque chose pour cette page le garde.
+        assert_eq!(bring("/shop.holo?keep", &computer, "cart=40").status, 204);
+        assert!(shown(&phone).contains("Panier : <span data-state=\"cart\">3</span>"));
+
+        // Un toucher parti sans moteur (sous le cookie), d'autres avec : le compte reçoit les deux, comme
+        // la page les montrait. Dès que le membre a touché la page, plus rien ne passe par-dessus.
+        let slow = site.answer(&ask("POST", "/shop.holo", "", b"signal=Add.tap"));
+        let visitor = slow.headers.iter().find(|(name, _)| name == "Set-Cookie").map(|(_, value)| value.split(';').next().unwrap().to_string()).unwrap();
+        let ada = session(&site.answer(&ask("POST", "/account/signup", &visitor, b"name=Ada&password=une+phrase+assez+longue&again=une+phrase+assez+longue")));
+        assert!(shown(&ada).contains("Panier : <span data-state=\"cart\">1</span>"));
+        assert_eq!(bring("/shop.holo?keep", &ada, "cart=4").status, 200);
+        site.answer(&ask("POST", "/shop.holo", &ada, b"signal=Add.tap"));
+        assert_eq!(bring("/shop.holo?keep", &ada, "cart=9").status, 204);
+        assert!(shown(&ada).contains("Panier : <span data-state=\"cart\">5</span>"));
+
+        // Une page qui partage des valeurs ne croit que des gestes : une réservation inventée n'entre
+        // pas dans le compte, et ne rend pas une place que personne n'avait prise.
+        assert_eq!(bring("/seats.holo?keep", &phone, "booked=1").status, 204);
+        site.answer(&ask("POST", "/seats.holo", &phone, b"signal=Cancel.tap"));
+        let seats = text(site.answer(&ask("GET", "/seats.holo", &phone, b"")));
+        assert!(seats.contains("Places : <span data-state=\"seats\">3</span>"), "{seats}");
         let _ = std::fs::remove_dir_all(folder);
     }
 
