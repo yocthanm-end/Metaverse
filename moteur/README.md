@@ -163,7 +163,8 @@ Samsung Galaxy Z Flip 5 (SM-F731N), Android 17, Chrome 159, le 2026-12-27, commi
   | À 0,8 mm, des points de 0,02 mm | 59,7 | 19,1 ms | 11 866 ; 2 048 | 61 Mo |
   | Pincer dans le vide, trois fois, de loin jusqu'au bois | 59,5 à 59,7 | 30,1 ms | | |
 
-  Batterie de 38,2 à 38,6 °C, sur le câble. Pas refaits avec ces ajouts : WebGL 2, le palier `high` fixé, et les quinze minutes débranché.
+  Batterie de 38,2 à 38,6 °C, sur le câble. Pas refait avec ces ajouts : WebGL 2.
+- **Quinze minutes débranché, avec ces ajouts** (même script) : chaque minute, la chaise entière 26 secondes, puis tout contre le bois 30 secondes, là où il devient des points de 0,02 mm. 59,7 images par seconde chaque minute ; **trois images en retard en tout**, la plus lente en 50,3 ms ; palier `high` d'un bout à l'autre (densité 2, images de 2 048 points, 84 Mo comptés). Batterie de 100 à 98 %, un chiffre flatteur : une batterie pleine reste affichée à 100 % plusieurs minutes. Chaleur de la batterie : de 39,6 à 41,0 °C, sans monter dans les quatre dernières minutes ; ce matin, sans les ajouts, 38,5 à 39,3 °C.
 - Pas mesuré : le Flip 3 ; un téléphone modeste ; un iPhone. Ce téléphone n'a jamais ralenti : **la descente de qualité reste à voir sur un vrai appareil**.
 
 Ce que ces mesures ne disent pas : la consommation de batterie, l'échauffement dans la durée, le comportement sans WebGPU (WebGL 2), et celui d'un téléphone plus modeste. Une seule série a été faite.

@@ -3727,7 +3727,10 @@ const tests = [
       served.stop();
     }
   }],
-  ["un objet 3D en grand (Model) : un toucher, un clic ou Entrée l'ouvre sur tout l'écran ; il tourne dans tous les sens sans se bloquer et on approche tout près ; ✕ et Échap le remettent dans la page, en entier (serve)", async (_, b) => {
+  ["un objet 3D en grand (Model) : un toucher, un clic ou Entrée l'ouvre sur tout l'écran ; il tourne dans tous les sens sans se bloquer et on approche tout près ; ✕ et Échap le remettent dans la page, en entier (serve)", async (_, browser) => {
+    // Un onglet neuf : après un pincement puis un changement de site, Chrome garde les doigts simulés pour
+    // lui (une page nue fait pareil), et un geste de côté devient « page précédente ».
+    const b = await browser.tab();
     // ADR-123, leçon 145, servie par holo serve.
     const lesson = "145-un-objet-en-3d.holo";
     const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.fine.holo3d", "145-chaise.jpg"]);
@@ -3797,7 +3800,7 @@ const tests = [
       if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer grossit la page");
       if (!(await q.value(`Boolean(${big})`))) {
         const now = await q.value(`JSON.stringify({ page: location.pathname, montré: "shown" in (document.querySelector(".holo-Model")?.dataset ?? {}), perdue: window.__lost ?? 0, moteur: window.__holo })`);
-        throw new Error(`la vue en grand s'est fermée toute seule : ${now} ; ${[...faults, ...b.errors].join(" ; ")}`);
+        throw new Error(`la vue en grand n'est plus là : ${now} ; ${[...faults, ...b.errors].join(" ; ")}`);
       }
       const axe = await q.value(`${readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8")}\n;window.axe.run(document.querySelector("dialog.holo-model-big"), { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id).join())`);
       if (axe) faults.push(`axe : ${axe}`);
@@ -3835,6 +3838,7 @@ const tests = [
       await b.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
       await b.send("Emulation.clearDeviceMetricsOverride");
       served.stop();
+      await b.close();
     }
   }],
   ["dans la matière (Model) : de tout près, la surface devient des points qui se divisent, un panneau le dit ; en tournant, l'œil ne traverse jamais l'objet ; les images fines n'arrivent que de près (serve)", async (_, b) => {

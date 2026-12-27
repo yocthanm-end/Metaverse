@@ -22,12 +22,16 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
   - **Un panneau** dit « Dans la matière », avec la taille d'un point ; le lecteur d'écran l'annonce une fois.
 - Vérifié sur le PC : les tests Rust ; les six essais Chrome de la 3D, dont un nouveau.
 - **Mesuré sur le Flip 5**, avec l'accord de Yocthan (« Oui, prends la main sur mon téléphone et mesure ») : 59,7 images par seconde, de la chaise entière jusqu'à 0,8 mm du bois, bords lisses et points compris ; 61 Mo comptés ; pas de chauffe (38,2 puis 38,6 °C). Le tableau est dans `moteur/README.md`.
+- **Quinze minutes débranché, refaites** à la demande de Yocthan, la moitié du temps tout contre le bois : 59,7 images par seconde, trois images en retard en tout, palier `high` tout du long. La batterie monte à 41 °C, puis n'augmente plus : environ 1,5 °C de plus que ce matin.
 - Trouvé en mesurant : **l'approche s'arrêtait parfois en chemin**, surtout quand on pinçait dans le vide. Passer à moins de quatre centimètres d'une autre partie de la chaise ramenait l'œil en arrière à chaque pas. Un test Rust rejoue maintenant 120 approches au hasard : toutes arrivent au bois (avant, 32 sur 200 s'arrêtaient).
 - Erreurs commises :
   - **Écran noir en WebGPU** : un nom de variable (`from`) est réservé dans la langue des programmes de dessin. Nos tests l'acceptaient, Chrome le refusait. Un test Rust le vérifie maintenant.
   - **J'ai accusé la carte graphique à tort.** Le premier affichage prenait vingt secondes : je l'ai mis sur le compte d'une boucle du dessin, et je l'ai réécrite pour rien. C'était mon serveur d'essai, qui compressait le moteur à fond au premier chargement (dix-sept secondes). Il met une demi-seconde maintenant. Mesurer d'abord où passe le temps.
   - Ma première mesure sur le téléphone n'allait pas au bout : mon geste simulé tournait la chaise, puis pinçait à côté. C'est ce qui a montré le défaut ci-dessus.
-  - Un essai qui rate recopiait tout le programme envoyé à la page au lieu de dire l'erreur. Corrigé : sur GitHub, l'essai « en grand » rate parce que la vue s'y est fermée ; le message dira pourquoi. L'essai des paliers, lui, manquait de temps sans carte graphique : petite fenêtre, et deux minutes au lieu d'une.
+  - Un essai qui rate recopiait tout le programme envoyé à la page au lieu de dire l'erreur. Corrigé.
+  - **L'essai « en grand » ratait sur GitHub, et ici aussi** quand il suivait l'essai précédent ; je ne l'avais lancé que seul. Après un pincement suivi d'un changement de site, Chrome garde pour lui les doigts simulés, et un geste de côté devient « page précédente ». Une page nue, sans notre code, fait pareil : c'est l'outil d'essai, pas `Model`. L'essai a maintenant son propre onglet. Leçon : lancer aussi les essais à la suite, comme GitHub.
+  - J'ai lancé un essai d'une minute sur le téléphone sans prévenir : Yocthan a débranché le câble pendant ce temps, et a dû le rebrancher.
+  - L'essai des paliers, lui, manquait de temps sans carte graphique : petite fenêtre, et deux minutes au lieu d'une.
 
 ---
 
