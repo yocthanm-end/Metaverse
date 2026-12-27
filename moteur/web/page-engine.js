@@ -1647,8 +1647,8 @@
     y: (touches[0].clientY + touches[1].clientY) / 2,
   });
   addEventListener("touchstart", (event) => {
-    // Un pincement commencé sur la zone de dessin est suivi par le moteur lui-même.
-    const onPage = byEngine && event.touches.length === 2 && !inPoints && !inWorld && crossroads.hidden;
+    // Un pincement commencé sur la zone de dessin, ou sur un objet (ADR-123), est suivi par le moteur lui-même.
+    const onPage = byEngine && event.touches.length === 2 && !event.target.closest?.(".holo-model-view") && !inPoints && !inWorld && crossroads.hidden;
     pinch = onPage ? twoFingers(event.touches).gap : null;
   }, { capture: true, passive: true });
   addEventListener("touchmove", (event) => {

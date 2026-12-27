@@ -9,22 +9,147 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlCanvasElement, PointerEvent, WheelEvent};
 
+use crate::detail::{self, Guard, Shape};
 use crate::mosaic::Mosaic;
 use crate::navigation::Navigation;
-use crate::renderer::Renderer;
+use crate::renderer::{Inside, Look, Renderer};
+use crate::solid::{Paint, Sides, Surface, Vec3};
 
 /// Au-delà, les pixels coûtent cher sur un téléphone pour un gain invisible.
 const DENSITY_MAX: f64 = 2.0;
+
+/// Un objet plein : la caméra qui tourne autour de lui, et ce qu'on en montre.
+struct View {
+    camera: crate::solid::Camera,
+    /// Sa forme, pour s'approcher de ce qui est sous les doigts.
+    surface: Surface,
+    /// Le geste a commencé sur l'objet vu tête en bas : il tourne dans l'autre sens, jusqu'à la fin du geste.
+    turned_over: bool,
+    /// On revient à l'objet entier (`rest_solid`).
+    going_home: bool,
+    shapes: Vec<Shape>,
+    level: usize,
+    /// Le niveau qui s'en va, et où en est le passage, de 0 à 1.
+    leaving: Option<(usize, f32)>,
+    /// Le niveau imposé, pour un essai.
+    fixed: Option<usize>,
+    guard: Guard,
+    /// Faux quand l'adresse impose un réglage : le garde ne règle plus rien.
+    free: bool,
+    /// Les niveaux de l'objet qui attend ses images pour prendre la place de celui-ci.
+    next: Option<(Vec<Shape>, Surface)>,
+    images: Option<Pictures>,
+    /// Le côté des images du fichier plus net, s'il y en a un et que la page ne l'a pas encore.
+    fine: Option<u32>,
+    /// On est assez près pour qu'il se voie.
+    close: bool,
+    /// Où est l'œil par rapport à la matière.
+    place: Place,
+    /// La matière traversée : sa couleur, et sa place sur les images, à l'endroit où l'on est entré.
+    skin: Option<(Vec3, Paint)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Away,
+    /// Assez près pour la voir en points : ce que mesure un point, en mètres.
+    Close(f32),
+    /// Dedans : à combien de mètres on en sort, tout droit.
+    Inside(f32),
+    /// Ressorti de l'autre côté : elle est dans notre dos.
+    Beyond,
+}
+
+/// Dans la matière, ce qui sépare deux points, en rayons de l'objet.
+const APART: f32 = 0.0013;
+
+/// Les images de l'objet, telles que le décodeur doit les rendre : leur format, leur côté dans le
+/// fichier, leur nombre par sorte, et combien des plus grandes tailles on laisse de côté.
+#[derive(Clone, Copy)]
+struct Pictures {
+    format: &'static str,
+    side: u32,
+    counts: [u32; 3],
+    skip: u32,
+}
+
+/// D'un niveau de détail au suivant, en secondes.
+const PASSAGE: f32 = 0.25;
+/// Revenir à l'objet entier : les deux tiers du chemin en ce temps, en secondes.
+const HOMEWARD: f32 = 0.08;
+/// Un point des images couvre autant de pixels de l'écran : des images plus fines se verraient.
+const BLURRED: f32 = 1.5;
+
+impl View {
+    /// Le niveau à montrer d'ici.
+    fn wanted(&self, aspect: f32, height: f32, now: Option<usize>) -> usize {
+        self.fixed.unwrap_or_else(|| detail::level(&self.shapes, self.camera.metre(aspect) * height / 2.0, self.guard.settings().triangles, now))
+    }
+    /// Change de niveau s'il le faut, et fait avancer le passage en cours.
+    fn advance(&mut self, dt: f32, aspect: f32, height: f32) {
+        if self.going_home {
+            self.going_home = !self.camera.go_home(1.0 - (-dt / HOMEWARD).exp(), &self.surface);
+        }
+        if let Some((from, progress)) = self.leaving {
+            self.leaving = Some((from, progress + dt / PASSAGE)).filter(|(_, progress)| *progress < 1.0);
+        } else {
+            let wanted = self.wanted(aspect, height, Some(self.level));
+            if wanted != self.level {
+                self.leaving = Some((std::mem::replace(&mut self.level, wanted), 0.0));
+            }
+        }
+    }
+    /// L'objet qui attendait est posé : on passe de l'un à l'autre en douceur.
+    fn exchange(&mut self, aspect: f32, height: f32) {
+        if let Some((shapes, surface)) = self.next.take() {
+            (self.shapes, self.surface) = (shapes, surface);
+            self.leaving = Some((self.level, 0.0));
+            self.harden();
+            self.level = self.wanted(aspect, height, None);
+        }
+    }
+    /// Ce que l'œil ne traverse pas : le niveau le plus fin que l'appareil dessine de tout près.
+    fn harden(&mut self) {
+        let finest = self.fixed.unwrap_or_else(|| detail::level(&self.shapes, 1e9, self.guard.settings().triangles, None));
+        self.surface.use_level(finest);
+        self.camera.clear(&self.surface);
+    }
+    /// Ce qu'on voit au milieu de l'écran : la matière en points, ou une image qu'il faudrait plus fine.
+    /// `half` : la demi-hauteur de l'écran, en pixels de la page ; `density` : les pixels de l'écran par
+    /// pixel de la page. Vrai si l'un des deux vient de changer.
+    fn look_closer(&mut self, aspect: f32, half: f32, density: f32) -> [bool; 2] {
+        let ahead = self.images.zip(self.camera.ahead(&self.surface)).map(|(images, (depth, side))| (side / (images.side >> images.skip) as f32, crate::solid::Camera::metre_at(depth, aspect) * half));
+        let place = if let Some(metres) = self.camera.way_out(&self.surface) {
+            // Deux chiffres suffisent à la page : elle n'est pas rappelée pour rien.
+            let step = 10f32.powf(metres.max(1e-6).log10().floor() - 1.0);
+            Place::Inside((metres / step).ceil() * step)
+        } else if self.camera.beyond(aspect, &self.surface) {
+            Place::Beyond
+        } else {
+            ahead.and_then(|(texel, pixels)| detail::grain(texel, pixels)).map_or(Place::Away, Place::Close)
+        };
+        let inside = matches!(place, Place::Inside(_));
+        self.skin = if inside { self.skin.or_else(|| self.surface.skin(self.camera.eye())) } else { None };
+        let moved = std::mem::replace(&mut self.place, place) != place;
+        let finer = self.fine.is_some_and(|side| side <= self.guard.settings().images);
+        let close = !self.close && finer && ahead.is_some_and(|(texel, pixels)| texel * pixels * density >= BLURRED);
+        self.close |= close;
+        [moved, close]
+    }
+    /// Combien des plus grandes tailles des images laisser de côté, à ce palier.
+    fn skip(&self, side: u32) -> u32 {
+        side.ilog2().saturating_sub(self.guard.settings().images.ilog2())
+    }
+}
 
 struct State {
     nav: Navigation,
     /// Quand elle est là, c'est elle qu'on affiche et qu'on manipule, à la place du monde.
     mosaic: Option<Mosaic>,
-    /// Un objet plein d'essai (PLAN-3D, étape 3) : la caméra qui tourne autour de lui.
-    solid: Option<crate::solid::Camera>,
+    solid: Option<View>,
     /// La vue de la mosaïque ou de l'objet à la dernière image, et depuis combien d'images elle n'a pas
     /// bougé : une vue immobile n'est pas redessinée.
-    last_view: Option<[f64; 7]>,
+    last_view: Option<[f64; 9]>,
     still_ones: u8,
     renderer: Renderer,
     canvas: HtmlCanvasElement,
@@ -36,6 +161,7 @@ struct State {
     images: u32,
     worst_ms: f64,
     last_report: f64,
+    last_fps: f64,
     nb_points: usize,
 }
 
@@ -51,10 +177,151 @@ pub async fn start_engine(canvas: HtmlCanvasElement, source: &str, zoom_initial:
 /// Un objet plein d'essai, à la place du monde (PLAN-3D, étape 3) : `cube`, `sphere` ou `both`.
 /// Ouvert par l'adresse `?solid=cube` ; aucun mot du langage n'en dépend.
 #[wasm_bindgen]
-pub async fn start_solid(canvas: HtmlCanvasElement, shape: &str) -> Result<(), JsValue> {
+pub async fn start_solid(canvas: HtmlCanvasElement, shape: &str, tier: Option<String>) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
-    let mesh = crate::solid::trial(shape).ok_or_else(|| JsValue::from_str("forme d'essai inconnue : cube, sphere ou both"))?;
-    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(mesh)).await
+    let mesh = crate::solid::trial(shape).ok_or_else(|| JsValue::from_str("forme d'essai inconnue : cube, sphere, both, materials ou chair"))?;
+    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(Solid { shapes: vec![Shape { triangles: mesh.triangles(), error: 0.0 }], mesh, tier, level: None, free: true, through: Sides::default() })).await
+}
+
+/// Ce qu'il faut pour poser un objet plein : sa surface, ses niveaux, et ce que l'adresse impose.
+struct Solid {
+    mesh: crate::solid::Mesh,
+    shapes: Vec<Shape>,
+    tier: Option<String>,
+    level: Option<usize>,
+    free: bool,
+    through: Sides,
+}
+
+/// Un objet préparé, lu dans un fichier `.holo3d` (PLAN-3D, étape 5). Le fichier est vérifié en entier
+/// avant d'arriver à la carte graphique. `tier`, `level` et `format` imposent le palier, le niveau de
+/// détail et le format des images ; sinon, le moteur les choisit, et les change selon l'appareil.
+///
+/// L'objet se voit tout de suite, dans sa couleur unie. Rend, s'il a des images, ce qu'il faut au
+/// décodeur (`web/basis/images.js`), qui les rendra à `place_images`. `through` : les côtés par où l'on
+/// peut traverser sa matière (ADR-124).
+#[wasm_bindgen]
+pub async fn start_model(canvas: HtmlCanvasElement, bytes: &[u8], tier: Option<String>, level: Option<usize>, format: Option<String>, through: Option<String>) -> Result<JsValue, JsValue> {
+    console_error_panic_hook::set_once();
+    let model = crate::holo3d::Model::read(bytes).map_err(|e| JsValue::from_str(&e))?;
+    let (mesh, shapes) = model.shapes();
+    if let Some(level) = level.filter(|level| *level >= shapes.len()) {
+        return Err(JsValue::from_str(&format!("pas de niveau {level} : cet objet en a {}, à partir de 0", shapes.len())));
+    }
+    // Le reste du fichier ne reste pas en mémoire à côté de l'objet.
+    let (images, fine) = (model.images, model.fine);
+    let free = tier.is_none() && level.is_none() && format.is_none();
+    let through = Sides::read(through.as_deref().unwrap_or_default()).ok_or_else(|| JsValue::from_str("côté inconnu : all, ou top, bottom, left, right, front, back"))?;
+    let tier = tier.or_else(|| (!free).then(|| "high".into()));
+    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(Solid { mesh, shapes, tier, level, free, through })).await?;
+    with_view(|view, renderer, _| expect_images(view, renderer, images, fine, format))
+}
+
+/// Le même objet, plus riche ou plus léger, pour un appareil qui a changé de palier : il prendra la
+/// place de l'autre quand ses images seront prêtes. Rend ce qu'il faut au décodeur.
+#[wasm_bindgen]
+pub fn place_model(bytes: &[u8]) -> Result<JsValue, JsValue> {
+    let model = crate::holo3d::Model::read(bytes).map_err(|e| JsValue::from_str(&e))?;
+    let (mesh, shapes) = model.shapes();
+    let wanted = with_view(|view, renderer, height| {
+        renderer.place_solid(&mesh, &shapes, view.camera.through.any());
+        let surface = surface_of(&mesh, &shapes);
+        view.next = Some((shapes, surface));
+        let wanted = expect_images(view, renderer, model.images, model.fine, None)?;
+        if wanted.is_null() {
+            renderer.place_next();
+            view.exchange(renderer.aspect(), height);
+        }
+        Ok(wanted)
+    })?;
+    wake()?;
+    Ok(wanted)
+}
+
+fn surface_of(mesh: &crate::solid::Mesh, shapes: &[Shape]) -> Surface {
+    Surface::of(mesh, &shapes.iter().map(|shape| shape.triangles).collect::<Vec<_>>())
+}
+
+/// Note les images que l'objet attend, et prépare ce qu'il faut au décodeur ; rien s'il n'en a pas.
+/// `fine` : le côté des images du fichier plus net, s'il y en a un à côté de celui-ci.
+fn expect_images(view: &mut View, renderer: &Renderer, images: Option<crate::holo3d::Images>, fine: Option<u32>, format: Option<String>) -> Result<JsValue, JsValue> {
+    (view.fine, view.close) = (fine, false);
+    let Some(images) = images else {
+        view.images = None;
+        return Ok(JsValue::NULL);
+    };
+    let format = renderer.image_format(format.as_deref());
+    let skip = view.skip(images.side);
+    view.images = Some(Pictures { format, side: images.side, counts: [0, 1, 2].map(|kind| images.files[kind].len() as u32), skip });
+    let wanted = js_sys::Object::new();
+    let set = |key: &str, value: JsValue| js_sys::Reflect::set(&wanted, &JsValue::from_str(key), &value);
+    set("format", JsValue::from_str(format))?;
+    set("side", JsValue::from(images.side))?;
+    set("skip", JsValue::from(skip))?;
+    let kinds = images.files.iter().map(|files| files.iter().map(|file| js_sys::Uint8Array::from(&file[..])).collect::<js_sys::Array>()).collect::<js_sys::Array>();
+    set("kinds", kinds.into())?;
+    Ok(wanted.into())
+}
+
+/// Les images que l'objet attend de nouveau, après un changement de palier : combien des plus grandes
+/// tailles laisser de côté. Rien si celles qu'il porte conviennent.
+#[wasm_bindgen]
+pub fn await_images() -> Result<Option<u32>, JsValue> {
+    with_view(|view, _, _| {
+        let waiting = view.next.is_some();
+        let side = view.images.map(|images| images.side);
+        let skip = side.map(|side| view.skip(side));
+        Ok(view.images.as_mut().zip(skip).filter(|(images, skip)| waiting || images.skip != *skip).map(|(images, skip)| {
+            images.skip = skip;
+            skip
+        }))
+    })
+}
+
+/// Les images de l'objet, décodées pour cette carte graphique : couleur, relief, surface. Rend ce
+/// qu'elles pèsent dans sa mémoire, en octets.
+#[wasm_bindgen]
+pub fn place_images(color: &[u8], relief: &[u8], surface: &[u8]) -> Result<f64, JsValue> {
+    let weight = with_state(|state| {
+        let height = state.canvas.height() as f32;
+        let view = state.solid.as_mut().ok_or_else(|| JsValue::from_str("pas d'objet à couvrir"))?;
+        let Pictures { format, side, counts, skip } = view.images.ok_or_else(|| JsValue::from_str("aucune image n'est attendue"))?;
+        state.renderer.place_images(format, side >> skip, [(counts[0], color), (counts[1], relief), (counts[2], surface)]).map_err(|e| JsValue::from_str(&e))?;
+        view.exchange(state.renderer.aspect(), height);
+        // L'objet immobile se redessine, avec ses images.
+        state.last_view = None;
+        Ok((color.len() + relief.len() + surface.len()) as f64)
+    })?;
+    wake()?;
+    Ok(weight)
+}
+
+/// Appelle `listener` avec les réglages (`tier`, `density`, `images`, `triangles`) quand le garde des
+/// paliers en change un, et avec `close` quand on est assez près pour voir des images plus fines : la
+/// page prépare alors ce qui manque à l'objet.
+#[wasm_bindgen]
+pub fn on_settings(listener: js_sys::Function) {
+    SETTINGS.with(|s| *s.borrow_mut() = Some(listener));
+}
+
+/// Appelle `listener` quand l'œil change de place par rapport à la matière, avec un mot et des mètres :
+/// `close`, assez près pour la voir en points, et ce que mesure un point ; `inside`, dedans, et à combien on
+/// en sort ; `beyond`, ressorti de l'autre côté ; rien quand il s'en est éloigné.
+#[wasm_bindgen]
+pub fn on_matter(listener: js_sys::Function) {
+    MATTER.with(|m| *m.borrow_mut() = Some(listener));
+}
+
+fn with_state<T>(f: impl FnOnce(&mut State) -> Result<T, JsValue>) -> Result<T, JsValue> {
+    STATE.with(|e| f(&mut e.borrow().as_ref().ok_or_else(|| JsValue::from_str("le moteur n'est pas encore démarré"))?.borrow_mut()))
+}
+
+/// L'objet affiché, avec la carte graphique et la hauteur de la zone de dessin, en pixels.
+fn with_view<T>(f: impl FnOnce(&mut View, &mut Renderer, f32) -> Result<T, JsValue>) -> Result<T, JsValue> {
+    with_state(|state| {
+        let height = state.canvas.height() as f32;
+        f(state.solid.as_mut().ok_or_else(|| JsValue::from_str("pas d'objet plein sur cette page"))?, &mut state.renderer, height)
+    })
 }
 
 /// Le monde n'est pas affiché sous une mosaïque ou un objet plein ; il lui faut pourtant un point.
@@ -183,14 +450,28 @@ fn view_size(canvas: &HtmlCanvasElement) -> (f64, f64) {
     (f64::from(canvas.client_width()).max(1.0), f64::from(canvas.client_height()).max(1.0))
 }
 
-async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosaic>, solid: Option<crate::solid::Mesh>) -> Result<(), JsValue> {
-    adjust_size(&canvas);
+/// Un endroit de l'écran, tel que la caméra le voit : de -1 à 1, x à droite, y en haut ; et la forme de
+/// la zone de dessin.
+fn seen_at(canvas: &HtmlCanvasElement, x: f32, y: f32) -> ([f32; 2], f32) {
+    let zone = canvas.get_bounding_client_rect();
+    let (width, height) = (zone.width().max(1.0) as f32, zone.height().max(1.0) as f32);
+    ([(x - zone.left() as f32) / width * 2.0 - 1.0, 1.0 - (y - zone.top() as f32) / height * 2.0], width / height)
+}
+
+async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosaic>, solid: Option<Solid>) -> Result<(), JsValue> {
+    adjust_size(&canvas, DENSITY_MAX);
     let (mut renderer, canvas) = Renderer::new_one(canvas).await?;
-    let solid = solid.map(|mesh| {
-        renderer.place_solid(&mesh);
+    let solid = solid.map(|Solid { mesh, shapes, tier, level, free, through }| {
+        // Le palier de départ dépend de ce que l'appareil sait faire, jamais de son nom (ADR-049, § 5).
+        let tier = tier.unwrap_or_else(|| if renderer.backend == "WebGPU" { "normal" } else { "light" }.into());
+        let guard = Guard::new(&tier).ok_or_else(|| JsValue::from_str("palier inconnu : high, normal ou light"))?;
+        renderer.place_solid(&mesh, &shapes, through.any());
         let (center, radius) = mesh.sphere();
-        crate::solid::Camera::around(center, radius)
-    });
+        let mut view = View { camera: crate::solid::Camera { through, ..crate::solid::Camera::around(center, radius) }, surface: surface_of(&mesh, &shapes), turned_over: false, going_home: false, shapes, level: 0, leaving: None, fixed: level, guard, free, next: None, images: None, fine: None, close: false, place: Place::Away, skin: None };
+        view.harden();
+        view.level = view.wanted(renderer.aspect(), canvas.height() as f32, None);
+        Ok::<View, JsValue>(view)
+    }).transpose()?;
     let state = Rc::new(RefCell::new(State {
         nav,
         mosaic,
@@ -206,6 +487,7 @@ async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosai
         images: 0,
         worst_ms: 0.0,
         last_report: 0.0,
+        last_fps: 0.0,
         nb_points: 0,
     }));
     wire(&canvas, &state)?;
@@ -247,8 +529,8 @@ pub fn surface() -> Vec<f32> {
 }
 
 
-fn adjust_size(canvas: &HtmlCanvasElement) -> bool {
-    let density = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0).min(DENSITY_MAX);
+fn adjust_size(canvas: &HtmlCanvasElement, most: f64) -> bool {
+    let density = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0).min(most);
     let width = (f64::from(canvas.client_width()) * density).round().max(1.0) as u32;
     let height = (f64::from(canvas.client_height()) * density).round().max(1.0) as u32;
     if canvas.width() != width || canvas.height() != height {
@@ -263,7 +545,7 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
     let listen = |name: &str, f: Box<dyn FnMut(PointerEvent)>| -> Result<(), JsValue> {
         let c = Closure::wrap(f);
         canvas.add_event_listener_with_callback(name, c.as_ref().unchecked_ref())?;
-        c.forget();
+        keep(c);
         Ok(())
     };
 
@@ -274,6 +556,13 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
             ev.prevent_default();
             let mut state = e.borrow_mut();
             let pos = (ev.client_x() as f32, ev.client_y() as f32);
+            let first = state.pointers.is_empty();
+            if let Some(view) = state.solid.as_mut() {
+                view.going_home = false;
+                if first {
+                    view.turned_over = view.camera.upside_down();
+                }
+            }
             state.pointers.insert(ev.pointer_id(), pos);
             state.starts.insert(ev.pointer_id(), pos);
         }),
@@ -298,8 +587,10 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
                 let d_after = ((new_one.0 - other.0).powi(2) + (new_one.1 - other.1).powi(2)).sqrt().max(1.0);
                 let (view_w, view_h) = view_size(&state.canvas);
                 let state = &mut *state;
-                if let Some(camera) = state.solid.as_mut() {
-                    camera.approach(d_after / d_before);
+                if let Some(View { camera, surface, .. }) = state.solid.as_mut() {
+                    // Ce qui est entre les deux doigts y reste.
+                    let (at, aspect) = seen_at(&state.canvas, (new_one.0 + other.0) / 2.0, (new_one.1 + other.1) / 2.0);
+                    camera.approach(d_after / d_before, at, aspect, surface);
                 } else { match state.mosaic.as_mut() {
                     // Le milieu des deux doigts reste sur le même point de l'image.
                     Some(m) => m.zoom_in(f64::from(d_after / d_before), f64::from(new_one.0 + other.0) / 2.0, f64::from(new_one.1 + other.1) / 2.0, view_w, view_h),
@@ -307,10 +598,11 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
                 } }
             } else {
                 let state = &mut *state;
-                if let Some(camera) = state.solid.as_mut() {
+                if let Some(View { camera, turned_over, surface, .. }) = state.solid.as_mut() {
                     // L'objet suit le doigt : la hauteur de l'écran lui fait faire un demi-tour.
                     let half_turn = std::f32::consts::PI / height;
-                    camera.turn(-(new_one.0 - old.0) * half_turn, (new_one.1 - old.1) * half_turn);
+                    let across = (new_one.0 - old.0) * half_turn;
+                    camera.turn(if *turned_over { across } else { -across }, (new_one.1 - old.1) * half_turn, surface);
                 } else { match state.mosaic.as_mut() {
                     // Glisser avec le bouton droit, avec Maj, ou en mode « tourner » : la page
                     // tourne, on la voit de biais. Sinon, glisser la déplace.
@@ -362,8 +654,12 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
         let mut state = e.borrow_mut();
         let (view_w, view_h) = view_size(&state.canvas);
         let state = &mut *state;
-        if let Some(camera) = state.solid.as_mut() {
-            camera.approach(2f32.powf(-(ev.delta_y() as f32) * 0.0018));
+        if let Some(View { camera, surface, going_home, .. }) = state.solid.as_mut() {
+            // Un pincement sur un pavé tactile arrive avec Ctrl, par petits pas : on les grossit.
+            let step = if ev.ctrl_key() && ev.delta_y().abs() < 50.0 { ev.delta_y() * 6.0 } else { ev.delta_y() };
+            let (at, aspect) = seen_at(&state.canvas, ev.client_x() as f32, ev.client_y() as f32);
+            *going_home = false;
+            camera.approach(2f32.powf(-(step as f32) * 0.0018), at, aspect, surface);
             return;
         }
         match state.mosaic.as_mut() {
@@ -381,7 +677,7 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
     let options = web_sys::AddEventListenerOptions::new();
     options.set_passive(false);
     canvas.add_event_listener_with_callback_and_add_event_listener_options("wheel", wheel.as_ref().unchecked_ref(), &options)?;
-    wheel.forget();
+    keep(wheel);
 
     // Tout geste sur la zone de dessin relance la boucle si elle s'était arrêtée.
     for name in ["pointerdown", "pointermove", "pointerup", "wheel"] {
@@ -392,14 +688,24 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
             }
         });
         canvas.add_event_listener_with_callback(name, wakeup.as_ref().unchecked_ref())?;
-        wakeup.forget();
+        keep(wakeup);
     }
     Ok(())
 }
 
+/// Garde un écouteur tant que la zone de dessin sert (`stop`).
+fn keep<T: ?Sized + 'static>(listener: Closure<T>) {
+    LISTENERS.with(|l| l.borrow_mut().push(Box::new(listener)));
+}
+
 thread_local! {
+    static LISTENERS: RefCell<Vec<Box<dyn std::any::Any>>> = const { RefCell::new(Vec::new()) };
     /// La boucle d'affichage, gardée ici pour pouvoir la relancer après une pause.
     static LOOP: RefCell<Option<Closure<dyn FnMut(f64)>>> = const { RefCell::new(None) };
+    /// La page, prévenue quand le garde des paliers change un réglage.
+    static SETTINGS: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
+    /// La page, prévenue quand on entre dans la matière et quand on en sort.
+    static MATTER: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
     static PAUSED: Cell<bool> = const { Cell::new(false) };
     /// Vrai quand la boucle s'est arrêtée d'elle-même parce que rien ne bougeait.
     static AT_REST: Cell<bool> = const { Cell::new(false) };
@@ -432,12 +738,57 @@ pub fn pause(active: bool) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Rend ce que le dessin occupe, mémoire et carte graphique : un `Model` sorti de l'écran laisse la
+/// place à un autre, et ce moteur peut repartir sur une autre zone de dessin. La page retire d'abord
+/// l'ancienne, et attend deux images : la boucle d'avant s'est alors arrêtée.
+#[wasm_bindgen]
+pub fn stop() {
+    SETTINGS.with(|s| s.borrow_mut().take());
+    MATTER.with(|m| m.borrow_mut().take());
+    LISTENERS.with(|l| l.borrow_mut().clear());
+    if let Some(state) = STATE.with(|e| e.borrow_mut().take()) {
+        state.borrow().renderer.release();
+    }
+}
+
+/// Tourne l'objet au clavier : en radians, comme un doigt qui glisse vers la droite et vers le bas.
+#[wasm_bindgen]
+pub fn turn_solid(right: f32, down: f32) -> Result<(), JsValue> {
+    with_view(|view, _, _| {
+        view.going_home = false;
+        view.camera.turn(if view.camera.upside_down() { right } else { -right }, down, &view.surface);
+        Ok(())
+    })?;
+    wake()
+}
+
+/// S'approche de l'objet (`factor` au-dessus de 1), ou s'en éloigne.
+#[wasm_bindgen]
+pub fn approach_solid(factor: f32) -> Result<(), JsValue> {
+    with_view(|view, renderer, _| {
+        view.going_home = false;
+        view.camera.approach(factor, [0.0; 2], renderer.aspect(), &view.surface);
+        Ok(())
+    })?;
+    wake()
+}
+
+/// Revient à l'objet entier, en douceur, sans changer le côté d'où on le regarde.
+#[wasm_bindgen]
+pub fn rest_solid() -> Result<(), JsValue> {
+    with_view(|view, _, _| { view.going_home = true; Ok(()) })?;
+    wake()
+}
+
 fn cycle(state: Rc<RefCell<State>>) -> Result<(), JsValue> {
-    STATE.with(|e| *e.borrow_mut() = Some(state.clone()));
+    STATE.with(|e| *e.borrow_mut() = Some(state));
+    AT_REST.with(|r| r.set(false));
     let closing = Closure::new(move |t: f64| {
         if PAUSED.with(|p| p.get()) {
             return;
         }
+        // Le dessin a pu être rendu (`stop`) depuis l'image d'avant.
+        let Some(state) = STATE.with(|e| e.borrow().clone()) else { return };
         match image(&state, t) {
             Err(e) => {
                 web_sys::console::error_1(&e);
@@ -494,9 +845,14 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     let mut e = state.borrow_mut();
     let dt = if e.last_t > 0.0 { ((t - e.last_t) / 1000.0).min(0.1) as f32 } else { 0.0 };
     let frame_duration = if e.last_t > 0.0 { t - e.last_t } else { 0.0 };
+    if e.last_t == 0.0 && e.first_frame_ms.is_some() {
+        // Après un repos, les mesures repartent : il n'est pas une image lente.
+        (e.last_report, e.images, e.worst_ms) = (t, 0, 0.0);
+    }
     e.last_t = t;
 
-    let resized = adjust_size(&e.canvas);
+    let density = e.solid.as_ref().map_or(DENSITY_MAX, |view| view.guard.settings().density);
+    let resized = adjust_size(&e.canvas, density);
     if resized {
         let (l, h) = (e.canvas.width(), e.canvas.height());
         e.renderer.resize(l, h);
@@ -505,14 +861,27 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     // redessine plus. (Un monde, lui, vit : ses points pulsent.)
     // Un objet plein non plus : sa lumière ne bouge pas.
     let (view_w, view_h) = view_size(&e.canvas);
+    let (aspect, height) = (e.renderer.aspect(), e.canvas.height() as f32);
+    let mut news = [false; 2];
+    if let Some(view) = e.solid.as_mut() {
+        view.advance(dt, aspect, height);
+        news = view.look_closer(aspect, view_h as f32 / 2.0, height / view_h as f32);
+    }
     let view = match (&e.solid, &e.mosaic) {
-        (Some(c), _) => Some([f64::from(c.yaw), f64::from(c.pitch), f64::from(c.distance), 0.0, 0.0, view_w, view_h]),
-        (None, Some(m)) => Some([m.cx, m.cy, m.scale, m.yaw, m.pitch, view_w, view_h]),
+        (Some(View { camera: c, level, leaving, .. }), _) => {
+            let passage = leaving.map_or(1.0, |(_, progress)| f64::from(progress));
+            let [x, y, z] = c.eye().map(f64::from);
+            Some([f64::from(c.yaw), f64::from(c.pitch), x, y, z, *level as f64, passage, view_w, view_h])
+        }
+        (None, Some(m)) => Some([m.cx, m.cy, m.scale, m.yaw, m.pitch, view_w, view_h, 0.0, 0.0]),
         (None, None) => None,
     };
     if view.is_some() && view == e.last_view && !resized {
         e.still_ones = e.still_ones.saturating_add(1);
         if e.still_ones > 3 {
+            // Le dernier état, tel qu'il reste à l'écran.
+            publish(&e, e.last_fps)?;
+            e.last_t = 0.0;
             return Ok(false);
         }
     } else {
@@ -521,14 +890,23 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     e.last_view = view;
     IMAGES.with(|i| i.set(i.get().wrapping_add(1)));
     e.nav.advance_time(dt);
-    let aspect = e.renderer.aspect();
     let sprites = match (&e.solid, &e.mosaic) {
         (Some(_), _) => Vec::new(),
         (None, Some(m)) => m.sprites(view_w, view_h),
         (None, None) => e.nav.sprites(aspect),
     };
-    let camera = e.solid;
-    e.nb_points = e.renderer.draw(&sprites, camera.as_ref(), (t / 1000.0) as f32)?;
+    let state = &mut *e;
+    let look = state.solid.as_ref().map(|view| {
+        let size = view.camera.cone(aspect).1 * view_h as f32;
+        (&view.camera, Look { level: view.level, leaving: view.leaving, far: detail::far(size), half_height: view_h as f32 / 2.0, inside: view.skin.map(|skin| Inside { skin, apart: view.camera.radius * APART, beads: view.guard.settings().beads }) })
+    });
+    state.nb_points = state.renderer.draw(&sprites, look.as_ref().map(|(camera, look)| (*camera, look)), (t / 1000.0) as f32)?;
+    // Le garde des paliers juge les images qui se suivent, pendant un mouvement.
+    let memory = state.renderer.memory() + wasm_memory();
+    let changed = state.solid.as_mut().is_some_and(|view| view.free && view.guard.frame(frame_duration as f32, memory));
+    if let Some(view) = state.solid.as_mut().filter(|_| changed) {
+        view.harden();
+    }
 
     // La première image s'annonce tout de suite : une vue immobile se repose aussitôt après.
     let first = e.first_frame_ms.is_none();
@@ -540,12 +918,43 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     if first || t - e.last_report >= 500.0 {
         let seconds = ((t - e.last_report) / 1000.0).max(0.001);
         let fps = f64::from(e.images) / seconds;
+        e.last_fps = fps;
         publish(&e, fps)?;
         e.images = 0;
         e.worst_ms = 0.0;
         e.last_report = t;
     }
+    let [moved, close] = news;
+    if changed || moved || close {
+        let view = e.solid.as_ref().map(|view| (view.guard.tier(), view.guard.settings(), view.close, view.place));
+        publish(&e, e.last_fps)?;
+        // La page peut rappeler le moteur aussitôt : il ne doit plus être occupé.
+        drop(e);
+        let Some((tier, settings, close_now, place)) = view else { return Ok(true) };
+        if let Some(listener) = SETTINGS.with(|s| s.borrow().clone()).filter(|_| changed || close) {
+            let o = js_sys::Object::new();
+            for (key, value) in [("tier", JsValue::from_str(tier)), ("density", settings.density.into()), ("images", settings.images.into()), ("triangles", (settings.triangles as u32).into()), ("close", close_now.into())] {
+                js_sys::Reflect::set(&o, &JsValue::from_str(key), &value)?;
+            }
+            listener.call1(&JsValue::NULL, &o)?;
+        }
+        if let Some(listener) = MATTER.with(|m| m.borrow().clone()).filter(|_| moved) {
+            let (word, metres) = match place {
+                Place::Away => (JsValue::UNDEFINED, 0.0),
+                Place::Close(metres) => ("close".into(), metres),
+                Place::Inside(metres) => ("inside".into(), metres),
+                Place::Beyond => ("beyond".into(), 0.0),
+            };
+            listener.call2(&JsValue::NULL, &word, &f64::from(metres).into())?;
+        }
+    }
     Ok(true)
+}
+
+/// Ce que le moteur occupe dans la mémoire de l'onglet, en octets.
+fn wasm_memory() -> u64 {
+    let memory: js_sys::WebAssembly::Memory = wasm_bindgen::memory().unchecked_into();
+    u64::from(memory.buffer().unchecked_into::<js_sys::ArrayBuffer>().byte_length())
 }
 
 /// Écrit les mesures dans `window.__holo`, que la page affiche et copie.
@@ -561,7 +970,23 @@ fn publish(e: &State, fps: f64) -> Result<(), JsValue> {
     place("path", JsValue::from_str(&e.nav.path()))?;
     place("seed", JsValue::from_str(&e.nav.current_seed().to_string()))?;
     place("drawn_points", JsValue::from_f64(e.nb_points as f64))?;
-    place("triangles", JsValue::from_f64(f64::from(e.renderer.triangles())))?;
+    let view = e.solid.as_ref();
+    place("triangles", JsValue::from_f64(view.map_or(0, |view| view.shapes[view.level].triangles) as f64))?;
+    if let Some(view) = view {
+        // Le niveau de détail, et le palier : ce que le moteur a réglé pour cet appareil.
+        place("level", JsValue::from_f64(view.level as f64))?;
+        place("tier", JsValue::from_str(view.guard.tier()))?;
+        place("tier_step", JsValue::from_f64(f64::from(view.guard.step())))?;
+        place("tier_changes", JsValue::from_f64(f64::from(view.guard.changes)))?;
+        place("density", JsValue::from_f64(view.guard.settings().density))?;
+        place("images_side", JsValue::from_f64(view.images.map_or(0.0, |images| f64::from(images.side >> images.skip))))?;
+        let millimetres = |metres: f32| JsValue::from_f64(f64::from(metres) * 1000.0);
+        place("point_mm", millimetres(if let Place::Close(metres) = view.place { metres } else { 0.0 }))?;
+        place("way_out_mm", millimetres(if let Place::Inside(metres) = view.place { metres } else { 0.0 }))?;
+        place("beyond", JsValue::from_bool(view.place == Place::Beyond))?;
+        place("gap_mm", JsValue::from_f64(f64::from(view.camera.gap) * 1000.0))?;
+        place("memory_mb", JsValue::from_f64(((e.renderer.memory() + wasm_memory()) as f64 / 1048576.0).round()))?;
+    }
     place("zoom", JsValue::from_f64((f64::from(e.nav.zoom) * 100.0).round() / 100.0))?;
     place("width", JsValue::from_f64(f64::from(e.canvas.width())))?;
     place("height", JsValue::from_f64(f64::from(e.canvas.height())))?;

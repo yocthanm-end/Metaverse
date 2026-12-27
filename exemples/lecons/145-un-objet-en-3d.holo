@@ -1,0 +1,50 @@
+// Leçon 145 — Un objet en 3D : une chaise qu'on tourne au doigt
+//
+// Ce qu'on apprend :
+//   Model(source: "145-chaise.holo3d", label: "…") : un objet en trois dimensions dans la page.
+//   Un toucher, un clic ou Entrée l'ouvre en grand : on le tourne alors dans tous les sens, par-dessus
+//   et par-dessous, et on s'approche en pinçant (ou à la molette) jusqu'à toucher le bois. ✕, Échap ou
+//   le retour du téléphone le remettent dans la page.
+//   De tout près, le bois devient des points, qui se divisent en quatre à mesure qu'on avance ; un petit
+//   panneau dit qu'on est dans la matière. On en fait le tour, on ne la traverse pas (leçon 146).
+//   Dans la page aussi, un doigt de côté le tourne ; de haut en bas, le doigt la fait défiler.
+//   Au clavier : les flèches, + et −.
+//   label: est obligatoire : c'est ce qu'entend une personne qui ne voit pas l'objet.
+//   La qualité suit l'appareil : un téléphone modeste reçoit un objet plus léger.
+//   La page montre d'abord une photo de l'objet. Sans JavaScript ou sans carte graphique, elle reste.
+//
+// D'où vient le fichier :
+//   Un modèle s'enregistre en .glb ou en .gltf (Blender le fait). Puis, dans un terminal :
+//     holo prepare chaise.glb 145-chaise.holo3d --rights "Auteur, source, licence"
+//   La commande écrit ces fichiers, à garder ensemble : l'objet, le même en léger
+//   (145-chaise.light.holo3d), le même avec des images plus fines, téléchargé seulement quand on
+//   s'approche (145-chaise.fine.holo3d), et sa photo (145-chaise.jpg).
+//
+// À essayer :
+//   Retire label: : le moteur refuse et dit pourquoi. Puis change la forme du cadre, tout en bas :
+//   aspect-ratio: 1;
+//
+// La chaise : « Rockingchair 01 », de Jorge Camacho, Poly Haven, licence CC0.
+// (Les styles tout en bas servent à rendre la leçon lisible : voir la leçon 5.)
+
+Page(
+  title: "Leçon 145 : un objet en 3D",
+  children: [
+    H1("Une chaise à regarder de près"),
+    P("Touche-la pour l'ouvrir en grand, fais-la tourner dans tous les sens, puis approche-toi du bois jusqu'à en voir les points."),
+
+    Model(source: "145-chaise.holo3d", label: "Une chaise à bascule en bois sombre, avec des accoudoirs"),
+
+    P("Le fichier de cette page tient en une ligne pour la chaise. La lumière, les reflets et la qualité sont réglés par le moteur."),
+
+    Hr(),
+    Row(gap: 16px, align: between, children: [
+      A("← Leçon 142 : prévenir quand la page est fermée", to: "142-prevenir-quand-la-page-est-fermee.holo"),
+      A("Leçon 146 : un objet traversé de partout →", to: "146-un-objet-traverse-de-partout.holo"),
+    ]),
+  ],
+)
+Page { background: #101020; color: white; font-family: Georgia, serif; padding: 24px 16px; }
+H1 { color: #E9B44C; font-size: 28px; }
+A { color: #8fd3ff; }
+Model { aspect-ratio: 4/3; }

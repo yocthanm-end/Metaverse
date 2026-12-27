@@ -200,7 +200,10 @@ function page(browser, base) {
   const { send } = browser;
   const value = async (expression) => {
     const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-    if (r.result?.exceptionDetails) throw new Error(`la question à la page a échoué : ${expression}`);
+    if (r.result?.exceptionDetails) {
+      const { exception, text } = r.result.exceptionDetails;
+      throw new Error(`la question à la page a échoué : ${exception?.description ?? exception?.value ?? text} — ${expression.slice(-300)}`);
+    }
     return r.result?.result?.value;
   };
   const p = {
@@ -3379,13 +3382,13 @@ const tests = [
     const announced = await p.until(`(document.getElementById("announcement")?.textContent ?? "").startsWith("Vue points")`, 5000);
     return [inPoints && heading && !heading.ignored && announced, `vue points : ${inPoints} ; titre lisible : ${Boolean(heading && !heading.ignored)} ; « Vue points » annoncé : ${announced}`];
   }],
-  ["un objet plein en trois dimensions : l'avant cache l'arrière, il tourne sous le doigt, on s'en approche, il se repose ; WebGL 2 compris (3D)", async (p, b) => {
+  ["un objet plein en trois dimensions : l'avant cache l'arrière, il tourne sous le doigt, on s'en approche, il se repose ; une chaise en bois lue dans son .holo3d, avec ses images dans chaque format ; le ciel dans le métal ; WebGL 2 compris (3D)", async (p, b) => {
     // PLAN-3D, étapes 1 à 3. Une boule dorée devant un cube vert, dessinée la première : sans tampon de
     // profondeur, le cube la recouvrirait. On lit les couleurs de l'écran, à des endroits calculés
     // d'après la caméra (solid.rs) : 1000 × 700, la scène de face, 239 pixels par mètre sur le cube.
     const faults = [];
     const seen = [];
-    const colours = async (places) => {
+    const colours = async (places, light = false) => {
       const shot = (await b.send("Page.captureScreenshot", { format: "png" })).result.data;
       return p.value(`(async () => {
         const bytes = Uint8Array.from(atob("${shot}"), (c) => c.charCodeAt(0));
@@ -3394,7 +3397,9 @@ const tests = [
         const pen = canvas.getContext("2d"); pen.drawImage(image, 0, 0);
         const by = image.width / innerWidth;
         return ${JSON.stringify(places)}.map(([x, y]) => { const [r, g, l] = pen.getImageData(Math.round(x * by), Math.round(y * by), 1, 1).data;
-          return r + g + l < 90 ? "fond" : r > g && g > l * 1.3 ? "doré" : g > r * 1.3 ? "vert" : \`\${r},\${g},\${l}\`; });
+          if (${light}) return r + g + l;
+          // Le ciel et le sol, derrière, sont clairs et presque gris ; le bois est sombre.
+          return g > r * 1.3 ? "vert" : r + g + l < 260 ? "bois" : Math.max(r, g, l) < Math.min(r, g, l) * 1.4 ? "fond" : r > g && g > l * 1.3 ? "doré" : \`\${r},\${g},\${l}\`; });
       })()`);
     };
     const drag = async (dx, dy) => {
@@ -3433,7 +3438,68 @@ const tests = [
       if ((await frames()) !== before) faults.push(`${query} : le moteur dessine encore, immobile`);
       seen.push(`${backend} : de face ${front.join(", ")} ; de dos ${back.join(", ")} ; de près ${near}`);
     }
+    // Étape 5 : la chaise, lue dans moteur/mondes/chaise.holo3d ; complète, puis au niveau d'un téléphone modeste.
+    for (const [query, most, least] of [["solid=chair&images=none&level=0", 12000, 11000], ["solid=chair&images=none&level=0&webgl", 12000, 11000], ["solid=chair&images=none&webgl&level=3", 2000, 1000]]) {
+      await p.open(`/mondes/big-bang.holo?${query}`, 300);
+      if (!(await p.until("window.__holo?.triangles > 0", 20000))) { faults.push(`${query} : rien n'est dessiné ; ${await p.value(`document.getElementById("error")?.textContent ?? "aucune erreur"`)}`); continue; }
+      const triangles = await p.value("window.__holo.triangles");
+      if (triangles > most || triangles < least) faults.push(`${query} : ${triangles} triangles`);
+      // De face : le dossier au milieu ; le vide de chaque côté, et sous l'assise, entre les pieds.
+      await drag((0.5 * 700) / Math.PI, (-0.35 * 700) / Math.PI);
+      same(`${query}, de face`, await colours([[500, 286], [454, 286], [546, 286], [500, 540]]), ["bois", "fond", "fond", "fond"]);
+      // D'en haut : l'assise cache les pieds et les barreaux. Sans profondeur, ils la traverseraient.
+      await drag(0, 300);
+      const seat = [];
+      for (let x = 430; x <= 570; x += 4) for (let y = 340; y <= 440; y += 4) seat.push([x, y]);
+      const shades = await colours(seat, true);
+      const spread = Math.max(...shades) - Math.min(...shades);
+      if (Math.max(...shades) > 330 || spread > 60) faults.push(`${query}, d'en haut : l'assise n'est pas unie (de ${Math.min(...shades)} à ${Math.max(...shades)})`);
+      seen.push(`${query} : ${triangles} triangles, assise unie à ${spread} près`);
+    }
+    // Étape 7 : ses images. Le même bois dans chaque format que la carte graphique lit ; plus de veines
+    // qu'en couleur unie. Le poids en mémoire est celui de trois images de 1 024 points, toutes tailles.
+    const weights = { etc2: 2796256, bc: 4194384, astc: 4194384, rgba: 16777212 };
+    const places = [];
+    for (let x = 440; x <= 560; x += 8) for (let y = 380; y <= 440; y += 6) places.push([x, y]);
+    const apart = (list) => Math.max(...list) - Math.min(...list);
+    let reference;
+    for (const query of ["images=rgba", "images=etc2", "images=bc", "images=astc", "images=rgba&webgl", "images=etc2&webgl", "images=bc&webgl", "images=astc&webgl"]) {
+      await p.open(`/mondes/big-bang.holo?solid=chair&${query}`, 300);
+      if (!(await p.until("window.__holoImages", 20000))) { faults.push(`${query} : pas d'images`); continue; }
+      await pause(400);
+      const images = await p.value("window.__holoImages");
+      if (images.error || images.side !== 1024 || images.bytes !== weights[images.format]) { faults.push(`${query} : ${JSON.stringify(images)}`); continue; }
+      const wood = await colours(places, true);
+      reference ??= wood;
+      const far = Math.max(...wood.map((shade, i) => Math.abs(shade - reference[i])));
+      if (far > 40 || apart(wood) < 80 || Math.max(...wood) > 420) faults.push(`${query} : un autre bois (${far} d'écart avec le premier, ${apart(wood)} entre ses veines, ${Math.max(...wood)} au plus clair)`);
+      seen.push(`${query} : ${images.format}, ${Math.round(images.bytes / 1024)} Ko, décodé en ${images.decode_ms} ms, ${far} d'écart`);
+    }
+    await p.open("/mondes/big-bang.holo?solid=chair&tier=light", 300);
+    await p.until("window.__holoImages", 20000);
+    const light = await p.value(`[window.__holoImages?.side, window.__holo?.triangles, performance.getEntriesByType("resource").find((r) => r.name.includes("chaise"))?.decodedBodySize]`);
+    if (light[0] !== 512 || light[1] > 2000 || light[2] > 300 * 1024) faults.push(`le palier léger : ${light}`);
+    // Une image abîmée, ou d'une autre taille : l'objet garde sa couleur, et la page le dit.
+    const broken = await p.value(`(async () => {
+      const { dress } = await import("/basis/images.js");
+      const { place_images } = await import("/pkg/holo_engine.js");
+      await dress({ format: "rgba", side: 8, skip: 0, kinds: [[new Uint8Array(200)], [], []] }, place_images);
+      let refused = "";
+      try { place_images(new Uint8Array(3), new Uint8Array(0), new Uint8Array(0)); } catch (e) { refused = String(e); }
+      return [window.__holoImages.error, refused];
+    })()`);
+    if (!broken[0]?.includes("abîmée") || !broken[1]) faults.push(`une image abîmée : ${broken}`);
     if (b.errors.length) faults.push(b.errors.join(" | "));
+    await p.open("/mondes/big-bang.holo?solid=chair&level=9", 300);
+    if (!(await p.until(`document.getElementById("error")?.textContent.includes("pas de niveau 9")`, 10000))) faults.push("un niveau absent n'est pas refusé");
+    // Étape 6 : un métal poli reflète le ciel en haut et le sol en bas ; une peinture mate, presque pas.
+    await p.open("/mondes/big-bang.holo?solid=materials", 300);
+    if (!(await p.until("window.__holo?.triangles > 0", 20000))) faults.push("les matières ne se dessinent pas");
+    await drag((0.5 * 700) / Math.PI, (-0.35 * 700) / Math.PI);
+    // Juste au-dessus, puis juste au-dessous de la ligne d'horizon reflétée, sur la première boule et la dernière.
+    const [polishedSky, polishedGround, matteSky, matteGround] = await colours([[240, 286], [240, 308], [697, 286], [697, 308]], true);
+    if (polishedSky < polishedGround * 1.8 || matteSky > matteGround * 1.6) faults.push(`les matières : poli ${polishedSky} puis ${polishedGround}, mat ${matteSky} puis ${matteGround}`);
+    seen.push(`métal poli, ciel ${polishedSky} et sol ${polishedGround} ; métal mat, ${matteSky} et ${matteGround}`);
     await p.open("/mondes/big-bang.holo?solid=chaise", 300);
     const refused = await p.until(`document.getElementById("error")?.textContent.includes("forme d'essai inconnue")`, 10000);
     if (!refused) faults.push("une forme inconnue n'est pas refusée");
@@ -3441,6 +3507,478 @@ const tests = [
       if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
     }
     return [faults.length === 0, faults.length ? faults.join(" ; ") : seen.join(" · ")];
+  }],
+  ["un objet au loin : il se simplifie, devient des points puis un seul, sans saut, et revient ; WebGL 2 (3D)", async (p, b) => {
+    // PLAN-3D, étape 8. On recule par petits pas ; ce qui change d'une image à la suivante ne doit que
+    // diminuer, puisque l'objet rapetisse : un saut ferait remonter ce nombre.
+    const faults = [];
+    if (!phone) await b.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    try {
+      await p.open("/mondes/big-bang.holo?solid=chair&tier=high&webgl", 300);
+      await p.until("window.__holoImages", 20000);
+      await p.value(`(() => { window.__back = (by) => document.getElementById("world").dispatchEvent(new WheelEvent("wheel", { deltaY: by, cancelable: true })); })()`);
+      // Ce que l'on voit du milieu de l'écran, et de combien il diffère de l'image d'avant.
+      const look = async () => {
+        const shot = (await b.send("Page.captureScreenshot", { format: "png", clip: { x: 250, y: 100, width: 500, height: 500, scale: 1 } })).result.data;
+        return p.value(`(async () => {
+          const image = await createImageBitmap(await (await fetch("data:image/png;base64,${shot}")).blob());
+          const pen = Object.assign(document.createElement("canvas"), { width: 500, height: 500 }).getContext("2d", { willReadFrequently: true });
+          pen.drawImage(image, 0, 0);
+          const now = pen.getImageData(0, 0, 500, 500).data;
+          let moved = 0, drawn = 0;
+          for (let i = 0; i < now.length; i++) { if (window.__seen) moved += Math.abs(now[i] - window.__seen[i]); drawn += Math.abs(now[i] - now[Math.floor(i / 2000) * 2000 + (i % 4)]) > 6; }
+          window.__seen = now;
+          return [moved, drawn, window.__holo.level];
+        })()`);
+      };
+      await p.value("window.__back(900)");
+      await pause(500);
+      await look();
+      let before = Infinity;
+      const levels = [];
+      let last;
+      for (let i = 0; i < 56; i++) {
+        await p.value("window.__back(50)");
+        await pause(250);
+        last = await look();
+        // Un peu de marge : les bords des points tombent plus ou moins bien sur les pixels.
+        if (last[0] > before * 1.35 + 4000) faults.push(`un saut au pas ${i} : ${before} puis ${last[0]}`);
+        before = last[0];
+        levels.push(last[2]);
+      }
+      if (levels[0] >= levels.at(-1) || levels.at(-1) !== 3) faults.push(`les niveaux : ${levels.join("")}`);
+      await p.value("window.__back(4000)");
+      await pause(500);
+      const alone = await look();
+      if (alone[1] < 20 || alone[1] > 400) faults.push(`tout au loin, un seul point : ${alone[1]} valeurs dessinées`);
+      await p.value("window.__back(-20000)");
+      await pause(700);
+      const back = await look();
+      if (back[2] !== 0 || back[1] < 100000) faults.push(`de retour tout près : niveau ${back[2]}, ${back[1]} valeurs dessinées`);
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `niveaux ${levels.join("")} ; un point de ${alone[1]} valeurs ; de retour au niveau 0`];
+    } finally {
+      if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
+    }
+  }],
+  ["les paliers bougent : un appareil modeste commence léger, monte s'il suit, redescend s'il peine (3D)", async (p, b) => {
+    // PLAN-3D, étape 9. Une fausse horloge : chaque image dure ce que l'essai décide, et l'objet bouge
+    // sans arrêt. Le garde ne voit que cela, comme sur un vrai appareil.
+    const faults = [];
+    const script = (await b.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+      window.__ms = 0; let now = 1000, turn = 0;
+      const real = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (f) => !window.__ms ? real(f) : setTimeout(() => {
+        now += window.__ms; turn = 1 - turn;
+        document.getElementById("world")?.dispatchEvent(new WheelEvent("wheel", { deltaY: turn ? 9 : -9, cancelable: true }));
+        f(now);
+      }, 0);` })).result.identifier;
+    const start = (ms) => p.value(`(() => { window.__ms = ${ms}; document.getElementById("world").dispatchEvent(new PointerEvent("pointerdown", { pointerId: 9 })); document.getElementById("world").dispatchEvent(new PointerEvent("pointerup", { pointerId: 9 })); })()`);
+    const files = () => p.value(`performance.getEntriesByType("resource").map((r) => r.name.split("/").pop()).filter((n) => n.endsWith(".holo3d")).join()`);
+    try {
+      // Une petite fenêtre : l'essai dessine des milliers d'images, même sans carte graphique.
+      if (!phone) await b.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 240, deviceScaleFactor: 1, mobile: false });
+      await p.open("/mondes/big-bang.holo?solid=chair&webgl", 300);
+      await p.until("window.__holoImages", 20000);
+      await pause(300);
+      const first = await p.value("window.__holo");
+      if (first.tier !== "light" || first.triangles > 2000 || first.images_side !== 512 || (await files()) !== "chaise.light.holo3d") faults.push(`au départ : ${JSON.stringify(first)}, ${await files()}`);
+      await start(16.7);
+      // Vingt secondes fluides de suite : un réglage de mieux, et le fichier complet.
+      if (!(await p.until("window.__holo.tier_step < 6 && window.__holo.triangles > 2500", 120000))) faults.push(`il ne monte pas : ${JSON.stringify(await p.value("window.__holo"))}`);
+      const richer = await p.value("window.__holo");
+      if ((await files()) !== "chaise.light.holo3d,chaise.holo3d") faults.push(`fichiers : ${await files()}`);
+      await p.value("window.__ms = 45");
+      if (!(await p.until("window.__holo.tier_step === 6 && window.__holo.triangles < 2000 && window.__holo.images_side === 512", 40000))) faults.push(`il ne redescend pas : ${JSON.stringify(await p.value("window.__holo"))}`);
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `léger, ${first.triangles} triangles ; fluide, marche ${richer.tier_step}, ${richer.triangles} triangles ; lent, de nouveau léger ; ${await p.value("window.__holo.memory_mb")} Mo comptés`];
+    } finally {
+      if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
+      await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
+    }
+  }],
+  ["un objet 3D dans une page (Model) : sa photo d'abord, puis l'objet au même endroit ; tourné et approché au doigt, à la souris et au clavier ; la page défile ; quatre objets à la fois ; sans JavaScript ou sans carte graphique, la photo (serve)", async (_, b) => {
+    // ADR-123, leçon 145, servie par holo serve.
+    const lesson = "145-un-objet-en-3d.holo";
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.fine.holo3d", "145-chaise.jpg"]);
+    writeFileSync(join(served.folder, "six.holo"), `Page(children: [ ${Array.from({ length: 6 }, (_, i) => `Model(source: "145-chaise.holo3d", label: "Une chaise, la numéro ${i + 1}")`).join(", ")} ])\nModel { margin: 0 0 900px 0; }\n`);
+    const q = page(b, served.base);
+    const faults = [];
+    const said = [];
+    let script;
+    const box = () => q.value(`(() => { const r = document.querySelector(".holo-Model").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, scroll: scrollY }; })()`);
+    // Ce qu'on voit dans le cadre, en 80 × 60 points ; ou l'écart moyen avec une autre image.
+    const look = async () => {
+      const { x, y, width, height, scroll } = await box();
+      return (await b.send("Page.captureScreenshot", { format: "png", clip: { x, y: y + scroll, width, height, scale: 1 } })).result.data;
+    };
+    const apart = (one, other) => q.value(`(async () => {
+      const read = async (from) => { const image = await createImageBitmap(await (await fetch(from)).blob()); const pen = new OffscreenCanvas(80, 60).getContext("2d"); pen.imageSmoothingQuality = "high"; pen.drawImage(image, 0, 0, 80, 60); return pen.getImageData(0, 0, 80, 60).data; };
+      const [one, other] = [await read(${JSON.stringify(one)}), await read(${JSON.stringify(other)})];
+      let sum = 0; for (let y = 6; y < 54; y++) for (let x = 6; x < 74; x++) for (let c = 0; c < 3; c++) sum += Math.abs(one[(y * 80 + x) * 4 + c] - other[(y * 80 + x) * 4 + c]);
+      return sum / (48 * 68 * 3);
+    })()`);
+    const png = (data) => `data:image/png;base64,${data}`;
+    let before;
+    // Le geste a-t-il changé la vue de l'objet ? Compare avec la vue d'avant.
+    const changed = async (name, wanted) => {
+      await pause(500);
+      const now = await look();
+      const by = await apart(png(before), png(now));
+      before = now;
+      if (by > 1 !== wanted) faults.push(`${name} : l'objet ${wanted ? "ne bouge pas" : "a bougé"} (${by.toFixed(2)})`);
+    };
+    const finger = async (from, to, second) => {
+      const at = (i) => [from, ...(second ? [second[0]] : [])].map(([x, y], id) => { const [ex, ey] = id ? second[1] : to; return { x: x + ((ex - x) * i) / 12, y: y + ((ey - y) * i) / 12, id }; });
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+      for (let i = 1; i <= 12; i++) { await b.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i) }); await pause(16); }
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    const photo = `(() => { const i = document.querySelector(".holo-model-photo"); return i.naturalWidth === 1200 && getComputedStyle(i).visibility === "visible" && i.alt.length > 10; })()`;
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 420, deviceScaleFactor: 1, mobile: true });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      // 1. Sans JavaScript : la photo, avec sa description ; aucune zone de dessin.
+      await b.send("Emulation.setScriptExecutionDisabled", { value: true });
+      await q.open(`/${lesson}`, 800);
+      if (!(await q.value(photo)) || (await q.value(`document.querySelectorAll("canvas.holo-model-view").length`))) faults.push("sans JavaScript, pas de photo");
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      // 2. L'objet prend la place de sa photo sans que rien ne saute : même vue, mêmes couleurs.
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until(`document.querySelector(".holo-Model[data-shown]")`))) throw new Error("l'objet n'arrive pas");
+      if (await q.value(`document.querySelector(".holo-model-how").hidden`)) faults.push("le mode d'emploi ne se montre pas");
+      await q.value(`void document.querySelector(".holo-model-how").style.setProperty("visibility", "hidden")`);
+      before = await look();
+      const jump = await apart(png(before), "/145-chaise.jpg");
+      if (jump > 9) faults.push(`entre la photo et l'objet, ça saute (${jump.toFixed(1)})`);
+      said.push(`écart avec la photo ${jump.toFixed(1)}`);
+      const { y: top } = await box();
+      // 3. Au doigt : de côté, l'objet tourne et la page reste ; de haut en bas, la page défile.
+      await finger([120, top + 100], [270, top + 110]);
+      if (await q.value("scrollY")) faults.push("tourner l'objet fait défiler la page");
+      await changed("un doigt de côté", true);
+      if (!(await q.value(`document.querySelector(".holo-model-how").hidden`))) faults.push("le mode d'emploi reste après un geste");
+      await finger([200, top + 200], [200, top + 80]);
+      await pause(300);
+      if ((await q.value("scrollY")) < 40) faults.push(`la page ne défile pas sous le doigt (${await q.value("scrollY")})`);
+      await q.value("void scrollTo(0, 0)");
+      await changed("un doigt de haut en bas", false);
+      await finger([180, top + 130], [100, top + 130], [[210, top + 130], [290, top + 130]]);
+      await changed("pincer", true);
+      if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer l'objet grossit la page");
+      // 4. À la souris : glisser tourne ; la molette fait défiler la page ; avec Ctrl, elle approche.
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      const mouse = (type, x, y, more = {}) => b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, ...more });
+      await mouse("mousePressed", 200, top + 100);
+      for (let i = 1; i <= 10; i++) await mouse("mouseMoved", 200 - i * 8, top + 100, { buttons: 1 });
+      await mouse("mouseReleased", 120, top + 100);
+      await changed("glisser à la souris", true);
+      await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 200, y: top + 100, deltaX: 0, deltaY: 100, modifiers: 2 });
+      await changed("Ctrl et la molette", true);
+      await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 200, y: top + 100, deltaX: 0, deltaY: 60 });
+      await pause(400);
+      if (!(await q.value("scrollY"))) faults.push("la molette ne fait pas défiler la page");
+      await q.value("void scrollTo(0, 0)");
+      await changed("la molette seule", false);
+      // 5. Au clavier : les flèches et +, puis Tab s'en va.
+      const key = async (name, code, text) => { await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, windowsVirtualKeyCode: code, text }); await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, windowsVirtualKeyCode: code }); };
+      await q.value(`void document.querySelector(".holo-model-view").focus({ preventScroll: true })`);
+      await pause(300);
+      before = await look();
+      for (let i = 0; i < 4; i++) await key("ArrowRight", 39);
+      await changed("la flèche droite", true);
+      for (let i = 0; i < 3; i++) await key("+", 187, "+");
+      await changed("la touche +", true);
+      if (await q.value("scrollY")) faults.push("une touche fait défiler la page");
+      await key("Tab", 9);
+      if (await q.value(`document.activeElement.matches(".holo-model-view")`)) faults.push("Tab reste dans l'objet");
+      // 6. Immobile, plus rien ne se dessine ; et rien à redire pour un lecteur d'écran.
+      const frames = () => q.value(`import("/pkg/holo_engine.js?model=1").then((m) => m.frames_drawn())`);
+      const drawn = await frames();
+      await pause(600);
+      if (!drawn || (await frames()) !== drawn) faults.push(`immobile, il dessine encore (${drawn})`);
+      await q.value(`${readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8")}\n;window.axe.version`);
+      const axe = await q.value(`window.axe.run(document.querySelector(".holo-Model"), { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id).join())`);
+      if (axe) faults.push(`axe : ${axe}`);
+      // 7. Six objets : quatre tournent au plus ; en descendant, le dernier arrive, le premier redevient sa photo.
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+      await q.open("/six.holo", 0);
+      for (let i = 0; i < 6; i++) {
+        await q.value(`void document.querySelectorAll(".holo-Model")[${i}].scrollIntoView({ block: "center" })`);
+        if (!(await q.until(`document.querySelectorAll(".holo-Model")[${i}].hasAttribute("data-shown")`))) faults.push(`l'objet ${i + 1} sur six n'arrive pas`);
+        const count = await q.value(`document.querySelectorAll("canvas.holo-model-view").length`);
+        if (count > 4) faults.push(`${count} objets à la fois`);
+      }
+      if (await q.value(`document.querySelector(".holo-Model").matches("[data-shown]") || !${photo}`)) faults.push("le premier des six n'est pas redevenu sa photo");
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      // 8. Sans carte graphique : la photo reste, sans mode d'emploi, et la page n'a pas d'erreur.
+      script = (await b.send("Page.addScriptToEvaluateOnNewDocument", { source: `Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined }); HTMLCanvasElement.prototype.getContext = () => { window.__asked = true; return null; };` })).result.identifier;
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until("window.__asked", 20000))) faults.push("sans carte graphique, l'essai n'a rien essayé");
+      await pause(500);
+      if (!(await q.value(`${photo} && !document.querySelector("canvas.holo-model-view") && document.querySelector(".holo-model-how").hidden`))) faults.push("sans carte graphique, la photo ne reste pas");
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `${said.join(", ")} ; doigt, souris, clavier, défilement ; six objets, quatre à la fois ; sans JavaScript et sans carte graphique, la photo`];
+    } finally {
+      if (script) await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
+      await b.send("Emulation.clearDeviceMetricsOverride");
+      served.stop();
+    }
+  }],
+  ["un objet 3D en grand (Model) : un toucher, un clic ou Entrée l'ouvre sur tout l'écran ; il tourne dans tous les sens sans se bloquer et on approche tout près ; ✕ et Échap le remettent dans la page, en entier (serve)", async (_, browser) => {
+    // Un onglet neuf : après un pincement puis un changement de site, Chrome garde les doigts simulés pour
+    // lui (une page nue fait pareil), et un geste de côté devient « page précédente ».
+    const b = await browser.tab();
+    // ADR-123, leçon 145, servie par holo serve.
+    const lesson = "145-un-objet-en-3d.holo";
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.fine.holo3d", "145-chaise.jpg"]);
+    const q = page(b, served.base);
+    const faults = [];
+    const big = `document.querySelector("dialog.holo-model-big[open] .holo-model-view")`;
+    const small = `document.querySelector(".holo-Model > .holo-model-stage > .holo-model-view")`;
+    const look = async () => `data:image/png;base64,${(await b.send("Page.captureScreenshot", { format: "png" })).result.data}`;
+    // Sans le haut de l'écran, où sont les boutons.
+    const apart = (one, other) => q.value(`(async () => {
+      const read = async (from) => { const image = await createImageBitmap(await (await fetch(from)).blob()); const pen = new OffscreenCanvas(60, 100).getContext("2d"); pen.imageSmoothingQuality = "high"; pen.drawImage(image, 0, 0, 60, 100); return pen.getImageData(0, 12, 60, 88).data; };
+      const [one, other] = [await read(${JSON.stringify(one)}), await read(${JSON.stringify(other)})];
+      return one.reduce((sum, value, i) => sum + Math.abs(value - other[i]), 0) / (60 * 88 * 3);
+    })()`);
+    let before;
+    const changed = async (name) => {
+      await pause(350);
+      const now = await look();
+      const by = await apart(before, now);
+      before = now;
+      if (by < 0.5) faults.push(`${name} : l'objet ne bouge pas (${by.toFixed(2)})`);
+      return by;
+    };
+    const finger = async (...paths) => {
+      const at = (i) => paths.map(([[x, y], [ex, ey]], id) => ({ x: x + ((ex - x) * i) / 10, y: y + ((ey - y) * i) / 10, id }));
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+      for (let i = 1; i <= 10; i++) { await b.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i) }); await pause(16); }
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    const key = async (name, code, text) => { await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, windowsVirtualKeyCode: code, text }); await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, windowsVirtualKeyCode: code }); };
+    const opened = async (how) => {
+      if (!(await q.until(big, 3000))) { faults.push(`${how} ne l'ouvre pas en grand`); return false; }
+      await pause(400);
+      // Sur une machine lente, il grandit encore.
+      await q.until(`${big}.getBoundingClientRect().width === 390`, 3000);
+      const { width, height } = await q.value(`(() => { const { width, height } = ${big}.getBoundingClientRect(); return { width, height }; })()`);
+      if (width !== 390 || height !== 700) faults.push(`${how} : ${width} × ${height} au lieu de tout l'écran`);
+      return true;
+    };
+    const closed = async (how) => {
+      if (!(await q.until(`${small} && !document.querySelector("dialog.holo-model-big")`, 3000))) faults.push(`${how} ne le remet pas dans la page`);
+      await pause(900);
+    };
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: true });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      await q.open(`/${lesson}`, 0);
+      await q.value('void addEventListener("webglcontextlost", () => { window.__lost = (window.__lost ?? 0) + 1; }, true)');
+      if (!(await q.until(`document.querySelector(".holo-Model[data-shown]")`))) throw new Error("l'objet n'arrive pas");
+      await pause(400);
+      const { x, y } = await q.value(`(() => { const r = document.querySelector(".holo-Model").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      // 1. Un doigt qui glisse ne l'ouvre pas ; un toucher, si.
+      await finger([[x - 60, y], [x + 60, y]]);
+      await pause(300);
+      if (await q.value(`Boolean(${big})`)) faults.push("glisser l'ouvre en grand");
+      await key("Escape", 27);
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      if (!(await opened("un toucher"))) throw new Error(faults.join(" ; "));
+      // 2. De haut en bas, encore et encore : l'objet fait plus d'un tour sans jamais se bloquer.
+      before = await look();
+      for (let i = 1; i <= 8; i++) { await finger([[195, 200], [200, 420]]); await changed(`tour de haut en bas, geste ${i}`); }
+      for (let i = 1; i <= 3; i++) { await finger([[80, 350], [300, 352]]); await changed(`tour de côté, geste ${i}`); }
+      if (await q.value("scrollY")) faults.push("la page défile derrière l'objet en grand");
+      // 3. Pincer approche bien plus près qu'avant : chaque geste grossit encore.
+      for (let i = 1; i <= 3; i++) { await finger([[175, 350], [145, 350]], [[215, 350], [245, 350]]); await changed(`pincer, geste ${i}`); }
+      if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer grossit la page");
+      if (!(await q.value(`Boolean(${big})`))) {
+        const now = await q.value(`JSON.stringify({ page: location.pathname, montré: "shown" in (document.querySelector(".holo-Model")?.dataset ?? {}), perdue: window.__lost ?? 0, moteur: window.__holo })`);
+        throw new Error(`la vue en grand n'est plus là : ${now} ; ${[...faults, ...b.errors].join(" ; ")}`);
+      }
+      const axe = await q.value(`${readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8")}\n;window.axe.run(document.querySelector("dialog.holo-model-big"), { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id).join())`);
+      if (axe) faults.push(`axe : ${axe}`);
+      // 4. ✕ : il revient à sa place ; l'objet entier se revoit.
+      const cross = await q.value(`(() => { const r = document.querySelector("dialog.holo-model-big > button").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width }; })()`);
+      if (cross.width < 44) faults.push("✕ est trop petit pour un doigt");
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: cross.x, y: cross.y }] });
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await closed("✕");
+      const edge = await q.value(`(async () => { const image = await createImageBitmap(await (await fetch(${JSON.stringify(await look())})).blob()); const r = document.querySelector(".holo-Model").getBoundingClientRect(); const pen = new OffscreenCanvas(390, 700).getContext("2d"); pen.drawImage(image, 0, 0); const left = pen.getImageData(r.x + 12, r.y + r.height / 2, 1, 1).data; return left[0] > 60 && Math.abs(left[0] - left[2]) < 60; })()`);
+      if (!edge) faults.push("de retour dans la page, l'objet n'est pas vu en entier");
+      // 5. À la souris et au clavier : un clic, Entrée, + tout près, la molette, Échap.
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      for (const type of ["mousePressed", "mouseReleased"]) await b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+      if (await opened("un clic")) {
+        before = await look();
+        await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 195, y: 350, deltaX: 0, deltaY: -240 });
+        await changed("la molette, en grand");
+        await key("Escape", 27);
+        await closed("Échap");
+      }
+      await key("Enter", 13, "\r");
+      if (await opened("Entrée")) {
+        before = await look();
+        for (let i = 0; i < 9; i++) await key("+", 187, "+");
+        await changed("neuf fois +");
+        for (let i = 0; i < 3; i++) await key("+", 187, "+");
+        await changed("trois + de plus, là où l'on s'arrêtait avant");
+        await key("Escape", 27);
+        await closed("Échap, après Entrée");
+      }
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : "toucher, clic, Entrée ; onze gestes de tour, trois pincements ; ✕ et Échap"];
+    } finally {
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
+      await b.send("Emulation.clearDeviceMetricsOverride");
+      served.stop();
+      await b.close();
+    }
+  }],
+  ["dans la matière (Model) : de tout près, la surface devient des points qui se divisent, un panneau le dit ; en tournant, l'œil ne traverse jamais l'objet ; les images fines n'arrivent que de près (serve)", async (_, b) => {
+    // ADR-123, leçon 145, servie par holo serve.
+    const lesson = "145-un-objet-en-3d.holo";
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.fine.holo3d", "145-chaise.jpg"]);
+    const q = page(b, served.base);
+    const faults = [];
+    const key = async (name, code, text) => { await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, windowsVirtualKeyCode: code, text }); await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, windowsVirtualKeyCode: code }); };
+    const panel = () => q.value(`document.querySelector("dialog.holo-model-big .holo-model-matter").textContent`);
+    const engineSays = () => q.value("window.__holo");
+    const asked = () => q.value(`performance.getEntriesByType("resource").some((r) => r.name.endsWith("145-chaise.fine.holo3d"))`);
+    // Ce qui change d'un pixel à un autre tout proche : presque rien dans du flou, beaucoup entre des points.
+    const grain = async () => q.value(`(async () => {
+      const image = await createImageBitmap(await (await fetch("data:image/png;base64,${(await b.send("Page.captureScreenshot", { format: "png" })).result.data}")).blob());
+      const pen = new OffscreenCanvas(390, 700).getContext("2d");
+      pen.drawImage(image, 0, 0);
+      const { data } = pen.getImageData(95, 250, 200, 200);
+      let sum = 0;
+      for (let i = 0; i < data.length - 16; i += 4) sum += Math.abs(data[i] - data[i + 12]);
+      return sum / (200 * 200);
+    })()`);
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until(`document.querySelector(".holo-Model[data-shown]")`))) throw new Error("l'objet n'arrive pas");
+      if (await asked()) faults.push("les images fines arrivent sans qu'on s'approche");
+      await q.value(`void document.querySelector(".holo-Model > .holo-model-button").click()`);
+      await q.until("document.querySelector('dialog.holo-model-big[open] .holo-model-view')", 3000);
+      await pause(400);
+      await q.value(`void document.querySelector("dialog.holo-model-big .holo-model-view").focus()`);
+      if (await panel()) faults.push(`vu en entier, le panneau dit « ${await panel()} »`);
+      // 1. On s'approche jusqu'au bout : des points, de plus en plus petits.
+      const sizes = [];
+      for (let i = 0; i < 60; i++) {
+        await key("+", 187, "+");
+        await pause(30);
+        const { point_mm: size } = await engineSays();
+        if (size && size !== sizes.at(-1)) sizes.push(size);
+      }
+      await pause(700);
+      const deep = await engineSays();
+      if (sizes.length < 4 || sizes.some((size, i) => i > 1 && size > sizes[i - 1] * 1.01)) faults.push(`les points ne se divisent pas : ${sizes.map((size) => size.toFixed(3))}`);
+      if (!/^Dans la matière\u00a0· un\u00a0point\u00a0:\u00a00,0\d+\u00a0mm$/.test(await panel())) faults.push(`le panneau dit « ${await panel()} »`);
+      const inside = await grain();
+      if (inside < 6) faults.push(`de tout près, du flou (${inside.toFixed(1)})`);
+      if (deep.tier !== "light" && !(await q.until("window.__holo.images_side === 2048", 8000))) faults.push(`les images fines n'arrivent pas : ${JSON.stringify(await engineSays())}`);
+      if (deep.tier === "light" && (await asked())) faults.push("un appareil modeste télécharge les images fines");
+      // 2. On tourne tout autour : l'œil reste hors de la matière.
+      let least = Infinity;
+      for (const [name, code, times] of [["ArrowRight", 39, 24], ["ArrowDown", 40, 24], ["ArrowLeft", 37, 12]]) {
+        for (let i = 0; i < times; i++) { await key(name, code); await pause(25); least = Math.min(least, (await engineSays()).gap_mm); }
+      }
+      if (!(least > 0.5)) faults.push(`l'œil frôle la matière à ${least} mm`);
+      // 3. On recule : le panneau s'en va, l'objet entier se retrouve.
+      for (let i = 0; i < 60; i++) { await key("-", 189, "-"); await pause(16); }
+      await pause(400);
+      if (await panel()) faults.push(`en reculant, le panneau reste : « ${await panel()} »`);
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `points de ${sizes[0].toFixed(2)} à ${sizes.at(-1).toFixed(3)} mm ; jamais à moins de ${least.toFixed(1)} mm en tournant ; palier ${deep.tier}, images de ${(await engineSays()).images_side}`];
+    } finally {
+      await b.send("Emulation.clearDeviceMetricsOverride");
+      served.stop();
+    }
+  }],
+  ["traverser la matière (Model) : through: all, on zoome jusqu'à entrer dans le bois, un panneau dit la sortie, on ressort de l'autre côté, et reculer ramène à l'objet entier ; un côté qui n'est pas permis reste plein (serve)", async (_, browser) => {
+    // ADR-124, leçon 146, servie par holo serve.
+    const lesson = "146-un-objet-traverse-de-partout.holo";
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.fine.holo3d", "145-chaise.jpg"]);
+    const b = await browser.tab();
+    const q = page(b, served.base);
+    const faults = [];
+    const key = async (name, code, text) => { await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, windowsVirtualKeyCode: code, text }); await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, windowsVirtualKeyCode: code }); await pause(25); };
+    const panel = () => q.value(`document.querySelector("dialog.holo-model-big .holo-model-matter")?.textContent`);
+    const engineSays = () => q.value("window.__holo");
+    const enlarge = async (name) => {
+      await q.value(`document.querySelector('[data-name="${name}"]').scrollIntoView({ block: "center" })`);
+      if (!(await q.until(`document.querySelector('[data-name="${name}"][data-shown]')`))) throw new Error(`${name} n'arrive pas`);
+      await q.value(`void document.querySelector('[data-name="${name}"] > .holo-model-button').click()`);
+      await q.until("document.querySelector('dialog.holo-model-big[open] .holo-model-view')", 3000);
+      await pause(400);
+      await q.value(`void document.querySelector("dialog.holo-model-big .holo-model-view").focus()`);
+    };
+    const wheel = async (by) => { await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 195, y: 376, deltaX: 0, deltaY: by }); await pause(25); };
+    // Les points du bois : la part des pixels nettement plus clairs que le fond, au milieu de l'écran.
+    // Contre-épreuve faite au même endroit, sans dessiner les points : 0 % ; avec eux, de 6 à 32 %.
+    const lit = async () => q.value(`(async () => {
+      const image = await createImageBitmap(await (await fetch("data:image/png;base64,${(await b.send("Page.captureScreenshot", { format: "png" })).result.data}")).blob());
+      const pen = new OffscreenCanvas(390, 700).getContext("2d");
+      pen.drawImage(image, 0, 0);
+      const reds = pen.getImageData(95, 250, 200, 200).data.filter((_, i) => i % 4 === 0).sort();
+      return 100 * reds.filter((red) => red > reds[reds.length / 2] + 20).length / reds.length;
+    })()`);
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+      await q.open(`/${lesson}`, 0);
+      // 1. De partout, à la molette, sur l'assise : tout droit dans le bois, sans rien d'autre que zoomer.
+      await enlarge("Everywhere");
+      const trip = [];
+      let points = null;
+      let said = "";
+      for (let i = 0; i < 160 && trip.at(-1) !== "beyond"; i++) {
+        await wheel(-100);
+        const { way_out_mm: exit, beyond } = await engineSays();
+        const where = beyond ? "beyond" : exit > 0 ? "inside" : "outside";
+        if (where === "inside" && points === null) {
+          for (let more = 0; more < 2; more++) await wheel(-100);
+          await pause(150);
+          said = await panel();
+          points = await lit();
+        }
+        if (where !== trip.at(-1)) trip.push(where);
+      }
+      if (trip[0] !== "outside" || trip[1] !== "inside" || trip[2] === undefined) faults.push(`le voyage : ${trip}`);
+      if (!/^Tu traverses la matière\u00a0· sortie\u00a0:\u00a0[\d,]+\s(mm|cm)$/.test(said)) faults.push(`dedans, le panneau dit « ${said} »`);
+      if (!(points > 3)) faults.push(`dedans, pas de points : ${points} % de pixels clairs`);
+      if (trip.at(-1) === "beyond" && (await panel()) !== "Te voilà de l'autre côté") faults.push(`de l'autre côté, le panneau dit « ${await panel()} »`);
+      // 2. Reculer ramène à l'objet entier, sans rester pris dans le bois.
+      for (let i = 0; i < 110; i++) await wheel(100);
+      await pause(300);
+      const back = await engineSays();
+      if ((await panel()) || back.way_out_mm || back.gap_mm < 500) faults.push(`en reculant : « ${await panel()} », ${JSON.stringify(back)}`);
+      await key("Escape", 27);
+      await q.until("!document.querySelector('dialog.holo-model-big')", 3000);
+      // 3. Seulement de haut en bas : de face, le bois arrête ; d'en haut, on passe.
+      await enlarge("UpAndDown");
+      let entered = false;
+      for (let i = 0; i < 70; i++) { await key("+", 187, "+"); entered ||= (await engineSays()).way_out_mm > 0; }
+      const stopped = (await engineSays()).gap_mm;
+      if (entered || !(stopped > 0.3 && stopped < 5)) faults.push(`de face, le bois devait arrêter : entré ${entered}, à ${stopped} mm`);
+      for (let i = 0; i < 70; i++) await key("-", 189, "-");
+      for (let i = 0; i < 8; i++) await key("ArrowDown", 40);
+      for (let i = 0; i < 120 && !entered; i++) { await key("+", 187, "+"); entered = (await engineSays()).way_out_mm > 0; }
+      if (!entered) faults.push(`d'en haut, on n'entre pas : ${JSON.stringify(await engineSays())}`);
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `${trip.join(" → ")} ; dedans, « ${said} », ${points.toFixed(0)} % de pixels clairs ; de face, arrêté à ${stopped.toFixed(1)} mm ; d'en haut, on entre`];
+    } finally {
+      await b.close();
+      served.stop();
+    }
   }],
   ["sans JavaScript, holo serve fait marcher les boutons (serve)", async (_, b) => {
     const served = await startHoloServe(["14-prix.holo", "68-liste-qui-change.holo"]);

@@ -13,6 +13,9 @@
 //!                                     marchent même sans JavaScript (ADR-074)
 //! holo messages [dossier]             les messages reçus par ses formulaires, en JSON (ADR-075)
 //! holo backup [dossier]               sauvegarde sa base dans holo-data/backups/ (ADR-076)
+//! holo prepare chaise.gltf [sortie.holo3d] [--rights "Auteur, source, licence"] [--pixels 1024] [--triangles 2000]
+//!                                     prépare un modèle 3D : vérifié, simplifié en plusieurs
+//!                                     niveaux de détail, écrit en .holo3d (ADR-049)
 //! holo share page.holo < geste.json   un geste sur une page qui partage des valeurs (ADR-079) :
 //!                                     reçoit {"shared":…,"state":…,"signal":…}, rend
 //!                                     {"accepted":…,"changed":…,"state":…,"shared":…} ; le serveur d'essai
@@ -93,6 +96,20 @@ fn main() -> ExitCode {
             }
             Err(error) => {
                 eprintln!("{folder} : {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    // Préparer un modèle 3D (ADR-049).
+    #[cfg(not(target_arch = "wasm32"))]
+    if arguments.first().map(String::as_str) == Some("prepare") {
+        return match holo_engine::prepare::command(&arguments[1..]) {
+            Ok(said) => {
+                println!("{said}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
                 ExitCode::FAILURE
             }
         };

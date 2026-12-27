@@ -299,7 +299,7 @@ pub fn check_styles(program: &Program) -> Result<(), Error> {
 }
 
 /// Les blocs qui agissent : on les touche, on y écrit, ils mènent ailleurs ou se jouent.
-const ACTING: &[&str] = &["Button", "A", "Input", "Checkbox", "Choice", "Slider", "Form", "Point", "Details", "Video", "Board"];
+const ACTING: &[&str] = &["Button", "A", "Input", "Checkbox", "Choice", "Slider", "Form", "Point", "Details", "Video", "Model", "Board"];
 
 /// La parité (règle de Yocthan du 2026-10-07, ADR-069) : ce qui existe sur un appareil existe sur
 /// l'autre. `display: none` dans `phone:`, `computer:` ou `narrow:` ne cache donc que ce qui se
@@ -771,6 +771,8 @@ mod tests {
             include_str!("../../exemples/lecons/141-un-module-venu-d-ailleurs.holo"),
             // Prévenir quand la page est fermée : une notification push (ADR-119).
             include_str!("../../exemples/lecons/142-prevenir-quand-la-page-est-fermee.holo"),
+            include_str!("../../exemples/lecons/145-un-objet-en-3d.holo"),
+            include_str!("../../exemples/lecons/146-un-objet-traverse-de-partout.holo"),
         ];
         for lesson in lessons {
             crate::check_page(lesson).unwrap();
@@ -808,6 +810,10 @@ mod tests {
         }
         // Une page dans la page : les sites permis, l'image de la façade (ADR-117).
         for word in ["embeds:", "Embed(", "image: \"140-carte.svg\""] {
+            assert!(source.contains(word), "« {word} » manque dans l'exemple");
+        }
+        // Un objet en trois dimensions (ADR-123).
+        for word in ["Model(", "source: \"145-chaise.holo3d\""] {
             assert!(source.contains(word), "« {word} » manque dans l'exemple");
         }
         // Travailler un texte (ADR-103).

@@ -45,7 +45,7 @@ cd moteur
 node outils/server.mjs        # http://localhost:8080
 ```
 
-Le script construit deux paquets : `web/pkg` (le moteur entier, avec le dessin) et `web/pkg-light` (le moteur léger, sans le dessin, `ADR-053`) ; une page prend le léger, et ne fait venir le dessin que si elle montre des points ou des mondes. Le script télécharge `wasm-bindgen` 0.2.100 dans `outils/bin/` s'il manque. Le serveur compresse en Brotli, comme un vrai hébergement, pour que le poids transféré affiché soit le vrai.
+Le script construit deux paquets : `web/pkg` (le moteur entier, avec le dessin) et `web/pkg-light` (le moteur léger, sans le dessin, `ADR-053`) ; une page prend le léger, et ne fait venir le dessin que si elle montre des points ou des mondes. Le script télécharge `wasm-bindgen` 0.2.100 dans `outils/bin/` s'il manque. Le serveur compresse en Brotli, comme un vrai hébergement ; un gros fichier l'est un peu moins fort (environ un sixième plus lourd), pour que la première page n'attende pas.
 
 ### Servir un site avec `holo serve` (ADR-074)
 
@@ -139,11 +139,42 @@ Sur ce téléphone, le mode de secours est aussi fluide que WebGPU. Cela dit que
 
 Ce téléphone ne fait pas moins bien que le Flip 5. Ce n'est toujours pas un téléphone modeste : c'était un haut de gamme en 2021.
 
+### La chaise en 3D, sur le Flip 5
+
+Samsung Galaxy Z Flip 5 (SM-F731N), Android 17, Chrome 159, le 2026-12-27, commit `1264c6c`, par le câble. Page `/mondes/big-bang.holo?solid=chair&measures=1`, un doigt simulé qui fait tourner la chaise pendant 8 secondes ; seules les images **dessinées par le moteur** sont comptées.
+
+| Page | Images par seconde | La plus lente | Palier, triangles | Densité, images | Mémoire comptée par le moteur | Première image, moteur en cache |
+|---|---|---|---|---|---|---|
+| WebGPU | 59,7 | 21,5 ms | `normal`, 5 933 | 1,5 ; 1 024 | 23 Mo | 231 ms (2 022 ms au tout premier chargement) |
+| WebGL 2 (`&webgl`) | 59,7 | 29 ms | `light`, 1 482 | 1 ; 512 | 15 Mo | 137 ms |
+| WebGPU, `&tier=high` | 59,7 | 24,4 ms | `high`, 5 933 (11 866 de près) | 2 ; 1 024 | 30 Mo | 237 ms |
+| Leçon 145, `Model` dans une page | 59,7 | 18,7 ms | `normal`, 5 933 | 1,5 ; 1 024 | 18 Mo | 293 ms |
+
+- **La qualité monte toute seule** : un cran après 19,8 puis 20,5 secondes de mouvement (deux essais), comme prévu (`CALM`). Les arrêts ne comptent pas : une chaise qu'on touche par à-coups met plus longtemps.
+- Le processus de l'onglet : environ 110 Mo (budget : 220). La batterie est restée entre 38,4 et 38,9 °C pendant toute la séance, sur le câble, donc en charge.
+- **Quinze minutes de suite, débranché**, la chaise tournant sans arrêt (`outils/mesures/duree-chaise.js`) : 59,7 images par seconde chaque minute, **aucune image en retard** (la plus lente : 17,1 ms), au palier `high` du début à la fin (11 866 triangles, densité 2, 30 Mo). Batterie de 64 à 60 %, soit environ 16 % par heure, écran allumé compris. Chaleur de la batterie : entre 38,5 et 39,3 °C, sans monter.
+- **De tout près**, le même jour, commit `9d75439` : bords lisses (quatre mesures par pixel), images fines et bois en points. Leçon 145 ouverte en grand, WebGPU, palier `normal`, densité 1,5, sept secondes de mouvement à chaque fois :
+
+  | | Images par seconde | La plus lente | Triangles, images | Mémoire comptée |
+  |---|---|---|---|---|
+  | La chaise entière | 59,7 | 25,2 ms | 5 933 ; 1 024 | 40 Mo |
+  | À 5 cm du bois | 59,7 | 20,8 ms | 5 933 ; 2 048 | 61 Mo |
+  | À 1,8 mm, des points de 0,04 mm | 59,7 | 25,3 ms | 11 866 ; 2 048 | 61 Mo |
+  | À 0,8 mm, des points de 0,02 mm | 59,7 | 19,1 ms | 11 866 ; 2 048 | 61 Mo |
+  | Pincer dans le vide, trois fois, de loin jusqu'au bois | 59,5 à 59,7 | 30,1 ms | | |
+
+  Batterie de 38,2 à 38,6 °C, sur le câble. Pas refait avec ces ajouts : WebGL 2.
+- **Quinze minutes débranché, avec ces ajouts** (même script) : chaque minute, la chaise entière 26 secondes, puis tout contre le bois 30 secondes, là où il devient des points de 0,02 mm. 59,7 images par seconde chaque minute ; **trois images en retard en tout**, la plus lente en 50,3 ms ; palier `high` d'un bout à l'autre (densité 2, images de 2 048 points, 84 Mo comptés). Batterie de 100 à 98 %, un chiffre flatteur : une batterie pleine reste affichée à 100 % plusieurs minutes. Chaleur de la batterie : de 39,6 à 41,0 °C, sans monter dans les quatre dernières minutes ; ce matin, sans les ajouts, 38,5 à 39,3 °C.
+- **Traverser la matière** (leçon 146, `ADR-124`), par le câble : le voyage d'un trait, le retour, puis six secondes à tourner dans le bois. WebGPU, deux fois : 59,5 à 59,7 images par seconde, la plus lente en 34 ms, 61 Mo ; le garde est monté de la marche 3 à la 2, soit de 85 000 à 110 000 points par image. WebGL 2, palier `light` : 58,8 à 59,7, la plus lente en 30 ms, 22 à 25 Mo, 17 600 points. Chaleur de la batterie : 41 °C avant comme après.
+- Pas mesuré : le Flip 3 ; un téléphone modeste ; un iPhone. Ce téléphone n'a jamais ralenti : **la descente de qualité reste à voir sur un vrai appareil**.
+
 Ce que ces mesures ne disent pas : la consommation de batterie, l'échauffement dans la durée, le comportement sans WebGPU (WebGL 2), et celui d'un téléphone plus modeste. Une seule série a été faite.
 
 Pour mesurer le mode de secours (WebGL 2) sur un appareil qui a WebGPU, ajouter `?webgl` à l'adresse.
 
 Pour refaire les mesures : `adb reverse tcp:8080 tcp:8080`, `adb forward tcp:9222 localabstract:chrome_devtools_remote`, ouvrir la page dans Chrome sur le téléphone (écran allumé et déverrouillé), puis `node outils/measure-phone.mjs big-bang.holo @outils/mesures/big-bang.js` ou `node outils/measure-phone.mjs boutique.holo @outils/mesures/vue-points.js`.
+
+Pour la chaise : `node outils/measure-phone.mjs solid=chair @outils/mesures/duree-chaise.js`, puis débrancher (l'écran dit quoi faire) ; en rebranchant, `node outils/measure-phone.mjs solid=chair "JSON.stringify(window.__duree, null, 1)"`. La chaleur, elle, se lit après coup dans `adb shell dumpsys battery`.
 
 Pour la batterie et la chaleur dans la durée : sur le Big Bang, `node outils/measure-phone.mjs big-bang.holo @outils/mesures/duree.js`, puis débrancher le câble pendant 15 minutes. L'écran reste allumé, et la page zoome et dézoome toute seule. En rebranchant, on lit les chiffres minute par minute avec `node outils/measure-phone.mjs big-bang.holo "JSON.stringify(window.__duree, null, 1)"`. Tant que le câble est branché, le téléphone se recharge : la batterie ne se mesure que débranché.
 
@@ -193,7 +224,15 @@ Repris de la proposition de Gemini, à vérifier sur le téléphone :
 | `src/bin/holo.rs` | Le moteur en ligne de commande, pour le PC ou un serveur : `cargo build --release --bin holo`, puis `holo check fichier.holo` (vérifier) et `holo html fichier.holo` (écrire le HTML de la page, avec les données de `Data(from:)` si le fichier est rangé à côté, `ADR-064`) |
 | `src/password.rs` | Le champ mot de passe (ADR-114) : sans valeur, la page ne le lit jamais ; ses refus, ses longueurs, ses messages, le champ et son bouton « Montrer » ; `holo serve` (`server.rs`) n'en garde que l'empreinte, ou vérifie celui du compte (`accounts::confirm`) |
 | `src/sketch.rs`, `web/sketch.js` | La zone de dessin du visiteur (ADR-115) : la page recueille les points, le moteur lisse, simplifie, borne et relit les traits, et fabrique l'image enregistrée |
-| `src/solid.rs`, `src/solid.wgsl` | Les objets pleins (ADR-049) : les conventions (mètres, axes de glTF, couleurs linéaires), la caméra, le cube et la boule d'essai (`?solid=both`) ; leur étape de dessin, avec la profondeur, est dans `renderer.rs` |
+| `src/solid.rs`, `src/solid.wgsl` | Les objets pleins (ADR-049) : les conventions (mètres, axes de glTF, couleurs linéaires), la caméra et la matière qu'elle ne traverse que si l'auteur l'a permis (`Surface`, `Sides`, ADR-124), le cube et la boule d'essai (`?solid=both`) ; leur étape de dessin, avec la profondeur et les bords lisses, est dans `renderer.rs` ; de tout près, la matière en points (`grain`), et du dedans (`vs_bead`, `fs_inside`), est dans `solid.wgsl` |
+| `src/holo3d.rs` | Le fichier `.holo3d` version 1 (ADR-049) : le rangement octet par octet, l'écriture, et la lecture qui vérifie toutes les tailles avant d'allouer ; `/mondes/big-bang.holo?solid=chair` montre la chaise (`&level=3` : un niveau plus simple) |
+| `src/detail.rs`, `src/far.wgsl` | Ce qu'un objet montre selon sa distance (niveaux de détail, points au loin) et selon l'appareil (le garde des paliers) ; `&tier=high`, `normal` ou `light` fixe le palier, `&measures=1` le montre |
+| `src/model.rs`, `web/model.js` | `Model` (ADR-123) : ses refus et sa photo dans la page, puis l'objet à sa place : quand le télécharger, quel fichier, ses images, les changements de palier, les gestes, l'objet en grand (`enlarge`), quatre moteurs au plus |
+| `src/photo.rs` | La photo d'un modèle, prise par `holo prepare` avec la caméra, le soleil et le ciel du moteur, sans carte graphique |
+| `src/sky.rs` | Le ciel qui éclaire les objets pleins : une image calculée, une couche par rugosité ; `/mondes/big-bang.holo?solid=materials` montre dix matières |
+| `web/basis/` | Les images d'un objet dans la page : `images.js` et `worker.js` (les nôtres), et le décodeur de [Basis Universal](https://github.com/BinomialLLC/basis_universal) tel quel (`basis_transcoder.js` et `.wasm`, Binomial, Apache 2.0, copiés du paquet npm `three` 0.188.0) ; `?solid=chair&images=none` pour s'en passer |
+| `src/prepare.rs` | `holo prepare modele.gltf [sortie.holo3d] --rights "Auteur, source, licence"`, sur le PC seulement : lit un glTF 2.0 (`.gltf` ou `.glb`), le vérifie, le simplifie en plusieurs niveaux (meshoptimizer) et écrit un `.holo3d`, le même en léger (`.light.holo3d`), le même en plus net si le modèle a des images d'au moins 2 048 points (`.fine.holo3d`), et sa photo (`.jpg`). La forme, les matières et leurs images (JPEG, PNG ; `--pixels 512` pour les réduire, `--triangles 2000` pour ne garder que les niveaux simples), compressées en KTX2 par `src/compress.rs` ; pas de squelette, d'animation ni de modèle compressé |
+| `mondes/chaise.holo3d` | La chaise d'essai : « Rockingchair 01 », Jorge Camacho, [Poly Haven](https://polyhaven.com/a/Rockingchair_01), CC0 ; `chaise.light.holo3d`, la même pour un appareil modeste ; `chaise.fine.holo3d`, la même avec des images de 2 048 points, téléchargée seulement de près |
 | `src/push.rs` | Prévenir quand la page est fermée (ADR-119) : les clés du site (VAPID), le chiffrement de bout en bout (RFC 8291), les abonnements bornés, l'envoi par le chemin sûr de `remote.rs` |
 | `src/embed.rs` | Une page dans la page (ADR-117) : la liste des sites permis, la lecture stricte de l'adresse, la façade ; la page légère (`web/page.html`) pose la page intégrée, enfermée, au toucher |
 | `src/copies.rs` | Les modules venus d'ailleurs (ADR-118), sur le PC : `holo check` vérifie la copie (empreinte, poids, ce qu'elle demande à la boîte) ; `holo serve` télécharge une fois celle qui manque (`remote::download`), la vérifie et la range à côté de la page. La boîte elle-même (`modules::check_wasm`) lit chaque fichier avant qu'il tourne, aussi dans la page |

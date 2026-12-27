@@ -6,6 +6,264 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — Traverser la matière, de partout ou par certains côtés (leçon 146)
+
+![La leçon 146 au format d'un téléphone, sur le PC : la chaise, l'assise de près, trois étapes dans le bois au milieu de ses points, puis la sortie sous la chaise](images/2026-12-27-traverser-la-matiere.jpg)
+
+- Contexte : Yocthan, après l'essai de la leçon 145. « Un matériau peut être traversé » de haut en bas, de gauche à droite, en biais, « de partout » ; « il faudra que l'on ait de touches pour pouvoir contrôler la tangibilité du matériel » ; « si un utilisateur veut que son matériau puisse être traversable, il devra le programmer ». Et le nom de la leçon : « Un objet en 3D qui peut être traversé de partout. Ça sera le point 146. »
+- Fait (`ADR-124`) :
+  - **`Model(through: all)`**, ou des côtés de l'objet : `through: [top, bottom]`. Sans ce mot, la matière reste pleine, comme avant.
+  - **Le même geste** : on zoome, on passe la surface, on voyage, on ressort. Reculer ramène par où l'on est venu.
+  - **Dedans, des milliers de points** à la couleur de l'endroit où l'on est entré, chacun à sa place, et la paroi de sortie qui approche.
+  - **Le panneau** dit « Tu traverses la matière · sortie : 12 mm », puis « Te voilà de l'autre côté ».
+- Vérifié sur le PC : les tests Rust ; les sept essais Chrome de la 3D, dont un nouveau, qui traverse l'assise, revient, et trouve porte close sur un côté non permis ; le voyage entier filmé avec WebGPU et avec WebGL 2, sans image lente en régime (17 à 24 ms au pire, une seule de 40 à 54 ms quand les images fines arrivent).
+- Mesuré sur le Flip 5 de Yocthan, par le câble, à sa demande : 59,5 à 59,7 images par seconde dehors, dans le bois et de l'autre côté, deux fois de suite en WebGPU ; 58,8 à 59,7 en WebGL 2, au palier léger. Au plus une image en retard par passage. Le téléphone, déjà à 41 °C, n'a pas chauffé. En tournant dans le bois, le moteur a même monté sa qualité d'une marche, de 85 000 à 110 000 points par image.
+
+![Sur le Flip 5 : la chaise, l'assise de près, puis deux vues dans le bois ; la dernière date d'avant la correction du panneau](images/2026-12-27-traverser-la-matiere-flip5.jpg)
+
+- Corrigé d'après ces captures : sur cet écran étroit, le panneau se coupait au milieu de la mesure (« sortie : », puis « 47 mm » dessous). La mesure reste maintenant entière.
+- Erreurs commises :
+  - Mes premières billes étaient trop grosses et trop peu nombreuses : une boîte de billes, pas de la matière. Elles sont maintenant cinq fois plus nombreuses et deux fois plus petites, et chacune ne demande plus qu'un triangle au lieu de deux.
+  - Une bande vide à la hauteur des yeux : les points évitaient les bords de leur case. Corrigé.
+  - Au ras de la sortie, l'ancienne règle « reculer hors de la matière » renvoyait l'œil de l'autre côté du bloc, d'un coup. Trouvé par le test des six côtés, avant l'écran.
+  - J'ai oublié que la page est lue par le moteur léger, et reconstruit seulement le grand : la leçon était refusée. Reconstruire les trois : le grand moteur, le léger, `holo`.
+  - Mon premier essai Chrome comptait les couleurs à l'écran pour prouver les points : tout est brun, il échouait devant une image juste. Il compte maintenant les pixels plus clairs que le fond, là où le bois est épais : 0 % sans les points, 33 % avec.
+  - J'ai effacé un instant la description de la PR 8 : la lecture avait échoué sur une coupure du réseau, et la commande suivante a envoyé le fichier vide. Rétablie aussitôt. Arrêter la suite dès qu'une étape échoue avant d'écrire en ligne.
+  - Mon premier passage sur le téléphone est resté muet cent secondes : Chrome n'était pas ouvert, et rien ne le disait. Vérifier que Chrome répond avant de lancer une mesure.
+
+---
+
+## 2026-12-27 — Dans la matière : le bois devient des points, et l'œil ne traverse plus la chaise
+
+![La leçon 145 au format d'un téléphone, sur le PC : la chaise entière, l'assise, puis le bois en points de 0,3 mm et de 0,02 mm, avec le panneau « Dans la matière »](images/2026-12-27-chaise-dans-la-matiere.png)
+
+![Sur le Flip 5 de Yocthan : la chaise entière, un pied approché, puis le bois en points de 0,04 mm et de 0,02 mm](images/2026-12-27-chaise-dans-la-matiere-flip5.jpg)
+
+- Contexte : une vidéo de Yocthan sur son téléphone. « Fais les bords lisses et les images plus fines » ; « pourquoi la fragmentation commence si tôt ? » ; « créer un élément pour notifier que nous sommes à l'intérieur d'un autre élément » ; les zooms traversent le bois, « comme si on pouvait le transpercer par la main » ; de près, « ça ne se transforme pas en millions de pixels que nous avons imaginé ».
+- Fait (`ADR-123`, règles 3, 5 et 8 ; même leçon) :
+  - **Bords lisses** : quatre mesures par pixel.
+  - **Images fines** : 2 048 points au lieu de 1 024, dans un fichier à part (`….fine.holo3d`, 1,9 Mo), demandé seulement quand on s'approche.
+  - **Au loin, l'objet reste entier** jusqu'à la taille d'une icône (26 pixels) ; les points ne commencent qu'après.
+  - **L'œil ne traverse plus la matière** : il s'arrête à moins d'un millimètre du bois, et en fait le tour. Si l'on vise un vide, il va vers le bois le plus proche.
+  - **De tout près, la surface devient des points**, qui se divisent en quatre à mesure qu'on avance, de 0,3 à 0,02 mm.
+  - **Un panneau** dit « Dans la matière », avec la taille d'un point ; le lecteur d'écran l'annonce une fois.
+- Vérifié sur le PC : les tests Rust ; les six essais Chrome de la 3D, dont un nouveau.
+- **Mesuré sur le Flip 5**, avec l'accord de Yocthan (« Oui, prends la main sur mon téléphone et mesure ») : 59,7 images par seconde, de la chaise entière jusqu'à 0,8 mm du bois, bords lisses et points compris ; 61 Mo comptés ; pas de chauffe (38,2 puis 38,6 °C). Le tableau est dans `moteur/README.md`.
+- **Quinze minutes débranché, refaites** à la demande de Yocthan, la moitié du temps tout contre le bois : 59,7 images par seconde, trois images en retard en tout, palier `high` tout du long. La batterie monte à 41 °C, puis n'augmente plus : environ 1,5 °C de plus que ce matin.
+- Trouvé en mesurant : **l'approche s'arrêtait parfois en chemin**, surtout quand on pinçait dans le vide. Passer à moins de quatre centimètres d'une autre partie de la chaise ramenait l'œil en arrière à chaque pas. Un test Rust rejoue maintenant 120 approches au hasard : toutes arrivent au bois (avant, 32 sur 200 s'arrêtaient).
+- Erreurs commises :
+  - **Écran noir en WebGPU** : un nom de variable (`from`) est réservé dans la langue des programmes de dessin. Nos tests l'acceptaient, Chrome le refusait. Un test Rust le vérifie maintenant.
+  - **J'ai accusé la carte graphique à tort.** Le premier affichage prenait vingt secondes : je l'ai mis sur le compte d'une boucle du dessin, et je l'ai réécrite pour rien. C'était mon serveur d'essai, qui compressait le moteur à fond au premier chargement (dix-sept secondes). Il met une demi-seconde maintenant. Mesurer d'abord où passe le temps.
+  - Ma première mesure sur le téléphone n'allait pas au bout : mon geste simulé tournait la chaise, puis pinçait à côté. C'est ce qui a montré le défaut ci-dessus.
+  - Un essai qui rate recopiait tout le programme envoyé à la page au lieu de dire l'erreur. Corrigé.
+  - **L'essai « en grand » ratait sur GitHub, et ici aussi** quand il suivait l'essai précédent ; je ne l'avais lancé que seul. Après un pincement suivi d'un changement de site, Chrome garde pour lui les doigts simulés, et un geste de côté devient « page précédente ». Une page nue, sans notre code, fait pareil : c'est l'outil d'essai, pas `Model`. L'essai a maintenant son propre onglet. Leçon : lancer aussi les essais à la suite, comme GitHub.
+  - J'ai lancé un essai d'une minute sur le téléphone sans prévenir : Yocthan a débranché le câble pendant ce temps, et a dû le rebrancher.
+  - L'essai des paliers, lui, manquait de temps sans carte graphique : petite fenêtre, et deux minutes au lieu d'une.
+
+---
+
+## 2026-12-27 — La chaise s'ouvre en grand, tourne dans tous les sens, et l'on touche presque le bois
+
+![Sur le Flip 5 de Yocthan : la chaise ouverte en grand, puis approchée, puis vue de dessus](images/2026-12-27-chaise-en-grand-flip5.png)
+
+- Contexte : Yocthan a essayé la leçon 145 sur son téléphone. « Quand on clique, la photo où se trouve la chaise doit s'agrandir, et c'est là que je peux continuer les manipulations » ; « le 360 ne marche pas encore » ; « un zoom profond, jusque là, je ne l'ai pas vu ».
+- Les causes : la caméra s'arrêtait exprès juste avant de passer par-dessus l'objet, et ne pouvait pas entrer dans la bulle qui l'entoure. Aucun toucher n'était prévu.
+- Fait (`ADR-123`, règle 5 ; même leçon) :
+  - **En grand** : un toucher, un clic, Entrée ou le bouton du coin. L'objet grandit depuis sa place. ✕, Échap ou le retour du téléphone le remettent dans la page, vu en entier.
+  - **Tous les sens** : l'orientation se calcule d'après les angles seuls, sans couture au-dessus ni au-dessous. Vu tête en bas, l'objet suit toujours le doigt.
+  - **S'approcher de ce qu'on pince** : le moteur garde la forme de l'objet et cherche ce qui est sous les doigts. L'approche s'arrête à environ quatre centimètres du bois.
+- **Quinze minutes débranché** sur le Flip 5 (`outils/mesures/duree-chaise.js`) : 59,7 images par seconde, aucune en retard, au palier `high` ; 4 % de batterie ; pas de chauffe. Le tableau est dans `moteur/README.md`.
+- Erreurs commises :
+  - Le mot `scroll` ajouté dans le style de toutes les pages : un essai du moteur l'interdit, avec raison. Retiré.
+  - La chaise ne reprenait pas le clavier après la fermeture : rien ne peut le recevoir tant que l'écran entier est là.
+  - Vu sur le téléphone, pas sur le PC : un cadre bleu et des bandes grises pendant l'ouverture. Corrigés.
+- Limite : de tout près, les images de la chaise (1 024 points) sont floues. À décider avec Yocthan : des images plus fines, chargées seulement quand on s'approche ; et des bords plus lisses.
+
+---
+
+## 2026-12-27 — La chaise mesurée sur le Flip 5 (étape 10 du plan 3D, première partie)
+
+![La leçon 145 sur le Flip 5 de Yocthan, avant et après un tour du doigt](images/2026-12-27-chaise-flip5.png)
+
+- Contexte : « Oui, lance les mesures sur mon téléphone » (Yocthan). Par le câble, Android 17, Chrome 159.
+- **59,7 images par seconde partout** : WebGPU, WebGL 2, palier `high`, et `Model` dans une page. Le tableau est dans [`moteur/README.md`](../../moteur/README.md).
+- La qualité monte toute seule après 20 secondes de mouvement. Aucun seuil du garde n'est changé : ce téléphone ne ralentit jamais, il ne dit donc rien de la descente.
+- La suite Chrome entière passe sur le PC, en vrai WebGPU : 106 essais sur 106, en 13 minutes. Les huit PR sont vertes, sauf la 1, que la 2 répare.
+- Erreurs commises, dans mes mesures :
+  - **Je comptais les images de la page, pas celles de la chaise.** Une chaise immobile donnait aussi 59,7. Le compte vient maintenant du moteur (`frames_drawn`).
+  - **Sur la leçon 145, mon doigt simulé visait une autre zone de dessin** : la chaise ne tournait pas. Mesure refaite, avec une image avant et une après.
+  - **J'ai cru le garde en panne** : la qualité ne montait pas après 50 secondes. De vrais doigts touchaient l'écran pendant une des mesures, et arrêtaient la chaise. La trace complète d'un essai raté le montre : 11,5 secondes de mouvement sur 23.
+- Vu, pas corrigé : les bords de la chaise sont en escalier au palier `normal` ; sur la page d'essai `?solid`, la zone de dessin dépasse le bas de l'écran, la chaise est donc un peu trop bas.
+
+---
+
+## 2026-12-27 — Le PC reprend la main : la 3D sur une vraie carte graphique, la phase d'essais s'ouvre
+
+![La chaise en WebGPU sur le PC de Yocthan : les veines du bois, l'usure de l'assise, les bagues claires](images/2026-12-27-chaise-webgpu-pc.png)
+
+- Contexte : « On commence la 3D et les tests sur PC » (Yocthan). La branche de la nuit devient la PR 8.
+- **`Model` devient `ADR-123`** : `ADR-122` désignait déjà la licence MIT, sur la branche de la candidature.
+- Vérifié sur le PC (Windows 11, Intel UHD, Chrome 159) :
+
+  | | |
+  |---|---|
+  | Construction sous Windows, C++ compris | `holo.exe` en 2 min 53, le moteur en 1 min 15, le léger en 22 s |
+  | `holo prepare` sur l'original de Poly Haven | 9 s ; `chaise.holo3d` identique à celui du nuage, à l'octet près |
+  | La chaise qui tourne, WebGPU (palier normal, 5 933 triangles) | 60 images par seconde, la pire en 17,6 ms ; 36 Mo comptés |
+  | La même, WebGL 2 (palier léger, 1 482 triangles) | 59,7 images par seconde, la pire en 34 ms ; 20 Mo comptés |
+  | Première image, moteur déjà venu | 0,09 s ; environ 2,4 s la toute première fois en WebGPU |
+
+- Les quatre essais Chrome de la 3D passent ici, en vrai WebGPU.
+- Limite : le fichier léger et la photo diffèrent de quelques octets entre Windows et Linux (l'arrondi du redimensionnement des images). Rien de visible.
+
+---
+
+## 2026-12-27 — `Model` : une chaise dans une page, en une ligne (étape 11 du plan 3D)
+
+![La leçon 145 dans Chrome, à la taille d'un téléphone : la chaise, puis tournée, puis de près](images/2026-12-27-model-chaise-en-une-ligne.png)
+
+(En WebGL 2, au palier léger : c'est l'aspect le plus simple de l'objet.)
+
+- Contexte : « Oui, construis `Model` comme ça » (Yocthan), après « Quelles sont tes propositions en vrai ? ». Même branche. `ADR-123`, leçon 145.
+- Fait :
+  - **Le mot** : `Model(source: "chaise.holo3d", label: "…")`, refusé sans description ; un `.glb` renvoie à `holo prepare`.
+  - **`holo prepare` écrit aussi la photo et le fichier léger** : une seule commande, et rien de plus dans la page. La photo est calculée sans carte graphique (`src/photo.rs`), avec les formules de `solid.wgsl`.
+  - **La page** (`web/model.js`) : la photo d'abord, l'objet à sa place quand il est prêt, les gestes, quatre objets à la fois. `chaise-legere.holo3d` s'appelle maintenant `chaise.light.holo3d`.
+- Mesuré, dans le nuage : 1,7 sur 255 d'écart moyen entre la photo et l'objet ; environ 1 Mo téléchargé au palier léger (le moteur 797 Ko, l'objet 152, la photo 45), sans compter le décodeur d'images ; 391 essais Rust et 106 essais Chrome sur 106, du premier coup.
+- Erreurs commises :
+  - **L'objet trop clair en WebGL 2.** La zone de dessin y est transparente et s'ajoutait au fond de la page. La page d'essai est noire : cela ne se voyait pas depuis l'étape 3. Un fond noir sous elle, et l'essai compare maintenant à la photo.
+  - **Les gestes perdus sans WebGPU.** Le moteur remplace la zone de dessin quand il se replie sur WebGL 2 ; les gestes restaient sur l'ancienne. Ils sont maintenant sur un cadre autour.
+  - **L'objet penchait quand on défilait par-dessus.** Il attend de connaître le sens du doigt.
+- Pas vérifié : un vrai téléphone ; la photo qui revient si WebGPU lâche en route (elle ne revient pas).
+
+## 2026-12-26 — Le lointain et les paliers (étapes 8 et 9 du plan 3D)
+
+![La chaise qu'on éloigne : complète, simplifiée, en points de moins en moins nombreux, puis un seul point](images/2026-12-26-chaise-au-loin.png)
+
+(Chaque vue est agrandie : à l'écran, la chaise rapetisse.)
+
+- Contexte : « Oui, commence l'étape 8, puis passe à la 9 » (Yocthan). Même branche.
+- **Le lointain** (`src/detail.rs`, `src/far.wgsl`) :
+  - Le moteur montre le niveau le plus simple dont l'écart reste sous un pixel. Il ne revient au précédent qu'avec une marge : un doigt qui hésite ne fait rien clignoter. D'un niveau à l'autre, les pixels passent chacun leur tour, en un quart de seconde.
+  - Sous 140 pixels de haut, les points apparaissent sur la chaise, puis elle s'efface derrière eux. Quatre points deviennent un à mesure que l'on recule, jusqu'à un seul.
+  - Différence avec le plan : la petite image de l'objet ne repasse pas par `mosaic.rs`. La carte graphique la lit elle-même, sinon les points auraient une ou deux images de retard sur la main. La règle est la même : un point par carré.
+- **Les paliers** (`Guard`, dans `src/detail.rs`) : `light` en WebGL 2, `normal` en WebGPU, jamais le nom de l'appareil. Une lenteur de trois secondes baisse un réglage : la densité, puis les images, puis les formes. Vingt secondes fluides en remontent un ; après une montée de trop, l'attente double. Le moteur compte aussi la mémoire qu'il réserve.
+- **Un fichier pour les appareils modestes**, `chaise-legere.holo3d` : 172 Ko (budget 300) au lieu de 728. Si l'appareil suit bien, la page télécharge le complet, et l'échange se fait quand ses images sont prêtes. `holo prepare --pixels 512 --triangles 2000` l'écrit.
+- Le palier, ses changements, les triangles, les images et la mémoire comptée se lisent avec `?measures=1`, et dans `window.__holo`. Le plan disait `?values`, qui montre les valeurs d'une page : la chaise n'en a pas.
+- Mesuré :
+
+  | | |
+  |---|---|
+  | Écart des niveaux 1, 2, 3 (annoncé ; 99 % de la surface ; le pire) | 1,5 ; 1,0 ; 2,0 mm — 4,2 ; 3,7 ; 5,7 mm — 15,8 ; 13,0 ; 21,6 mm |
+  | Marche arrière, 138 petits pas | la différence d'une image à l'autre ne fait que diminuer : aucun saut |
+  | WebGPU et WebGL 2 | la même image de près ; de petites différences au bord des points |
+
+- Erreurs commises :
+  - Une fonction d'entrée du programme de dessin en appelait une autre : refusé par WebGPU comme par WebGL 2, page noire. Aucun essai Rust ne le voit.
+  - Les premiers points pâlissaient jusqu'à se perdre dans le ciel : un barreau couvre très peu de son carré.
+  - Une première capture « au milieu du passage » ne montrait aucun passage. Refaite en comptant les images.
+- Limites : les ombres n'existent pas encore, le garde ne les règle donc pas. Un écran bloqué à 30 images par seconde (économie d'énergie) perd un cran de densité. Les seuils du garde sont des paris, à régler à l'étape 10 sur de vrais téléphones.
+- Vérifié : 387 essais Rust ; trois essais Chrome de la 3D, dont un avec une fausse horloge (l'appareil suit, puis peine) ; contre-épreuve : un passage brutal aux points fait échouer l'essai du recul. La suite Chrome entière, lancée en parties : 104 réussis sur 105. Le raté, « une page dans la page » (le focus du clavier, sans rapport avec la 3D), a réussi trois fois sur trois relancé seul ; la cause n'est pas établie.
+- Reste : l'étape 10, les mesures sur de vrais appareils, puis l'étape 11, les mots du langage.
+
+---
+
+## 2026-12-26 — Les images de la chaise (étape 7 du plan 3D)
+
+![La chaise avec ses veines, son usure et ses bagues claires, de loin et de près](images/2026-12-26-chaise-texturee.png)
+
+- Contexte : « Garde le ciel calculé, et passe à l'étape 7. De toute façon, s'il y aura des réparations à faire, on le fera dans les tests » (Yocthan). Même branche.
+- Fait :
+  - **`holo prepare` garde les images du modèle** : la couleur, le relief, la surface (creux, rugosité, métal), au même côté (`--pixels`, 1 024 par défaut), dans des fichiers KTX2 (Basis Universal ETC1S), avec toutes leurs tailles plus petites. Une section facultative de plus, `IMGS`.
+  - **Dans la page** : la chaise s'affiche d'abord dans sa couleur unie, puis prend ses images dès qu'elles sont décodées. Le décodeur officiel (`web/basis/`) tourne dans un fil à part, n'est chargé que pour un objet qui a des images, et s'arrête ensuite. S'il échoue, la couleur unie reste.
+  - Le format suit la carte graphique : ETC2, sinon BC, sinon ASTC, sinon sans compression. `&images=etc2`, `bc`, `astc`, `rgba` ou `none` l'impose.
+
+  | Mesure | |
+  |---|---|
+  | Fichier de la chaise | 728 Ko (217 avant) : couleur 142, relief 227, surface 92 |
+  | Décodeur, une fois par visiteur | 260 Ko avec gzip, 217 avec brotli |
+  | Mémoire graphique, trois images de 1 024 | ETC2 2,7 Mo ; BC et ASTC 4 Mo ; sans compression 16 Mo |
+  | Décodage, dans le nuage | 26 à 54 ms |
+
+- Le relief est rangé en deux images dans une (pente à droite, pente en haut) : mesuré, une erreur moyenne de 1,4° au lieu de 2,7°.
+- **WebGPU se vérifie enfin dans le nuage** : Chrome l'émule, mais ne l'amène pas à l'écran, même pour une page rouge ; il faut lire l'image dans la page, juste après son dessin. Vu ainsi, WebGPU et WebGL 2 donnent la même image à une nuance près, pour la chaise comme pour les dix matières. Réglages : `--enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --use-angle=swiftshader --use-vulkan=swiftshader --enable-features=Vulkan`.
+- Erreurs commises, toutes vues à l'écran et par aucun essai Rust :
+  - WebGL 2 lit en noir une pile d'une seule image (wgpu en fait une image simple). Les triangles se dessinent maintenant par groupe d'images.
+  - WebGL 2 refusait un choix entre entiers ; WebGPU lisait un « < » comme le début d'un type. Le premier donnait un écran noir, le second un écran blanc.
+  - Une vue immobile dormait à l'arrivée des images : la chaise restait unie jusqu'au premier toucher.
+- Limites : le budget léger (300 Ko) n'est pas tenu, un téléphone modeste télécharge tout le fichier : à régler avec les paliers (étape 9). Pas vu sur un vrai téléphone, et `basis-universal`, comme `meshopt`, compile du C++ : à vérifier sous Windows. Refusés avec leur raison : une image déplacée par le modèle (`KHR_texture_transform`), deux façons de poser les images dans une matière.
+- Vérifié : 380 essais Rust ; l'essai Chrome des objets pleins compare les quatre formats entre eux et essaie une image abîmée ; la suite Chrome entière, 103 réussis.
+- Reste : l'étape 8, les niveaux de détail et le lointain.
+
+---
+
+## 2026-12-26 — La matière et le ciel : la chaise en bois (étape 6 du plan 3D)
+
+![La chaise en bois sombre, de face et de côté, devant un ciel flou](images/2026-12-26-chaise-en-bois.png)
+
+- Contexte : « Quand la suite est finie, passe à l'étape 6 » (Yocthan). Même branche, `claude/laughing-davinci-6f1ly8`.
+- Fait :
+  - **La matière** : une couleur, une rugosité, une part de métal, le modèle de glTF. Une section facultative de plus dans le `.holo3d` (`MATL`) ; un fichier d'avant se lit toujours, en gris.
+  - **`holo prepare` lit les images du modèle** et en tire une matière unie par surface : la moyenne de ce que la surface montre vraiment. Près de la moitié de l'image de la chaise est un fond clair qu'aucune surface n'emploie : la moyenne de l'image entière aurait donné un autre bois. Résultat : `#422311`, rugosité 0,47.
+  - **Le ciel** (`sky.rs`) : une image calculée par le moteur, sans téléchargement. Elle éclaire, se reflète (plus floue quand la surface est rugueuse) et se voit derrière l'objet. Le soleil est une lumière à part.
+  - `?solid=materials` montre dix boules : un métal et une peinture, de poli à mat.
+
+![Dix boules : un métal en haut, une peinture en bas, de poli à mat](images/2026-12-26-matieres.png)
+
+- Vérifié : 378 essais Rust ; la suite Chrome entière, 103 réussis (en deux moitiés ; dans la première, la zone de dessin est restée bloquée une fois, sans cause trouvée, puis a réussi). L'essai des objets pleins compare aussi le ciel et le sol reflétés par un métal poli et par un métal mat ; contre-épreuve : avec une seule rugosité pour tous, il échoue.
+- Choix confirmés par Yocthan (« Garde le ciel calculé ») : un ciel calculé plutôt qu'une photo de ciel (Poly Haven), et ce ciel visible derrière l'objet, à la place du fond noir où le bois sombre se perdait.
+- Erreurs commises :
+  - 64 directions par point du ciel laissaient des stries sur le métal mat, vues à l'écran, par aucun essai. Il y en a 256.
+  - L'essai classait le cube vert de dos en « bois », car sombre lui aussi : la teinte se regarde avant la clarté.
+- Limites : la chaise est d'une seule couleur, sans veines, et ses vis de métal ont disparu dans la moyenne (étape 7) ; pas d'ombre, l'objet flotte. Pas vu : WebGPU, un vrai téléphone, la vitesse. Le ciel se calcule en 0,11 s ici, en natif : à mesurer sur un téléphone.
+- Une bibliothèque ajoutée, pour le PC seulement : `image` (JPEG et PNG).
+- Reste : l'avis de Yocthan sur la capture, puis l'étape 7, les textures.
+
+---
+
+## 2026-12-26 — La chaise dans le moteur (étape 5 du plan 3D)
+
+![La chaise grise dans Chrome : complète, d'en haut, et au niveau d'un téléphone modeste](images/2026-12-26-chaise-dans-chrome.png)
+
+- Contexte : « On passe au 5 » (Yocthan). Même branche, `claude/laughing-davinci-6f1ly8`.
+- Fait : `/mondes/big-bang.holo?solid=chair` télécharge `chaise.holo3d`, le vérifie en entier, et pose la chaise grise, qu'on tourne et qu'on approche comme le cube. `&level=0` à `3` choisit le niveau de détail (il se choisira seul à l'étape 8). Aucun mot nouveau dans le langage.
+- L'essai Chrome des objets pleins regarde aussi la chaise : la forme de face ; d'en haut, l'assise doit cacher les pieds et les barreaux ; un niveau absent est refusé. Contre-épreuve : sans la profondeur, il échoue bien sur la chaise.
+- Erreurs de l'étape 4, vues seulement en regardant la chaise dans Chrome :
+  - Au niveau 3, celui d'un téléphone modeste, des barreaux viraient au noir. La simplification gardait la forme, pas le côté vers lequel la surface regarde, donc pas la lumière. Elle compte maintenant les deux.
+  - Le journal annonçait un « écart en mètres » juste. C'est une **estimation** de meshoptimizer : mesuré à part, l'ancien niveau 4 s'écartait jusqu'à 110 mm, pour 20 annoncés. Ce niveau a disparu avec la correction. À reprendre à l'étape 8, qui choisit le niveau d'après cet écart.
+- La chaise refaite pèse 217 Ko : 11 866, 5 933, 2 966 et 1 482 triangles. L'image et le tableau de l'entrée suivante montrent la version d'avant.
+- Pas vu : WebGPU (Chrome, ici, retombe sur WebGL 2) et un vrai téléphone. Pas de mesure de vitesse non plus : le dessin est fait sans carte graphique.
+- Reste : l'étape 6, la matière et le ciel, avec une capture pour Yocthan.
+
+---
+
+## 2026-12-26 — `holo prepare` : la chaise devient un fichier `.holo3d` (étape 4 du plan 3D)
+
+![La chaise en cinq niveaux de détail, de face et de dos](images/2026-12-26-chaise-niveaux.png)
+
+- Contexte : le PC éteint, la session du nuage reprend, au feu vert de Yocthan (« Oui, le PC est éteint, commence l'étape 4 »). Branche `claude/laughing-davinci-6f1ly8`, posée sur `trois-d/premier-objet-plein`.
+- Fait :
+  - **Le format `.holo3d`, version 1** (`holo3d.rs`) : des données, jamais du code ; des sections, dont une inconnue est sautée si elle est facultative, refusée si elle est obligatoire. 10 octets par sommet. Les niveaux partagent leurs sommets, ceux du plus simple en premier : un appareil modeste n'en charge que le début. Le poids attendu est comparé au poids réel avant d'allouer.
+  - **L'outil** (`prepare.rs`) : lit `.gltf` et `.glb`, pose chaque objet à sa place, réunit les sommets communs, simplifie avec meshoptimizer (nommé par `ADR-049`). Il refuse : un modèle sans droits, un fichier hors du dossier du modèle, une taille fausse, une boucle, trop de triangles, un squelette, un modèle compressé.
+- **La chaise** (`moteur/mondes/chaise.holo3d`, 223 Ko, budget léger : 300) :
+
+  | Niveau | Triangles | Écart |
+  |---|---|---|
+  | 0 | 11 866 | 0 |
+  | 1 | 5 932 | 1,1 mm |
+  | 2 | 2 966 | 2,5 mm |
+  | 3 | 1 483 | 8,7 mm |
+  | 4 | 962 | 19,6 mm |
+
+- Vérifié : 372 essais Rust, dont onze nouveaux (chaque octet d'un fichier abîmé de plusieurs façons, des modèles hostiles) ; la compilation pour le navigateur, où l'outil n'entre pas ; l'essai Chrome des objets pleins. L'image ci-dessus vient d'un petit lecteur écrit à part, en Python : le format se relit donc sans le moteur.
+- Deux bibliothèques ajoutées, pour le PC seulement : `meshopt` et `serde_json`. `meshopt` compile du C++ : à vérifier sur le Windows de Yocthan.
+- Pas fait, par rapport à `ADR-049` : la géométrie n'est pas compressée par meshoptimizer (le fichier tient déjà dans le budget, et il faudrait un décodeur dans le navigateur) ; la version en points attend l'étape 8.
+- Erreur commise : l'écart permis au dernier niveau était de 5 % de l'objet ; les chiffres semblaient bons, l'image montrait des accoudoirs tordus. Ramené à 2 %. La leçon : regarder l'objet, pas seulement les nombres.
+- Les PR 5 et 6 sont vertes. La PR 7 est rouge pour un seul essai, celui du QR des comptes, sans lien avec la 3D : un champ cherché avant d'être là. Rejoué cinq fois dans le nuage : cinq réussites. À relancer, et à rendre plus patient s'il recommence.
+- Reste : l'étape 5, lire `chaise.holo3d` dans le moteur et poser la chaise grise dans le monde d'essai.
+
+---
+
 ## 2026-12-26 — La première 3D : la profondeur, les conventions, une boule devant un cube (étapes 1 à 3 du plan)
 
 ![Une boule dorée devant un cube vert, éclairés, sur un fond sombre](images/2026-12-26-premiere-3d.png)

@@ -334,6 +334,8 @@
         facade.hidden = false;
         facade.addEventListener("click", openEmbed);
       }
+      // Un objet en trois dimensions (ADR-122) : son module ne vient que si la page en montre un.
+      if (inside.querySelector(".holo-Model")) import("/model.js").then(({ watch }) => watch(inside)).catch(() => { /* la photo reste */ });
       for (const block of inside.querySelectorAll(".holo-in-view:not(.holo-seen)")) {
         if (watcher) watcher.observe(block);
         else block.classList.add("holo-seen");

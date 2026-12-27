@@ -61,8 +61,16 @@ pub mod filters;
 pub mod shared;
 // La zone de dessin du visiteur (ADR-115) : ses traits, des données lissées, simplifiées, bornées.
 pub mod sketch;
+/// Un objet en trois dimensions dans la page (ADR-123).
+pub mod model;
 /// Les objets pleins (ADR-049) : la caméra, les formes, les couleurs.
 pub mod solid;
+/// Ce qu'un objet montre selon sa distance et selon l'appareil (PLAN-3D, étapes 8 et 9).
+pub mod detail;
+/// Le ciel qui éclaire les objets pleins : une image calculée (ADR-049).
+pub mod sky;
+/// Le fichier d'un objet 3D préparé, `.holo3d` (ADR-049) : écrit et relu, tout vérifié.
+pub mod holo3d;
 pub mod styles;
 // Travailler un texte (ADR-103) : {code:upper}, {message:length}, {bio:max40}, Split ; et la table
 // des lettres d'Unicode, pour les compter comme une personne.
@@ -95,6 +103,14 @@ pub mod remote;
 // fois par holo serve. Sur le PC seulement (l'empreinte y est calculée avec sha2).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod copies;
+// Préparer un modèle glTF (ADR-049), `holo prepare` : sur le PC seulement, jamais chez le visiteur.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod photo;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod prepare;
+// Compresser les images d'un modèle, pour `holo prepare`.
+#[cfg(not(target_arch = "wasm32"))]
+mod compress;
 // Prévenir un visiteur quand sa page est fermée (ADR-119) : les clés VAPID du site, le chiffrement
 // des messages, les abonnements et leur envoi. Seulement holo serve, sur le PC (ring).
 #[cfg(not(target_arch = "wasm32"))]
@@ -278,6 +294,8 @@ pub fn vocabulary() -> String {
             "lowercase", "capitalize", "underline", "line-through", "bold", "italic", "normal", "solid", "dashed", "dotted", "members", "everyone",
             // Les formes de plus (ADR-111), pour `Shape(form:)` et `form:` dans un style.
             "hexagon", "star", "heart", "wave",
+            // Par où l'on traverse un objet (ADR-124), pour `Model(through:)`.
+            "all", "front",
         ]),
         list(&["count", "total", "year", "month", "day", "weekday", "hour", "minute", "account", "signedIn", "scroll"]),
         list(format::FORMATS),
