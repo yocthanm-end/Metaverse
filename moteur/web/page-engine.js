@@ -860,6 +860,38 @@
       if (kept) localStorage.setItem(`holo:${addressOf(path)}`, kept);
     } catch { /* stockage refusé ou plein : la page marche sans */ }
   }
+  // Ce que cet appareil gardait avant que le visiteur se connecte rejoint son compte (ADR-125) :
+  // présenté une fois au serveur, page par page. Il le relit avec méfiance, et ne le prend que si
+  // le compte n'a encore rien pour cette page ; l'appareil l'oublie alors, pour ne pas le montrer à
+  // qui vient après la déconnexion. Refusé, rien n'est perdu : l'appareil le garde pour un visiteur
+  // sans compte, avec une marque (`;@account`) qui évite de le présenter encore ; elle disparaît
+  // dès que ce visiteur change quelque chose. Une panne ne marque rien : la prochaine page réessaie.
+  // Rend l'état que le compte vient de prendre pour la page affichée, ou rien.
+  async function bringKept() {
+    if (!member) return "";
+    const asked = ";@account";
+    const present = async (key) => {
+      const stop = new AbortController();
+      const late = setTimeout(() => stop.abort(), 5000);
+      try {
+        const kept = localStorage.getItem(key);
+        const reply = await fetch(`${key.slice(5)}?keep`, { method: "POST", headers: { "content-type": "text/plain;charset=utf-8" }, body: kept, signal: stop.signal });
+        const state = reply.status === 200 ? await reply.text() : "";
+        if (state) localStorage.removeItem(key);
+        else if (reply.status < 500 && reply.status !== 401) localStorage.setItem(key, kept + asked);
+        return state;
+      } catch { return ""; /* pas de réseau, ou stockage refusé */ } finally { clearTimeout(late); }
+    };
+    try {
+      const here = `holo:${addressOf(path)}`;
+      const keys = Object.keys(localStorage).filter((key) => key.startsWith("holo:/") && !localStorage.getItem(key).endsWith(asked));
+      // La page affichée d'abord : le moteur part de ce que le compte vient de prendre. Les autres
+      // pages du site suivent, sans la faire attendre.
+      const state = keys.includes(here) ? await present(here) : "";
+      window.__holoBrought = Promise.all(keys.filter((key) => key !== here).map(present)); // pour les essais
+      return state;
+    } catch { return ""; /* stockage refusé */ }
+  }
 
   // La mémoire de visite (ADR-113) : visit: [prenom] retient ces valeurs le temps de la visite,
   // d'une page à l'autre du site, dans cet onglet seulement (sessionStorage : le navigateur
@@ -2285,9 +2317,11 @@
     // La page fabriquée par holo serve pour ce visiteur (ADR-074) : ses valeurs, gardées sur le
     // serveur après des touchers faits sans JavaScript. Le moteur repart de là, avec par-dessus ce
     // que ce navigateur a gardé (keep) : pour un visiteur que le serveur ne connaît pas, `visit`
-    // n'est que le départ de la page. Connecté, c'est l'état du compte, et lui seul.
+    // n'est que le départ de la page. Connecté, c'est l'état du compte, et lui seul, une fois que ce
+    // que l'appareil gardait l'a rejoint (ADR-125).
     const visit = !location.hash.slice(1) && root.querySelector(".holo-Page")?.dataset.visit;
-    if (visit) states.set(path, (!member && resume_over(source, visit, keptHere())) || visit);
+    const brought = await bringKept();
+    if (visit) states.set(path, brought || (!member && resume_over(source, visit, keptHere())) || visit);
     const received = !visit && !location.hash.slice(1) && root.querySelector(".holo-Page")?.dataset.received;
     if (received) {
       const dataName = data(source).split("|")[2];

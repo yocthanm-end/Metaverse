@@ -4260,30 +4260,29 @@ const tests = [
       await b.send("Emulation.setScriptExecutionDisabled", { value: false });
       await q.open(lesson, 300);
       const mixed = await shows(2, 1);
-      // Un compte : son état seul, et rien d'écrit dans le navigateur. Le toucher fait sans JavaScript
-      // l'a suivi (ADR-081) : pas gardé, 1.
-      const before = await stored();
+      // Un compte : ce que la page montrait l'a rejoint, le toucher fait sans JavaScript (ADR-081) et
+      // ce que l'appareil gardait (ADR-125) ; l'appareil, lui, n'a plus rien, et n'écrit plus rien.
       await q.open(`/account/signup?next=${lesson}`, 300);
       await q.type("#name", "Dora");
       await q.type("#password", password);
       await q.type("#again", password);
       await q.click('main form button[type="submit"]');
       await q.until(`document.readyState === "complete" && location.pathname === "${lesson}"`, 10000);
-      const accountStart = await shows(0, 1);
+      const accountStart = await shows(2, 1);
       await tap("Garde", 3);
-      const accountCounted = await shows(3, 1);
+      const accountCounted = await shows(5, 1);
       const mirrored = (await q.until("window.__holoMirrored", 5000)) && (await q.value("window.__holoMirrored.then(() => true)"));
-      const untouched = (await stored()) === before;
+      const forgotten = (await stored()) === "(rien)";
       await q.open(lesson, 300);
-      const accountBack = await shows(3, 1);
-      // Déconnecté : l'appareil retrouve ce que LUI avait gardé, jamais les valeurs du compte.
+      const accountBack = await shows(5, 1);
+      // Déconnecté : l'appareil repart d'une visite neuve, jamais des valeurs du compte.
       await q.open("/account", 300);
       await q.click('form[action="/account/signout"] button');
       await q.until(`document.readyState === "complete" && location.search === "?done=signedout"`, 10000);
       await q.open(lesson, 300);
-      const out = await q.until(`document.getElementById("page")?.innerText.includes("Gardé : 2.")`, 40000);
-      const ok = counted && back && mixed && accountStart && accountCounted && mirrored && untouched && accountBack && out;
-      return [ok, `compté : ${counted} ; rechargé, gardé 2 et perdu 0 : ${back} ; le serveur en sait un peu, 2 et 1 : ${mixed} ; compte neuf, 0 et 1 : ${accountStart}, compté 3 : ${accountCounted}, renvoyé : ${mirrored}, navigateur intact : ${untouched}, rechargé : ${accountBack} ; déconnecté, 2 de nouveau : ${out}${ok ? "" : ` ; page : ${await q.text().catch(() => "?")}`}`];
+      const out = await shows(0, 0);
+      const ok = counted && back && mixed && accountStart && accountCounted && mirrored && forgotten && accountBack && out;
+      return [ok, `compté : ${counted} ; rechargé, gardé 2 et perdu 0 : ${back} ; le serveur en sait un peu, 2 et 1 : ${mixed} ; compte neuf, 2 et 1 : ${accountStart}, compté 5 : ${accountCounted}, renvoyé : ${mirrored}, l'appareil a oublié : ${forgotten}, rechargé : ${accountBack} ; déconnecté, 0 et 0 : ${out}${ok ? "" : ` ; page : ${await q.text().catch(() => "?")}`}`];
     } finally {
       await b.send("Emulation.setScriptExecutionDisabled", { value: false });
       await forget();
@@ -4354,6 +4353,74 @@ const tests = [
       return [ok, `téléphone, sans JavaScript : ${phone} (nommé : ${named}) ; ordinateur, pas connecté : ${anonymous}, connecté : ${computer} ; avec JavaScript, compté : ${counted}, renvoyé : ${mirrored} ; un troisième appareil : ${third} ; déconnecté : ${out}`];
     } finally {
       await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      served.stop();
+    }
+  }],
+  ["le panier rempli avant d'avoir un compte le rejoint, sur tous ses appareils ; un compte qui a déjà le sien le garde, et rien n'est perdu (leçon 106, serve)", async (_, b) => {
+    // ADR-125 : `keep` gardait le panier dans le navigateur, et le compte naissait vide.
+    const served = await startHoloServe(["17-garder.holo", "106-le-panier-qui-suit-le-compte.holo"]);
+    const q = page(b, served.base);
+    const [other, lesson] = ["/17-garder.holo", "/106-le-panier-qui-suit-le-compte.holo"];
+    const says = (text, timeout = 40000) => q.until(`document.readyState === "complete" && document.getElementById("page")?.innerText.includes(${JSON.stringify(text)})`, timeout);
+    const kept = (address) => q.value(`localStorage.getItem("holo:${address}") ?? "(rien)"`);
+    const newDevice = () => b.send("Network.clearBrowserCookies").then(() => b.send("Storage.clearDataForOrigin", { origin: served.base, storageTypes: "cookies,local_storage" }));
+    const add = async (times) => { for (let i = 0; i < times; i++) await q.click('[data-name="Ajouter"]'); };
+    const password = "une phrase que je connais";
+    const fill = async (again) => {
+      await q.type("#name", "Lina");
+      await q.type("#password", password);
+      if (again) await q.type("#again", password);
+      await q.click('main form button[type="submit"]');
+      await q.until(`document.readyState === "complete" && location.pathname === "${lesson}"`, 10000);
+    };
+    try {
+      // Un visiteur sans compte : une valeur gardée sur une page, deux tableaux sur une autre.
+      await newDevice();
+      await q.open(other, 300);
+      await q.click('[data-name="Garde"]');
+      const first = await says("Gardé : 1.");
+      await q.open(lesson, 300);
+      await add(2);
+      const alone = await says("Dans le panier : 2");
+      // Il crée un compte par le lien de la page, qui l'y ramène : le panier l'attend, sans un geste
+      // de plus ; l'appareil a tout remis au compte, l'autre page aussi.
+      await q.click('#page a[href="/account/signup"]');
+      await q.until(`document.readyState === "complete" && location.pathname === "/account/signup"`, 10000);
+      await fill(true);
+      const joined = (await says("Dans le panier : 2")) && (await says("Tu es connecté sous le nom Lina"));
+      await q.until("window.__holoBrought", 5000);
+      await q.value("window.__holoBrought.then(() => true)");
+      const handed = [await kept(lesson), await kept(other)].join(" et ");
+      // Un autre appareil : le même compte, les deux pages.
+      await newDevice();
+      await q.open(`/account/signin?next=${lesson}`, 300);
+      await fill(false);
+      const computer = await says("Dans le panier : 2");
+      await q.open(other, 300);
+      const both = await says("Gardé : 1.");
+      // Déconnecté, l'appareil repart de zéro ; il y met cinq tableaux, puis se reconnecte : le compte
+      // garde les siens, et l'appareil n'a rien perdu pour qui n'est pas connecté.
+      const signOut = async () => {
+        await q.open("/account", 300);
+        await q.click('form[action="/account/signout"] button');
+        await q.until(`document.readyState === "complete" && location.search === "?done=signedout"`, 10000);
+      };
+      await signOut();
+      await q.open(lesson, 300);
+      const empty = await says("Dans le panier : 0");
+      await add(5);
+      await says("Dans le panier : 5");
+      await q.open(`/account/signin?next=${lesson}`, 300);
+      await fill(false);
+      const own = await says("Dans le panier : 2");
+      const marked = await q.until(`localStorage.getItem("holo:${lesson}") === "panier=5;@account"`, 10000);
+      await signOut();
+      await q.open(lesson, 300);
+      const safe = await says("Dans le panier : 5");
+      const ok = first && alone && joined && handed === "(rien) et (rien)" && computer && both && empty && own && marked && safe;
+      return [ok, `sans compte, 1 et 2 : ${first}, ${alone} ; compte créé, le panier y est : ${joined}, l'appareil garde : ${handed} ; un autre appareil, 2 et 1 : ${computer}, ${both} ; déconnecté, 0 : ${empty} ; cinq de plus puis reconnecté, le compte garde 2 : ${own}, déjà présenté : ${marked} ; déconnecté, les 5 y sont : ${safe}${ok ? "" : ` ; gardé : ${await kept(lesson).catch(() => "?")} ; page : ${await q.text().catch(() => "?")}`}`];
+    } finally {
+      await newDevice();
       served.stop();
     }
   }],

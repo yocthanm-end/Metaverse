@@ -30,6 +30,9 @@ pub const DATA_FOLDER: &str = "holo-data";
 const BODY_MAX: u64 = 65_536;
 /// L'état d'un visiteur, au plus : au-delà, il n'est pas gardé.
 const STATE_MAX: usize = 262_144;
+/// La demande par laquelle une page présente ce que son appareil gardait (`keep`) au compte du
+/// membre qui vient d'arriver (ADR-125).
+const KEEP_QUERY: &str = "keep";
 /// Un visiteur qui ne revient pas pendant trente jours est oublié.
 const FORGET_AFTER: u64 = 30 * 24 * 3600;
 /// Le nom du cookie qui porte le numéro du visiteur.
@@ -171,6 +174,9 @@ impl Site {
         .map_err(|e| e.to_string())?;
         // Une base faite avant les formulaires (ADR-075) reçoit leur colonne.
         let _ = base.execute("ALTER TABLE visits ADD COLUMN tried TEXT NOT NULL DEFAULT ''", []);
+        // `carried` : cet état vient d'être apporté au compte par le cookie du visiteur, et le membre n'y
+        // a pas encore touché ; ce que son appareil gardait peut encore passer par-dessus (ADR-125).
+        let _ = base.execute("ALTER TABLE visits ADD COLUMN carried INTEGER NOT NULL DEFAULT 0", []);
         // Le modèle de la page qui reçoit un message (ADR-078) : le quota se compte par modèle, pour
         // qu'on ne remplisse pas la base en inventant des adresses ; chaque message garde la sienne.
         let _ = base.execute("ALTER TABLE messages ADD COLUMN model TEXT NOT NULL DEFAULT ''", []);
@@ -209,6 +215,8 @@ impl Site {
         }
         match ask.method {
             "GET" | "HEAD" => self.get(ask, &path, raw),
+            // Ce que l'appareil gardait rejoint le compte (ADR-125) : à l'adresse de la page, `?keep`.
+            "POST" if query_of(ask.url) == KEEP_QUERY => self.bring_kept(ask, &path, raw),
             "POST" => self.gesture(ask, &path, raw),
             _ => Reply::text(405, "seuls GET et POST sont reçus"),
         }
@@ -418,6 +426,59 @@ impl Site {
         }
         headers.extend(common_headers());
         Reply { status: if mirror { 204 } else { 303 }, headers, body: Vec::new() }
+    }
+
+    /// Ce que l'appareil d'un membre gardait pour cette page (`keep`) avant qu'il se connecte rejoint
+    /// son compte (ADR-125), comme ce qu'il avait fait sans JavaScript (`bring_visits`, ADR-081) :
+    /// seulement si le compte n'a encore rien pour cette page. Le texte vient du navigateur, il est
+    /// donc relu avec la même méfiance que sur l'appareil : les seules valeurs que `keep` nomme,
+    /// chacune de sa sorte et dans ses bornes, posées sur l'état de départ. Une page qui partage des
+    /// valeurs ne prend rien : là, seuls des gestes disent qui a réservé.
+    ///
+    /// `200` et l'état du compte : pris, l'appareil oublie. `204` : rien n'est pris, il garde.
+    fn bring_kept(&self, ask: &Ask, path: &str, raw: &str) -> Reply {
+        let Some((file, holo, values)) = self.locate(path, raw).filter(|(_, holo, _)| holo.ends_with(".holo")) else { return Reply::text(404, "page introuvable") };
+        if !ask.origin.is_empty() && ask.origin.split("://").nth(1) != Some(ask.host) {
+            return Reply::text(403, "cette demande vient d'un autre site");
+        }
+        let Some(member) = crate::accounts::member_of(self, ask.cookie) else { return Reply::text(401, "seul un membre connecté a un compte à remplir") };
+        if ask.body.len() as u64 > BODY_MAX {
+            return Reply::text(413, "valeurs gardées trop lourdes");
+        }
+        let Ok(source) = source_for(&file, &values, Some(&member)) else { return Reply::text(404, "page introuvable") };
+        let nothing = || Reply { status: 204, headers: member_headers(), body: Vec::new() };
+        if !crate::shared_names(&source).is_empty() {
+            return nothing();
+        }
+        set_clock();
+        let start = self.starting_state(&source, &file, &holo, true);
+        // Un geste du même membre, sur un autre appareil, attend son tour : le compte reçoit l'un ou
+        // l'autre, jamais les deux mêlés.
+        let Ok(_gesture) = self.gestures.lock() else { return Reply::text(500, "arbitre indisponible") };
+        let Ok(base) = self.base.lock() else { return Reply::text(500, "base indisponible") };
+        let key = member.visit_key();
+        // Ce que le cookie de ce visiteur vient d'apporter (un toucher parti sans moteur) n'est pas
+        // encore l'état d'un membre : l'appareil passe par-dessus, comme avant la connexion.
+        let stored = base.query_row("SELECT state, carried FROM visits WHERE visitor = ?1 AND page = ?2", params![key, path], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))).optional();
+        let before = match stored {
+            Ok(None) => start,
+            Ok(Some((state, true))) => state,
+            _ => return nothing(),
+        };
+        let kept = crate::resume_over(&source, &before, &String::from_utf8_lossy(ask.body));
+        // Les valeurs liées à un champ passent en plus par la validation des saisies, comme celles
+        // d'un geste : le compte ne garde rien qu'un champ aurait refusé.
+        let state = if kept == before { kept } else { without_sounds(&crate::visitor_gesture(&source, &kept, &inputs_from_state(&source, &kept))) };
+        if state.is_empty() || state.len() > STATE_MAX {
+            return nothing();
+        }
+        // Une page à son départ ne dit rien au compte, qui garde sa place pour un autre appareil.
+        if state != before {
+            store_in(&base, &key, path, &Visit { state: state.clone(), tried: Vec::new() });
+        }
+        let mut headers = vec![("Content-Type".to_string(), "text/plain; charset=utf-8".to_string())];
+        headers.extend(member_headers());
+        Reply { status: 200, headers, body: state.into_bytes() }
     }
 
     /// Le fichier d'une page, et ce qui la décrit (ADR-078) : le fichier même de l'adresse ; sinon
@@ -1046,7 +1107,7 @@ fn stored_in(base: &Connection, visitor: &str, page: &str) -> Option<Visit> {
 fn store_in(base: &Connection, visitor: &str, page: &str, visit: &Visit) {
     let _ = base.execute(
         "INSERT INTO visits (visitor, page, state, tried, updated) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (visitor, page) DO UPDATE SET state = excluded.state, tried = excluded.tried, updated = excluded.updated",
+         ON CONFLICT (visitor, page) DO UPDATE SET state = excluded.state, tried = excluded.tried, updated = excluded.updated, carried = 0",
         params![visitor, page, visit.state, visit.tried.join(","), now() as i64],
     );
 }

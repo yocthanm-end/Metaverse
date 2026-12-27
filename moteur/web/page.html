@@ -462,7 +462,14 @@
     // Des valeurs gardées d'une visite précédente (keep) : le moteur les remet. Le visiteur est
     // déjà venu, son navigateur a sans doute gardé le moteur. Elles sont rangées sous l'adresse de
     // la page : un modèle (/profil/{id}.holo) en garde pour chaque adresse qu'il sert (ADR-090).
-    try { if (localStorage.getItem(`holo:${location.pathname}`)) load(); } catch { /* stockage refusé */ }
+    // Connecté, c'est le compte qui garde : le moteur vient seulement si cet appareil a encore, pour
+    // une page du site, quelque chose à faire rejoindre au compte (ADR-125). Le nom entier de la
+    // balise ne s'écrit pas ici : la copie hors-ligne le cherche dans le texte de la page, pour
+    // refuser celle d'un membre (holo-capabilities-worker.js).
+    try {
+      const member = document.querySelector('meta[name$="-account"]');
+      if (member ? Object.keys(localStorage).some((key) => key.startsWith("holo:/") && !localStorage.getItem(key).endsWith(";@account")) : localStorage.getItem(`holo:${location.pathname}`)) load();
+    } catch { /* stockage refusé */ }
     // La mémoire de visite (ADR-113) : des valeurs que le visiteur a données sur une autre page du
     // site, dans cet onglet, et que celle-ci retient aussi (visit: [prenom]). Le moteur les
     // reprend : il arrive tout de suite s'il y en a une, sinon au premier geste, comme d'habitude.

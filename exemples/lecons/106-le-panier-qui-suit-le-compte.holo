@@ -1,17 +1,19 @@
 // Leçon 106 — Le panier qui suit le compte
 //
 // Ce qu'on apprend :
-//   Rien de nouveau à écrire : un panier ordinaire, State(panier: 0) et ses règles.
+//   Rien de nouveau à écrire : un panier ordinaire, State(panier: 0) et ses règles, que l'appareil
+//   garde d'une visite à l'autre avec keep: [panier] (leçon 17).
 //   Avec holo serve, quand le visiteur est connecté, les valeurs de la page sont gardées par son
 //   compte, dans la base du site : il retrouve son panier sur son téléphone et sur son ordinateur.
-//   Ce qu'il avait mis dans le panier avant de se connecter le suit aussi.
+//   Ce qu'il avait mis dans le panier avant d'avoir un compte le rejoint tout seul, une fois, si le
+//   compte n'a encore rien pour cette page ; l'appareil, lui, l'oublie.
 //   Sans JavaScript, chaque toucher part au serveur, qui fait le calcul (le même arbitre) ; avec
 //   JavaScript, la page fait le calcul tout de suite, puis renvoie le toucher au serveur, qui le
-//   rejoue sur le panier du compte. Le serveur ne reçoit jamais de valeurs : seulement des gestes.
+//   rejoue sur le panier du compte.
 //   Pas connecté : le panier reste sur cet appareil.
 //
 // À essayer (avec holo serve, voir la leçon 104) :
-//   Connecte-toi, mets deux tableaux dans le panier.
+//   Sans te connecter, mets deux tableaux dans le panier, puis crée un compte : ils t'y attendent.
 //   Ouvre la même page sur ton téléphone (même Wi-Fi), connecte-toi : le panier y est.
 //   Déconnecte-toi : cet appareil repart d'un panier vide ; ton compte garde le sien.
 //
@@ -20,6 +22,7 @@
 Page(
   title: "Leçon 106 : le panier qui suit le compte",
   state: State(panier: 0),
+  keep: [panier],
   children: [
     H1("Le panier qui suit le compte"),
     P("Dans le panier : {panier} tableau(x)."),
@@ -31,7 +34,8 @@ Page(
       P("Tu es connecté sous le nom {account} : ton panier est gardé par ton compte. Ouvre cette page sur un autre appareil et connecte-toi : il y est."),
       A("Mon compte", to: "/account"),
     ], else: [
-      P("Tu n'es pas connecté : ton panier reste sur cet appareil."),
+      P("Tu n'es pas connecté : ton panier reste sur cet appareil. Crée un compte : il t'y suivra."),
+      A("Créer un compte", to: "/account/signup"),
       A("Se connecter", to: "/account/signin"),
     ]),
 
