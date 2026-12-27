@@ -60,6 +60,7 @@ grid-template-columns:repeat(auto-fill,minmax(min(100%,max(7.5rem,calc((100% - (
 .holo-model-how{position:absolute;left:8px;right:8px;bottom:8px;width:fit-content;margin:0 auto;padding:6px 12px;border-radius:12px;background:rgba(0,0,0,.7);color:#fff;font-size:14px;line-height:1.35;text-align:center;pointer-events:none}\
 .holo-model-how[hidden],.holo-Model:not([data-shown])>.holo-model-button{display:none}\
 .holo-model-button{position:absolute;top:max(8px,env(safe-area-inset-top));right:8px;width:44px;height:44px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.6);color:#fff;cursor:pointer}\
+.holo-model-matter{position:absolute;left:60px;right:60px;top:max(12px,env(safe-area-inset-top));width:fit-content;margin:0 auto;padding:7px 14px;border-radius:18px;background:rgba(0,0,0,.7);color:#fff;font-size:15px;line-height:1.35;text-align:center;pointer-events:none}.holo-model-matter:empty{padding:0}.holo-model-matter span{opacity:.85;font-variant-numeric:tabular-nums}\
 .holo-model-button:focus-visible{outline:3px solid #fff;outline-offset:-5px}\
 .holo-model-big{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:hidden;background:none}.holo-model-big::backdrop{background:none}\
 .holo-model-big .holo-model-view{touch-action:none;outline:0}\
@@ -119,7 +120,7 @@ transition:left .12s linear,top .12s linear,transform .12s linear}\
 :where(.holo-grip){cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-style:dashed}:where(html:not(.holo-js) .holo-grip){display:none}\
 :where(.holo-Lines>.holo-line:first-child .holo-up,.holo-Lines>.holo-line:last-child .holo-down){opacity:.4}.holo-movable.holo-dragging{outline:2px dashed currentColor;outline-offset:2px}.holo-movable.holo-dragging .holo-grip{cursor:grabbing}\
 :where(.holo-Page>.holo-modules){display:block;box-sizing:border-box;max-width:var(--holo-width,640px);margin:32px auto 0;font-size:0.85em}:where(.holo-modules>p){margin:0 0 4px 0}\
-@media print{.holo-Model>.holo-model-photo{visibility:visible!important}.holo-model-view,.holo-model-how,.holo-model-button{display:none!important}:where(.holo-move){display:none!important}}\
+@media print{.holo-Model>.holo-model-photo{visibility:visible!important}.holo-model-view,.holo-model-how,.holo-model-matter,.holo-model-button{display:none!important}:where(.holo-move){display:none!important}}\
 @media print{:where(.holo-Dialog:not([open]),.holo-Video,audio){display:none!important}:where(.holo-Page){min-height:0}:where(.holo-Page a[href^=\"http\"])::after{content:\" (\" attr(href) \")\";font-size:.85em}}";
 
 /// Entoure, dans le HTML en cours de fabrication, la condition d'un bloc `If` : `site_html`

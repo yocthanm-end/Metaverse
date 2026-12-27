@@ -167,12 +167,17 @@ function addressPage(template, model, query = "") {
   return prerenderedPage(template, model.file, model.folder, model.values, sharedOf(sharedKey(model.url, model)).values, query).replace('<meta charset="utf-8">', () => `<meta charset="utf-8"><meta name="holo-file" content="${content}">`);
 }
 
+// Déjà serrés : les serrer encore à fond ne gagne presque rien, et ferait attendre un objet 3D dix secondes.
+const DENSE = /\.(holo3d|jpe?g|png|webp|avif|woff2|mp4|webm|mp3|zip)$/i;
+// Un gros fichier (le moteur) serré à fond ferait attendre la première page dix-sept secondes ; un peu
+// moins serré, il est prêt en une demi-seconde, et pèse un sixième de plus.
+const quality = (path, size) => (DENSE.test(path) ? 1 : size > 500_000 ? 5 : 11);
 async function file(path) {
   const info = await stat(path);
   const entry = cache.get(path);
   if (entry && entry.mtime === info.mtimeMs) return entry;
   const raw = await readFile(path);
-  const br = brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } });
+  const br = brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: quality(path, raw.length) } });
   const result = { raw, br, mtime: info.mtimeMs };
   cache.set(path, result);
   return result;

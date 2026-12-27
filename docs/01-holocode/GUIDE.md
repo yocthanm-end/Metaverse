@@ -2647,10 +2647,10 @@ Page(
 Model { aspect-ratio: 1; }
 ```
 
-- **`source:`** est un objet préparé, rangé à côté du fichier. Pars d'un modèle en `.glb` ou en `.gltf` (Blender en enregistre), puis lance `holo prepare chair.glb chair.holo3d --rights "Auteur, source, licence"`. La commande écrit trois fichiers, à garder ensemble : `chair.holo3d`, `chair.light.holo3d` pour les appareils modestes, et `chair.jpg`, sa photo.
+- **`source:`** est un objet préparé, rangé à côté du fichier. Pars d'un modèle en `.glb` ou en `.gltf` (Blender en enregistre), puis lance `holo prepare chair.glb chair.holo3d --rights "Auteur, source, licence"`. La commande écrit trois fichiers, à garder ensemble : `chair.holo3d`, `chair.light.holo3d` pour les appareils modestes, et `chair.jpg`, sa photo. Si ton modèle a des images de 2 048 points ou plus, elle en écrit un quatrième, `chair.fine.holo3d`, que la page ne télécharge que lorsqu'on s'approche.
 - **`label:`** est obligatoire : c'est ce qu'entend une personne qui ne voit pas l'objet.
 - **En grand** : un toucher, un clic ou Entrée ouvre l'objet sur tout l'écran (le bouton du coin aussi). Il tourne alors dans tous les sens, par-dessus et par-dessous, sans se bloquer. ✕, Échap ou le retour du téléphone le remettent dans la page, vu en entier.
-- **S'approcher** : deux doigts, ou la molette, vont vers ce qu'ils montrent, jusqu'à toucher presque la surface.
+- **S'approcher** : deux doigts, ou la molette, vont vers ce qu'ils montrent, jusqu'à toucher presque la surface. De tout près, elle devient des points, qui se divisent en quatre à mesure qu'on avance ; un petit panneau dit qu'on est dans la matière. On en fait le tour, on ne la traverse pas.
 - **Dans la page** : un doigt de côté, ou la souris, tourne l'objet ; deux doigts, ou Ctrl et la molette, l'approchent ; de haut en bas, le doigt fait défiler la page. Au clavier, les flèches, + et −.
 - **La photo se montre d'abord**, et reste sans JavaScript ou sans carte graphique.
 - La lumière et la qualité sont l'affaire du moteur : un téléphone modeste reçoit l'objet léger.

@@ -200,7 +200,10 @@ function page(browser, base) {
   const { send } = browser;
   const value = async (expression) => {
     const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-    if (r.result?.exceptionDetails) throw new Error(`la question à la page a échoué : ${expression}`);
+    if (r.result?.exceptionDetails) {
+      const { exception, text } = r.result.exceptionDetails;
+      throw new Error(`la question à la page a échoué : ${exception?.description ?? exception?.value ?? text} — ${expression.slice(-300)}`);
+    }
     return r.result?.result?.value;
   };
   const p = {
@@ -3534,9 +3537,9 @@ const tests = [
       let before = Infinity;
       const levels = [];
       let last;
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 56; i++) {
         await p.value("window.__back(50)");
-        await pause(330);
+        await pause(250);
         last = await look();
         // Un peu de marge : les bords des points tombent plus ou moins bien sur les pixels.
         if (last[0] > before * 1.35 + 4000) faults.push(`un saut au pas ${i} : ${before} puis ${last[0]}`);
@@ -3594,7 +3597,7 @@ const tests = [
   ["un objet 3D dans une page (Model) : sa photo d'abord, puis l'objet au même endroit ; tourné et approché au doigt, à la souris et au clavier ; la page défile ; quatre objets à la fois ; sans JavaScript ou sans carte graphique, la photo (serve)", async (_, b) => {
     // ADR-123, leçon 145, servie par holo serve.
     const lesson = "145-un-objet-en-3d.holo";
-    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.jpg"]);
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.fine.holo3d", "145-chaise.jpg"]);
     writeFileSync(join(served.folder, "six.holo"), `Page(children: [ ${Array.from({ length: 6 }, (_, i) => `Model(source: "145-chaise.holo3d", label: "Une chaise, la numéro ${i + 1}")`).join(", ")} ])\nModel { margin: 0 0 900px 0; }\n`);
     const q = page(b, served.base);
     const faults = [];
@@ -3724,7 +3727,7 @@ const tests = [
   ["un objet 3D en grand (Model) : un toucher, un clic ou Entrée l'ouvre sur tout l'écran ; il tourne dans tous les sens sans se bloquer et on approche tout près ; ✕ et Échap le remettent dans la page, en entier (serve)", async (_, b) => {
     // ADR-123, leçon 145, servie par holo serve.
     const lesson = "145-un-objet-en-3d.holo";
-    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.jpg"]);
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.fine.holo3d", "145-chaise.jpg"]);
     const q = page(b, served.base);
     const faults = [];
     const big = `document.querySelector("dialog.holo-model-big[open] .holo-model-view")`;
@@ -3820,6 +3823,69 @@ const tests = [
       return [faults.length === 0, faults.length ? faults.join(" ; ") : "toucher, clic, Entrée ; onze gestes de tour, trois pincements ; ✕ et Échap"];
     } finally {
       await b.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
+      await b.send("Emulation.clearDeviceMetricsOverride");
+      served.stop();
+    }
+  }],
+  ["dans la matière (Model) : de tout près, la surface devient des points qui se divisent, un panneau le dit ; en tournant, l'œil ne traverse jamais l'objet ; les images fines n'arrivent que de près (serve)", async (_, b) => {
+    // ADR-123, leçon 145, servie par holo serve.
+    const lesson = "145-un-objet-en-3d.holo";
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.fine.holo3d", "145-chaise.jpg"]);
+    const q = page(b, served.base);
+    const faults = [];
+    const key = async (name, code, text) => { await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, windowsVirtualKeyCode: code, text }); await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, windowsVirtualKeyCode: code }); };
+    const panel = () => q.value(`document.querySelector("dialog.holo-model-big .holo-model-matter").textContent`);
+    const engineSays = () => q.value("window.__holo");
+    const asked = () => q.value(`performance.getEntriesByType("resource").some((r) => r.name.endsWith("145-chaise.fine.holo3d"))`);
+    // Ce qui change d'un pixel à un autre tout proche : presque rien dans du flou, beaucoup entre des points.
+    const grain = async () => q.value(`(async () => {
+      const image = await createImageBitmap(await (await fetch("data:image/png;base64,${(await b.send("Page.captureScreenshot", { format: "png" })).result.data}")).blob());
+      const pen = new OffscreenCanvas(390, 700).getContext("2d");
+      pen.drawImage(image, 0, 0);
+      const { data } = pen.getImageData(95, 250, 200, 200);
+      let sum = 0;
+      for (let i = 0; i < data.length - 16; i += 4) sum += Math.abs(data[i] - data[i + 12]);
+      return sum / (200 * 200);
+    })()`);
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until(`document.querySelector(".holo-Model[data-shown]")`))) throw new Error("l'objet n'arrive pas");
+      if (await asked()) faults.push("les images fines arrivent sans qu'on s'approche");
+      await q.value(`void document.querySelector(".holo-Model > .holo-model-button").click()`);
+      await q.until("document.querySelector('dialog.holo-model-big[open] .holo-model-view')", 3000);
+      await pause(400);
+      await q.value(`void document.querySelector("dialog.holo-model-big .holo-model-view").focus()`);
+      if (await panel()) faults.push(`vu en entier, le panneau dit « ${await panel()} »`);
+      // 1. On s'approche jusqu'au bout : des points, de plus en plus petits.
+      const sizes = [];
+      for (let i = 0; i < 60; i++) {
+        await key("+", 187, "+");
+        await pause(30);
+        const { point_mm: size } = await engineSays();
+        if (size && size !== sizes.at(-1)) sizes.push(size);
+      }
+      await pause(700);
+      const deep = await engineSays();
+      if (sizes.length < 4 || sizes.some((size, i) => i > 1 && size > sizes[i - 1] * 1.01)) faults.push(`les points ne se divisent pas : ${sizes.map((size) => size.toFixed(3))}`);
+      if (!/^Dans la matière · un point : 0,0\d+ mm$/.test(await panel())) faults.push(`le panneau dit « ${await panel()} »`);
+      const inside = await grain();
+      if (inside < 6) faults.push(`de tout près, du flou (${inside.toFixed(1)})`);
+      if (deep.tier !== "light" && !(await q.until("window.__holo.images_side === 2048", 8000))) faults.push(`les images fines n'arrivent pas : ${JSON.stringify(await engineSays())}`);
+      if (deep.tier === "light" && (await asked())) faults.push("un appareil modeste télécharge les images fines");
+      // 2. On tourne tout autour : l'œil reste hors de la matière.
+      let least = Infinity;
+      for (const [name, code, times] of [["ArrowRight", 39, 24], ["ArrowDown", 40, 24], ["ArrowLeft", 37, 12]]) {
+        for (let i = 0; i < times; i++) { await key(name, code); await pause(25); least = Math.min(least, (await engineSays()).gap_mm); }
+      }
+      if (!(least > 0.5)) faults.push(`l'œil frôle la matière à ${least} mm`);
+      // 3. On recule : le panneau s'en va, l'objet entier se retrouve.
+      for (let i = 0; i < 60; i++) { await key("-", 189, "-"); await pause(16); }
+      await pause(400);
+      if (await panel()) faults.push(`en reculant, le panneau reste : « ${await panel()} »`);
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `points de ${sizes[0].toFixed(2)} à ${sizes.at(-1).toFixed(3)} mm ; jamais à moins de ${least.toFixed(1)} mm en tournant ; palier ${deep.tier}, images de ${(await engineSays()).images_side}`];
+    } finally {
       await b.send("Emulation.clearDeviceMetricsOverride");
       served.stop();
     }

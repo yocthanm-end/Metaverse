@@ -47,7 +47,7 @@ nav a:focus-visible{outline:2px solid #fff;outline-offset:2px}</style>
       if (params.get("solid") === "chair") {
         const choice = (name) => params.get(name) ?? undefined;
         await (await import("/model.js")).show(document.getElementById("world"), {
-          engine, address: "/mondes/chaise.holo3d", light: "/mondes/chaise.light.holo3d",
+          engine, address: "/mondes/chaise.holo3d", light: "/mondes/chaise.light.holo3d", fine: "/mondes/chaise.fine.holo3d",
           tier: choice("tier"), level: choice("level") && Number(choice("level")), images: choice("images"),
         });
       } else await start_solid(document.getElementById("world"), params.get("solid"), params.get("tier") ?? undefined);

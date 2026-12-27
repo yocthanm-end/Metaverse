@@ -23,6 +23,9 @@
 //!   trouvent les sommets ; pour chaque matière, son image de chaque sorte ; le poids de chaque
 //!   image ; la place de chaque sommet ; puis les images, des fichiers KTX2 (Basis Universal ETC1S).
 //!
+//! - `FINE` (facultative) : le côté des images d'un second fichier, à côté de celui-ci
+//!   (`chaise.fine.holo3d`) : le même objet, plus net, que la page ne télécharge que de près.
+//!
 //! **Les niveaux partagent leurs sommets**, ceux du plus simple rangés les premiers : un appareil
 //! modeste n'envoie à sa carte graphique que le début de la liste.
 
@@ -133,6 +136,8 @@ pub struct Model {
     /// La matière de chaque sommet, par son numéro ; vide quand il n'y en a qu'une.
     pub matter: Vec<u8>,
     pub images: Option<Images>,
+    /// Le côté des images du fichier plus net rangé à côté, s'il y en a un.
+    pub fine: Option<u32>,
     /// Du plus fin au plus simple.
     pub levels: Vec<Level>,
 }
@@ -203,6 +208,10 @@ impl Model {
         if let Some(images) = &images {
             sections.push((*b"IMGS", false, images));
         }
+        let fine = self.fine.map(u32::to_le_bytes);
+        if let Some(fine) = &fine {
+            sections.push((*b"FINE", false, fine));
+        }
         assemble(&sections)
     }
 
@@ -223,7 +232,7 @@ impl Model {
         if count > MAX_SECTIONS {
             return Err(format!("{count} sections : {MAX_SECTIONS} au plus"));
         }
-        let (mut rights, mut geometry, mut matter, mut images) = (None, None, None, None);
+        let (mut rights, mut geometry, mut matter, mut images, mut fine) = (None, None, None, None, None);
         let mut next = HEADER + count * ENTRY;
         for entry in (0..count).map(|i| HEADER + i * ENTRY) {
             let name = bytes.get(entry..entry + 4).ok_or_else(short)?;
@@ -239,6 +248,7 @@ impl Model {
                 b"GEOM" => &mut geometry,
                 b"MATL" => &mut matter,
                 b"IMGS" => &mut images,
+                b"FINE" => &mut fine,
                 _ if required != 0 => return Err(format!("la section « {shown} » est obligatoire, et ce moteur ne la connaît pas : il faut un moteur plus récent")),
                 _ => continue,
             };
@@ -259,6 +269,10 @@ impl Model {
             (model.materials, model.matter) = read_materials(matter, model.vertices.len())?;
         }
         model.images = images.map(|bytes| Images::read(bytes, model.vertices.len(), model.materials.len())).transpose()?;
+        model.fine = fine.map(|bytes| {
+            let least = model.images.as_ref().map_or(MAX_IMAGE_SIDE, |images| images.side);
+            number(bytes, 0).filter(|side| bytes.len() == 4 && side.is_power_of_two() && *side > least && *side <= MAX_IMAGE_SIDE).ok_or("le fichier plus net n'a pas de sens")
+        }).transpose()?;
         Ok(model)
     }
 }
@@ -393,7 +407,7 @@ fn read_geometry(bytes: &[u8], rights: String) -> Result<Model, String> {
         }
         levels.push(Level { indices, vertices: used, error });
     }
-    Ok(Model { rights, frame, vertices, materials: vec![GREY], matter: Vec::new(), images: None, levels })
+    Ok(Model { rights, frame, vertices, materials: vec![GREY], matter: Vec::new(), images: None, fine: None, levels })
 }
 
 fn read_materials(bytes: &[u8], vertices: usize) -> Result<(Vec<Material>, Vec<u8>), String> {
@@ -431,7 +445,7 @@ mod tests {
         let vertices = [[-1.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 2.0, 2.0], [0.0, 0.0, 4.0]].map(|p| frame.pack(p, up)).to_vec();
         let wood = Material { color: [0.3, 0.15, 0.05], roughness: 0.6, metal: 0.0 };
         let iron = Material { color: [0.5; 3], roughness: 0.2, metal: 1.0 };
-        Model { rights: "Essai, CC0 — é".into(), frame, vertices, materials: vec![wood, iron], matter: vec![0, 0, 1, 1], images: None, levels: vec![Level { indices: vec![0, 1, 2, 1, 3, 2], vertices: 4, error: 0.0 }, Level { indices: vec![0, 1, 2], vertices: 3, error: 0.5 }] }
+        Model { rights: "Essai, CC0 — é".into(), frame, vertices, materials: vec![wood, iron], matter: vec![0, 0, 1, 1], images: None, fine: None, levels: vec![Level { indices: vec![0, 1, 2, 1, 3, 2], vertices: 4, error: 0.0 }, Level { indices: vec![0, 1, 2], vertices: 3, error: 0.5 }] }
     }
 
     /// Le même, avec deux images de quatre points de côté : seul leur en-tête compte ici.
@@ -463,6 +477,16 @@ mod tests {
             hostile[start + at..start + at + 4].copy_from_slice(&value.to_le_bytes());
             let refused = Model::read(&hostile).unwrap_err();
             assert!(refused.contains(why), "{at} : {refused} au lieu de « {why} »");
+        }
+    }
+
+    #[test]
+    fn a_finer_file_is_announced_only_when_it_is_finer() {
+        let model = Model { fine: Some(8), ..dressed() };
+        assert_eq!(Model::read(&model.write()).unwrap(), model);
+        for (model, why) in [(dressed(), 4), (dressed(), 12), (dressed(), 8192), (small(), 2048)] {
+            let hostile = Model { fine: Some(why), ..model }.write();
+            assert!(Model::read(&hostile).unwrap_err().contains("plus net"), "{why}");
         }
     }
 
@@ -564,6 +588,13 @@ mod tests {
         let bytes = include_bytes!("../mondes/chaise.light.holo3d");
         assert!(bytes.len() < 300 * 1024);
         let light = Model::read(bytes).unwrap();
+        // De près : les mêmes formes, des images deux fois plus nettes, dans un fichier qui ne se
+        // télécharge qu'alors.
+        let bytes = include_bytes!("../mondes/chaise.fine.holo3d");
+        assert!(bytes.len() < 3 * 1024 * 1024);
+        let fine = Model::read(bytes).unwrap();
+        assert_eq!((chair.fine, fine.fine), (Some(2048), None));
+        assert_eq!((&fine.levels, &fine.vertices, chair.images.as_ref().unwrap().side, fine.images.unwrap().side), (&chair.levels, &chair.vertices, 1024, 2048));
         let last = chair.levels.last().unwrap();
         assert_eq!((light.levels.len(), &light.levels[0], light.frame, &light.rights), (1, last, chair.frame, &chair.rights));
         assert_eq!(light.vertices, chair.vertices[..last.vertices]);

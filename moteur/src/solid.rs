@@ -61,9 +61,12 @@ pub const FOV: f32 = 0.7;
 /// Aussi loin que l'on recule, en rayons de l'objet.
 const FARTHEST: f32 = 400.0;
 
-/// D'aussi près que l'on approche, en rayons de l'objet : l'œil reste à cette distance de la surface.
-/// Le plan proche est trois fois plus près : rien de ce qu'on regarde n'est coupé.
-const CLOSEST: f32 = 0.06;
+/// D'aussi près que l'on approche, en rayons de l'objet : un millimètre et demi sur une chaise. On y voit
+/// la matière en points (`detail::grain`).
+const CLOSEST: f32 = 0.002;
+/// En tournant autour d'un endroit, l'œil laisse entre lui et la matière un quart de sa distance, et
+/// jamais plus que ceci, en rayons de l'objet.
+const BERTH: f32 = 0.06;
 
 /// `a + b × by`.
 fn along(a: Vec3, b: Vec3, by: f32) -> Vec3 {
@@ -71,8 +74,8 @@ fn along(a: Vec3, b: Vec3, by: f32) -> Vec3 {
 }
 
 /// Une caméra qui tourne autour d'un objet : le doigt ou la souris la font tourner, deux doigts ou la
-/// molette l'approchent. Elle passe par-dessus et par-dessous sans jamais se bloquer ; en approchant,
-/// elle ne traverse jamais la surface.
+/// molette l'approchent. Elle passe par-dessus et par-dessous sans jamais se bloquer. La matière est
+/// pleine : l'œil en fait le tour, il ne la traverse jamais.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     /// Ce qu'on regarde : le centre de l'objet, puis l'endroit dont on s'approche.
@@ -84,21 +87,32 @@ pub struct Camera {
     pub yaw: f32,
     /// De -π à π : au-delà d'un quart de tour, on voit l'objet tête en bas.
     pub pitch: f32,
+    /// De l'œil à la matière la plus proche, où qu'elle soit, en mètres.
+    pub gap: f32,
 }
 
 impl Camera {
     /// L'objet entier, un peu de côté et d'un peu haut, comme on regarde une chaise debout.
     pub fn around(target: Vec3, radius: f32) -> Camera {
         let radius = radius.max(1e-3);
-        Camera { target, center: target, radius, distance: Camera::home(radius), yaw: 0.5, pitch: 0.35 }
+        let distance = Camera::home(radius);
+        Camera { target, center: target, radius, distance, yaw: 0.5, pitch: 0.35, gap: distance - radius }
     }
     /// D'où l'on voit l'objet entier.
     fn home(radius: f32) -> f32 {
         radius / (FOV / 2.0).sin() * 1.15
     }
-    pub fn turn(&mut self, yaw: f32, pitch: f32) {
+    pub fn turn(&mut self, yaw: f32, pitch: f32, surface: &Surface) {
         self.yaw = (self.yaw + yaw).rem_euclid(TAU);
         self.pitch = (self.pitch + pitch + PI).rem_euclid(TAU) - PI;
+        self.clear(surface);
+    }
+    /// L'œil allait entrer dans la matière : il recule jusqu'à en sortir, sans quitter des yeux ce qu'il
+    /// regarde. Comme une main posée sur un objet, il ne passe pas au travers.
+    pub fn clear(&mut self, surface: &Surface) {
+        let berth = (self.distance * 0.25).min(self.radius * BERTH).min(self.gap).max(self.radius * CLOSEST / 2.0);
+        self.distance += surface.way_out(self.eye(), self.basis()[2], berth);
+        self.gap = surface.gap(self.eye()).unwrap_or((self.away() - self.radius).max(self.radius * BERTH));
     }
     /// L'objet est vu tête en bas : pour qu'il suive le doigt, il tourne alors dans l'autre sens.
     pub fn upside_down(&self) -> bool {
@@ -115,6 +129,7 @@ impl Camera {
         let wanted = (self.distance / factor).min(self.radius * FARTHEST);
         if wanted >= home {
             (self.target, self.distance) = (self.center, wanted);
+            self.clear(surface);
             return;
         }
         if factor <= 1.0 {
@@ -122,6 +137,7 @@ impl Camera {
             let back = (wanted - self.distance) / (home - self.distance).max(1e-6);
             self.target = along(self.target, sub(self.center, self.target), back);
             self.distance = wanted;
+            self.clear(surface);
             return;
         }
         // De plus loin, on vient d'abord là d'où l'on voit l'objet entier.
@@ -135,19 +151,37 @@ impl Camera {
             (self.target, self.distance) = (along(eye, forward, depth), depth);
         }
         let toward = along(along(forward, right, at[0]), up, at[1]);
-        let (toward, depth, closest) = match (surface.hit(eye, toward), ahead) {
-            (Some(depth), _) => (toward, depth, CLOSEST),
-            (None, Some(depth)) => (forward, depth, CLOSEST),
-            // Rien devant : on n'avance pas jusqu'à se perdre dans le vide.
-            (None, None) => (forward, self.distance, 0.3),
+        // Rien sous les doigts ni devant : on va vers la matière la plus proche de ce qu'on regarde.
+        let nearby = || {
+            let toward = sub(surface.nearest(self.target)?.1, eye);
+            surface.hit(eye, toward).map(|depth| (toward, depth))
         };
-        let factor = factor.min(depth / (self.radius * closest)).max(1.0);
+        let (toward, depth, closest, drift) = match (surface.hit(eye, toward), ahead) {
+            (Some(depth), _) => (toward, depth, CLOSEST, false),
+            (None, Some(depth)) => (forward, depth, CLOSEST, false),
+            (None, None) => match nearby() {
+                Some((toward, depth)) => (toward, depth, CLOSEST, true),
+                None => (forward, self.distance, 0.3, false),
+            },
+        };
+        let mut factor = factor.min(depth / (self.radius * closest)).max(1.0);
         let place = along(eye, toward, depth);
-        self.target = along(place, sub(self.target, place), 1.0 / factor);
-        self.distance = (self.distance / factor).max(self.radius * 1e-3);
+        // L'œil va droit vers cet endroit. Sur les côtés non plus, il ne frôle rien de trop près.
+        let berth = (self.radius * CLOSEST / 2.0).min(self.gap);
+        let free = |factor: f32| surface.gap(along(place, sub(eye, place), 1.0 / factor)).is_none_or(|gap| gap >= berth);
+        for _ in 0..12 {
+            if free(factor) {
+                break;
+            }
+            factor = factor.sqrt();
+        }
+        // Cet endroit reste sous les doigts ; s'il n'y était pas, il vient au milieu de l'écran.
+        self.target = along(place, sub(self.target, place), if drift { factor.powi(-3) } else { 1.0 / factor });
+        self.distance = (self.distance / factor).max(self.radius * 1e-4);
+        self.clear(surface);
     }
     /// Revient à l'objet entier, en douceur : `part` de 0 à 1 du chemin. Vrai quand on y est.
-    pub fn go_home(&mut self, part: f32) -> bool {
+    pub fn go_home(&mut self, part: f32, surface: &Surface) -> bool {
         let home = Camera::home(self.radius);
         self.target = along(self.target, sub(self.center, self.target), part);
         self.distance += (home - self.distance) * part;
@@ -155,6 +189,7 @@ impl Camera {
         if there {
             (self.target, self.distance) = (self.center, home);
         }
+        self.clear(surface);
         there
     }
     /// À droite, en haut et vers l'œil. Calculés d'après les angles : il n'y a pas de couture quand on
@@ -195,7 +230,16 @@ impl Camera {
     /// Ce que mesure à l'écran le bout de l'objet le plus proche : la part de la demi-hauteur que prend
     /// un mètre.
     pub fn metre(&self, aspect: f32) -> f32 {
-        1.0 / ((self.away() - self.radius).max(self.radius * CLOSEST) * (Camera::fov(aspect) / 2.0).tan())
+        Camera::metre_at(self.gap, aspect)
+    }
+    /// La même mesure, à cette distance de l'œil.
+    pub fn metre_at(depth: f32, aspect: f32) -> f32 {
+        1.0 / (depth.max(1e-6) * (Camera::fov(aspect) / 2.0).tan())
+    }
+    /// Au milieu de l'écran : à quelle distance est la matière, et combien de mètres y couvre le côté de
+    /// ses images. Rien quand on regarde à côté.
+    pub fn ahead(&self, surface: &Surface) -> Option<(f32, f32)> {
+        surface.met(self.eye(), self.basis()[2].map(|c| -c))
     }
     /// L'angle du plus petit cône qui contient l'objet, et la part de la demi-hauteur de l'écran que
     /// couvre son rayon.
@@ -209,8 +253,8 @@ impl Camera {
         multiply(&perspective(self.cone(1.0).0, 1.0, near, far), &self.look())
     }
     fn depths(&self) -> (f32, f32) {
-        let away = self.away();
-        ((away - self.radius * 1.5).max(self.radius * CLOSEST / 3.0), away + self.radius * 1.5)
+        // Le coin de l'écran voit de biais : à moins de la moitié de l'écart, rien n'est jamais coupé.
+        ((self.gap * 0.45).max(self.radius * 1e-5), self.away() + self.radius * 1.5)
     }
     /// La matrice qui mène du monde à l'écran. Les plans proche et lointain serrent l'objet : la
     /// profondeur garde ainsi toute sa finesse là où il est.
@@ -263,43 +307,176 @@ pub struct Vertex {
     pub paint: Paint,
 }
 
-/// La forme seule de l'objet, gardée pour savoir ce qui est sous le doigt.
+/// La forme seule de l'objet, gardée pour savoir ce qui est sous le doigt, et pour que l'œil n'entre pas
+/// dans la matière.
 #[derive(Debug, Clone, Default)]
 pub struct Surface {
     points: Vec<Vec3>,
-    corners: Vec<u32>,
+    /// La place de chacun sur ses images, en côtés d'image.
+    places: Vec<[f32; 2]>,
+    /// Pour chaque niveau de détail, ses triangles, et la boule qui contient chaque groupe de voisins :
+    /// on ne regarde de près que les groupes utiles.
+    levels: Vec<(Vec<u32>, Vec<(Vec3, f32)>)>,
+    /// Le niveau qui compte : le plus fin que l'appareil dessine.
+    level: usize,
+}
+
+const GROUP: usize = 32;
+
+fn length(a: Vec3) -> f32 {
+    dot(a, a).sqrt()
+}
+
+/// L'endroit d'un triangle le plus proche d'un point (Ericson, « Real-Time Collision Detection », 5.1.5).
+fn nearest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
+    let (ab, ac) = (sub(b, a), sub(c, a));
+    let (d1, d2) = (dot(ab, sub(p, a)), dot(ac, sub(p, a)));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let (d3, d4) = (dot(ab, sub(p, b)), dot(ac, sub(p, b)));
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let (d5, d6) = (dot(ab, sub(p, c)), dot(ac, sub(p, c)));
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return along(a, ab, d1 / (d1 - d3));
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return along(a, ac, d2 / (d2 - d6));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 >= d3 && d5 >= d6 {
+        return along(b, sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+    let all = va + vb + vc;
+    along(along(a, ab, vb / all), ac, vc / all)
 }
 
 impl Surface {
-    /// Les `triangles` premiers de cette surface : son niveau le plus fin.
-    pub fn of(mesh: &Mesh, triangles: usize) -> Surface {
-        Surface { points: mesh.vertices.iter().map(|v| v.position).collect(), corners: mesh.indices[..(triangles * 3).min(mesh.indices.len())].to_vec() }
+    /// `levels` : combien de triangles a chaque niveau, à la suite dans cette surface.
+    pub fn of(mesh: &Mesh, levels: &[usize]) -> Surface {
+        let points: Vec<Vec3> = mesh.vertices.iter().map(|v| v.position).collect();
+        let mut rest = &mesh.indices[..];
+        let levels = levels.iter().map(|triangles| {
+            let (corners, others) = rest.split_at((triangles * 3).min(rest.len()));
+            rest = others;
+            let ball = |corners: &[u32]| {
+                let sum = corners.iter().fold([0.0; 3], |sum, i| along(sum, points[*i as usize], 1.0));
+                let middle = sum.map(|c| c / corners.len() as f32);
+                (middle, corners.iter().map(|i| length(sub(points[*i as usize], middle))).fold(0.0, f32::max))
+            };
+            (corners.to_vec(), corners.chunks(GROUP * 3).map(ball).collect())
+        }).collect();
+        Surface { points, places: mesh.vertices.iter().map(|v| v.paint.at).collect(), levels, level: 0 }
     }
-    /// Où ce regard rencontre la surface d'abord : combien de fois `toward` depuis `eye`. Une face vue
-    /// de dos ne se dessine pas : elle n'arrête pas le regard.
-    pub fn hit(&self, eye: Vec3, toward: Vec3) -> Option<f32> {
-        let mut nearest = f32::MAX;
-        for corners in self.corners.chunks_exact(3) {
+    /// Le niveau le plus fin que l'appareil dessine : c'est lui que l'œil ne traverse pas.
+    pub fn use_level(&mut self, level: usize) {
+        self.level = level;
+    }
+    /// Les groupes de triangles que `useful` retient, d'après la boule qui les contient.
+    fn groups(&self, useful: impl Fn(Vec3, f32) -> bool) -> impl Iterator<Item = &[u32]> {
+        self.levels.get(self.level).into_iter().flat_map(|(corners, balls)| corners.chunks(GROUP * 3).zip(balls)).filter(move |(_, (middle, radius))| useful(*middle, *radius)).map(|(corners, _)| corners)
+    }
+    /// Tout ce que ce regard rencontre, dans le désordre : à combien de fois `toward`, de face ou de dos,
+    /// et les coins du triangle.
+    fn meet(&self, eye: Vec3, toward: Vec3, mut found: impl FnMut(f32, bool, &[u32])) {
+        let speed = dot(toward, toward);
+        let near = |middle: Vec3, radius: f32| {
+            let from = sub(middle, eye);
+            let side = cross(from, toward);
+            dot(side, side) <= radius * radius * speed * 1.001 && dot(from, toward) >= -radius * speed.sqrt()
+        };
+        for corners in self.groups(near).flat_map(|group| group.chunks_exact(3)) {
             let [a, b, c] = [0, 1, 2].map(|i| self.points[corners[i] as usize]);
             let (ab, ac) = (sub(b, a), sub(c, a));
             let across = cross(toward, ac);
             let facing = dot(ab, across);
-            if facing <= 0.0 {
+            if facing == 0.0 {
                 continue;
             }
             let from = sub(eye, a);
-            let u = dot(from, across);
+            let u = dot(from, across) / facing;
             let turned = cross(from, ab);
-            let v = dot(toward, turned);
-            if u < 0.0 || v < 0.0 || u + v > facing {
-                continue;
-            }
+            let v = dot(toward, turned) / facing;
             let far = dot(ac, turned) / facing;
-            if far > 0.0 && far < nearest {
-                nearest = far;
+            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0 {
+                found(far, facing > 0.0, corners);
             }
         }
-        (nearest < f32::MAX).then_some(nearest)
+    }
+    /// Où ce regard rencontre la surface d'abord : combien de fois `toward` depuis `eye`. Une face vue
+    /// de dos ne se dessine pas : elle n'arrête pas le regard.
+    pub fn hit(&self, eye: Vec3, toward: Vec3) -> Option<f32> {
+        self.met(eye, toward).map(|(far, _)| far)
+    }
+    /// La même rencontre, et combien de mètres y couvre le côté des images de l'objet.
+    fn met(&self, eye: Vec3, toward: Vec3) -> Option<(f32, f32)> {
+        let mut first: Option<(f32, [usize; 3])> = None;
+        self.meet(eye, toward, |far, front, corners| {
+            if front && first.is_none_or(|(nearest, _)| far < nearest) {
+                first = Some((far, [0, 1, 2].map(|i| corners[i] as usize)));
+            }
+        });
+        first.map(|(far, [a, b, c])| {
+            let across = cross(sub(self.points[b], self.points[a]), sub(self.points[c], self.points[a]));
+            let [[ax, ay], [bx, by], [cx, cy]] = [a, b, c].map(|i| self.places[i]);
+            let images = ((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)).abs();
+            (far, if images > 0.0 { (length(across) / images).sqrt() } else { 0.0 })
+        })
+    }
+    /// La distance d'un point à la matière ; rien quand il n'y en a pas.
+    pub fn gap(&self, point: Vec3) -> Option<f32> {
+        self.nearest(point).map(|(gap, _)| gap)
+    }
+    /// L'endroit de la matière le plus proche d'un point, et sa distance.
+    fn nearest(&self, point: Vec3) -> Option<(f32, Vec3)> {
+        // Au plus loin, le bout opposé de la boule la plus proche.
+        let least = self.levels.get(self.level)?.1.iter().map(|(middle, radius)| length(sub(*middle, point)) + radius).fold(f32::MAX, f32::min);
+        let best = std::cell::Cell::new((least * least * 1.001, point));
+        let near = |middle: Vec3, radius: f32| {
+            let least = (length(sub(middle, point)) - radius).max(0.0);
+            least * least <= best.get().0
+        };
+        for corners in self.groups(near).flat_map(|group| group.chunks_exact(3)) {
+            let place = nearest(point, [0, 1, 2].map(|i| self.points[corners[i] as usize]));
+            let away = sub(point, place);
+            if dot(away, away) < best.get().0 {
+                best.set((dot(away, away), place));
+            }
+        }
+        let (gap, place) = best.get();
+        (least < f32::MAX).then(|| (gap.sqrt(), place))
+    }
+    /// De combien avancer dans cette direction (de longueur 1) pour être hors de la matière, à `berth` de
+    /// toute surface. Zéro quand on y est déjà.
+    ///
+    /// Dedans ou dehors se compte sur le chemin qui reste : on sort de la matière par une face vue de dos,
+    /// on y entre par une face vue de face.
+    pub fn way_out(&self, from: Vec3, toward: Vec3, berth: f32) -> f32 {
+        let mut walls: Vec<(f32, bool)> = Vec::new();
+        self.meet(from, toward, |far, front, _| walls.push((far, front)));
+        walls.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Une arête touche deux triangles : ce n'est qu'une rencontre.
+        walls.dedup_by(|b, a| a.1 == b.1 && b.0 - a.0 < 1e-6);
+        let mut at = 0.0;
+        for _ in 0..256 {
+            let inside: i32 = walls.iter().filter(|(far, _)| *far > at).map(|(_, front)| if *front { -1 } else { 1 }).sum();
+            if let Some((next, _)) = walls.iter().find(|(far, _)| *far > at).filter(|_| inside > 0) {
+                at = *next;
+                continue;
+            }
+            match self.gap(along(from, toward, at)) {
+                Some(room) if room < berth * 0.999 => at += (berth - room).max(berth * 0.1),
+                _ => return at,
+            }
+        }
+        at
     }
 }
 
@@ -459,7 +636,7 @@ mod tests {
     #[test]
     fn the_axes_are_those_of_gltf_and_one_unit_is_one_metre() {
         // De face, à quatre mètres : X à droite, Y en haut, Z vers l'œil.
-        let camera = Camera { target: [0.0; 3], center: [0.0; 3], radius: 1.0, distance: 4.0, yaw: 0.0, pitch: 0.0 };
+        let camera = Camera { target: [0.0; 3], center: [0.0; 3], radius: 1.0, distance: 4.0, yaw: 0.0, pitch: 0.0, gap: 3.0 };
         let eye = camera.eye();
         assert!(near(eye[0], 0.0) && near(eye[1], 0.0) && near(eye[2], 4.0), "{eye:?}");
         let m = camera.view_projection(1.0);
@@ -481,7 +658,7 @@ mod tests {
         for aspect in [0.45, 1.0, 1.8] {
             let mut camera = Camera::around([2.0, 1.0, -3.0], 0.8);
             for step in 0..24 {
-                camera.turn(0.3, if step % 2 == 0 { 0.5 } else { -0.7 });
+                camera.turn(0.3, if step % 2 == 0 { 0.5 } else { -0.7 }, &Surface::default());
                 let m = camera.view_projection(aspect);
                 for (x, y, z) in [(0.8, 0.0, 0.0), (-0.8, 0.0, 0.0), (0.0, 0.8, 0.0), (0.0, -0.8, 0.0), (0.0, 0.0, 0.8), (0.0, 0.0, -0.8)] {
                     let p = project(&m, [2.0 + x, 1.0 + y, -3.0 + z]).unwrap();
@@ -504,7 +681,7 @@ mod tests {
             let place = [2.3, 1.2, -2.9];
             let mut before = project(&camera.view_projection(0.5), place).unwrap();
             for _ in 0..(TAU / 0.04) as usize {
-                camera.turn(yaw, pitch);
+                camera.turn(yaw, pitch, &Surface::default());
                 let now = project(&camera.view_projection(0.5), place).unwrap();
                 let step = (now[0] - before[0]).hypot(now[1] - before[1]);
                 assert!(step < 0.06, "un saut de {step} à {}", camera.pitch);
@@ -516,7 +693,7 @@ mod tests {
         // Un tour entier ramène à la même vue.
         let mut camera = start;
         for _ in 0..8 {
-            camera.turn(0.0, TAU / 8.0);
+            camera.turn(0.0, TAU / 8.0, &Surface::default());
         }
         assert!(near(camera.pitch, start.pitch));
     }
@@ -524,7 +701,7 @@ mod tests {
     #[test]
     fn what_is_under_the_fingers_stays_there_down_to_the_surface_and_back() {
         let ball = sphere(0.8, 64, 32, Material::paint([0.5; 3]));
-        let surface = Surface::of(&ball, ball.triangles());
+        let surface = Surface::of(&ball, &[ball.triangles()]);
         let from_front = Camera { yaw: 0.0, pitch: 0.0, ..Camera::around([0.0; 3], 0.8) };
         assert!((surface.hit(from_front.eye(), [0.0, 0.0, -1.0]).unwrap() - (from_front.distance - 0.8)).abs() < 1e-3);
         assert!(surface.hit(from_front.eye(), [0.0, 1.0, -1.0]).is_none(), "à côté");
@@ -540,10 +717,9 @@ mod tests {
                 let seen = project(&camera.view_projection(aspect), place).unwrap();
                 assert!((seen[0] - at[0]).abs() < 5e-3 && (seen[1] - at[1]).abs() < 5e-3, "{seen:?}");
                 assert!((0.0..1.0).contains(&seen[2]), "coupé par un plan : {seen:?}");
-                assert!(dot(camera.eye(), camera.eye()).sqrt() > 0.8, "l'œil n'entre pas dans l'objet");
+                assert!(camera.gap >= 0.8 * CLOSEST / 2.0, "l'œil n'entre pas dans l'objet");
             }
-            let gap = dot(camera.eye(), camera.eye()).sqrt() - 0.8;
-            assert!(gap < 0.8 * CLOSEST * 1.1, "tout près de la surface : {gap}");
+            assert!(camera.gap < 0.8 * CLOSEST * 1.5, "tout près de la surface : {}", camera.gap);
             // Reculer : le regard revient au centre, sans saut, et l'objet entier se retrouve.
             let mut before = camera.target;
             while camera.distance < 5.0 {
@@ -557,16 +733,89 @@ mod tests {
     }
 
     #[test]
+    fn the_matter_is_measured_from_outside_and_from_inside() {
+        let block = cube(1.0, Material::paint([0.5; 3]));
+        let surface = Surface::of(&block, &[block.triangles()]);
+        for (point, gap) in [([2.0, 0.0, 0.0], 1.5), ([0.1, 0.7, 0.2], 0.2), ([0.0, 0.1, 0.0], 0.4), ([1.5, 1.5, 0.0], 2f32.sqrt()), ([1.5, 1.5, 1.5], 3f32.sqrt())] {
+            assert!(near(surface.gap(point).unwrap(), gap), "{point:?} : {:?}", surface.gap(point));
+        }
+        assert!(Surface::default().gap([0.0; 3]).is_none());
+        // Dehors, et assez loin : on ne bouge pas. Dedans : on sort, et l'on garde l'écart demandé.
+        assert_eq!(surface.way_out([0.0, 0.0, 0.7], [0.0, 0.0, 1.0], 0.1), 0.0);
+        assert!((surface.way_out([0.1, 0.2, 0.0], [0.0, 0.0, 1.0], 0.1) - 0.6).abs() < 2e-3);
+        assert!((surface.way_out([0.1, 0.2, 0.52], [0.0, 0.0, 1.0], 0.1) - 0.08).abs() < 2e-3);
+        // Deux blocs à la suite : la place entre les deux suffit, ou ne suffit pas.
+        let two = block.clone().with(cube(1.0, Material::paint([0.5; 3])), [0.0, 0.0, 1.4]);
+        let surface = Surface::of(&two, &[two.triangles()]);
+        assert!((surface.way_out([0.1, 0.2, 0.0], [0.0, 0.0, 1.0], 0.1) - 0.6).abs() < 2e-3);
+        assert!((surface.way_out([0.1, 0.2, 0.0], [0.0, 0.0, 1.0], 0.3) - 2.2).abs() < 2e-3);
+    }
+
+    /// De tout près, on tourne autour de la chaise dans tous les sens : l'œil reste dehors, et rien de ce
+    /// qu'il voit n'est coupé.
+    #[test]
+    fn the_eye_goes_round_the_matter_and_never_through_it() {
+        let (mesh, shapes) = crate::holo3d::Model::read(include_bytes!("../mondes/chaise.holo3d")).unwrap().shapes();
+        let surface = Surface::of(&mesh, &shapes.iter().map(|s| s.triangles).collect::<Vec<_>>());
+        let (center, radius) = mesh.sphere();
+        let outside = |eye: Vec3| {
+            // Trois regards au hasard comptent ce qu'il reste à traverser : la majorité l'emporte.
+            let votes = [[0.31, 0.89, 0.33], [-0.72, 0.21, 0.66], [0.13, -0.95, -0.28]].iter().filter(|toward| {
+                let mut count = 0;
+                surface.meet(eye, **toward, |_, front, _| count += if front { -1 } else { 1 });
+                count <= 0
+            }).count();
+            votes >= 2
+        };
+        let (mut moved, mut pushed) = (0, 0);
+        for start in 0..24 {
+            let mut camera = Camera::around(center, radius);
+            camera.turn(start as f32 * 0.7, start as f32 * 1.3, &surface);
+            let at = [(start % 5) as f32 * 0.2 - 0.4, (start % 7) as f32 * 0.15 - 0.45];
+            for _ in 0..[30, 60, 120][start % 3] {
+                camera.approach(1.06, at, 0.45, &surface);
+            }
+            let close = camera.distance;
+            for step in 0..80 {
+                let before = camera.eye();
+                camera.turn([0.11, -0.07, 0.0][step / 27], [0.04, 0.09, -0.12][step / 27], &surface);
+                assert!(outside(camera.eye()), "départ {start}, pas {step} : l'œil est dans la matière");
+                assert!(camera.gap >= radius * CLOSEST * 0.49, "départ {start}, pas {step} : {}", camera.gap);
+                assert!(near(camera.gap, surface.gap(camera.eye()).unwrap()));
+                moved += usize::from(length(sub(camera.eye(), before)) > 0.0);
+            }
+            pushed += usize::from(camera.distance > close * 1.01);
+        }
+        assert!(moved > 1900 && pushed >= 12, "{moved} pas, {pushed} fois repoussé");
+    }
+
+    /// Au clavier, on s'approche du milieu de l'écran : s'il tombe dans un vide de l'objet, la matière la
+    /// plus proche y vient.
+    #[test]
+    fn aiming_at_a_hole_leads_to_the_matter_next_to_it() {
+        let pair = cube(0.4, Material::paint([0.5; 3])).with(cube(0.4, Material::paint([0.5; 3])), [1.0, 0.0, 0.0]);
+        let surface = Surface::of(&pair, &[pair.triangles()]);
+        let (center, radius) = pair.sphere();
+        let mut camera = Camera { yaw: 0.0, pitch: 0.0, ..Camera::around(center, radius) };
+        assert!(camera.ahead(&surface).is_none(), "le vide entre les deux cubes");
+        for _ in 0..80 {
+            camera.approach(1.15, [0.0; 2], 0.6, &surface);
+        }
+        let (depth, _) = camera.ahead(&surface).expect("la matière est au milieu de l'écran");
+        assert!(depth < radius * 0.01 && camera.gap >= radius * CLOSEST * 0.49, "{depth} {}", camera.gap);
+    }
+
+    #[test]
     fn going_home_finds_the_whole_object_again() {
         let ball = sphere(0.8, 32, 16, Material::paint([0.5; 3]));
-        let surface = Surface::of(&ball, ball.triangles());
+        let surface = Surface::of(&ball, &[ball.triangles()]);
         let start = Camera::around([0.0; 3], 0.8);
         let mut camera = start;
         camera.approach(30.0, [0.2, 0.2], 1.0, &surface);
-        assert!(camera.distance < 0.2);
-        let steps = (0..200).take_while(|_| !camera.go_home(0.2)).count();
+        assert!(camera.distance < 0.4, "{}", camera.distance);
+        let steps = (0..200).take_while(|_| !camera.go_home(0.2, &surface)).count();
         assert!(steps < 60, "{steps}");
-        assert_eq!(camera, start);
+        assert_eq!(Camera { gap: start.gap, ..camera }, start);
         // Dans le vide, à côté de l'objet, on n'avance pas jusqu'à se perdre.
         let mut camera = start;
         camera.approach(1e9, [0.0; 2], 1.0, &Surface::default());
@@ -578,7 +827,7 @@ mod tests {
         for aspect in [0.45, 1.8] {
             let mut camera = Camera::around([2.0, 1.0, -3.0], 0.8);
             camera.approach(0.1, [0.0; 2], aspect, &Surface::default());
-            camera.turn(0.7, 0.2);
+            camera.turn(0.7, 0.2, &Surface::default());
             let (_, half) = camera.cone(aspect);
             for place in [[2.3, 1.5, -3.2], [1.6, 0.6, -2.7]] {
                 let screen = project(&camera.view_projection(aspect), place).unwrap();
@@ -594,7 +843,7 @@ mod tests {
         // Un point vu par un rayon retombe, par la matrice, au même endroit de l'écran.
         for aspect in [0.45, 1.8] {
             let mut camera = Camera::around([2.0, 1.0, -3.0], 0.8);
-            camera.turn(2.1, -0.6);
+            camera.turn(2.1, -0.6, &Surface::default());
             let ([middle, right, up], eye) = (camera.rays(aspect), camera.eye());
             for (x, y) in [(0.0, 0.0), (1.0, 1.0), (-0.5, 0.8)] {
                 let place = [0, 1, 2].map(|i| eye[i] + camera.distance * (middle[i] + x * right[i] + y * up[i]));
@@ -619,6 +868,20 @@ mod tests {
         assert!(trial("chair").is_none());
         let (center, radius) = trial("cube").unwrap().sphere();
         assert!(center.iter().all(|c| near(*c, 0.0)) && near(radius, 0.75f32.sqrt()));
+    }
+
+    /// `cargo` accepte ces mots, Chrome les refuse, et l'écran reste noir.
+    #[test]
+    fn the_drawing_programs_use_no_reserved_word() {
+        const RESERVED: &str = " abstract active as asm async attribute auto await become cast catch class common compile const_cast constructor crate debugger decltype delete demote do dynamic_cast enum explicit export extends extern external fallthrough filter final finally friend from fxgroup get goto handle highp impl implements import inline instanceof interface layout lowp macro match mediump meta mod module move mut mutable namespace new nil noexcept noinline null nullptr of operator package packoffset pass patch point precise precision premerge priv protected pub public readonly ref regardless register require resource restrict self set shared sizeof smooth snorm static static_assert std subroutine super target template this throw trait try type typedef typeid typename typeof union unless unorm unsafe unsized use using varying virtual volatile where with writeonly yield ";
+        for (file, program) in [("solid", include_str!("solid.wgsl")), ("far", include_str!("far.wgsl")), ("renderer", include_str!("renderer.wgsl"))] {
+            for (line, text) in program.lines().enumerate() {
+                let code = text.split("//").next().unwrap_or("");
+                for word in code.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty()) {
+                    assert!(!RESERVED.contains(&format!(" {word} ")), "{file}.wgsl, ligne {} : « {word} » est réservé", line + 1);
+                }
+            }
+        }
     }
 
     #[test]

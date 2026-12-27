@@ -44,13 +44,14 @@ pub struct Far {
     pub points: [(u32, f32); 2],
 }
 
-/// Les points commencent quand l'objet fait 140 pixels de haut à l'écran ; à 90, il n'y a plus qu'eux.
-const POINTS_FROM: f32 = 140.0;
-const POINTS_FULL: f32 = 115.0;
-const SOLID_GONE: f32 = 90.0;
+/// Tant que l'œil distingue l'objet, il reste entier. Les points ne commencent que sous 26 pixels de la
+/// page, la taille d'une icône ; à 8, il n'y a plus qu'eux.
+const POINTS_FROM: f32 = 26.0;
+const POINTS_FULL: f32 = 20.0;
+const SOLID_GONE: f32 = 8.0;
 /// Le plus petit point, en pixels de la page : au-dessous, quatre points n'en font plus qu'un.
-const SMALLEST: f32 = 3.0;
-pub const GRID_MAX: u32 = 32;
+const SMALLEST: f32 = 1.5;
+pub const GRID_MAX: u32 = 16;
 
 /// `size` : la largeur de l'objet à l'écran, en pixels de la page.
 pub fn far(size: f32) -> Far {
@@ -61,6 +62,18 @@ pub fn far(size: f32) -> Far {
     let born = if side == 1 { 1.0 } else { smooth(1.0, 1.4, size / side as f32 / SMALLEST) };
     // Les points d'abord, puis l'objet s'efface : jamais un trou entre les deux.
     Far { solid: smooth(SOLID_GONE, POINTS_FULL, size), points: [(side, shown * born), ((side / 2).max(1), shown * (1.0 - born))] }
+}
+
+/// De tout près, la matière se fragmente : chaque point de ses images devient un point de matière dès
+/// qu'il mesure autant de pixels de la page. En s'approchant encore, il en devient quatre, et ainsi de
+/// suite. `solid.wgsl` compte pareil.
+pub const GRAIN: f32 = 5.0;
+
+/// Ce que mesure un point de matière, en mètres, vu à `pixels` pixels de la page par mètre ; rien tant que
+/// la surface est lisse. `texel` : ce que mesure un point des images.
+pub fn grain(texel: f32, pixels: f32) -> Option<f32> {
+    let size = texel * pixels / GRAIN;
+    (size >= 1.0 && size.is_finite()).then(|| texel / size.log2().floor().exp2())
 }
 
 /// Ce que le moteur règle selon l'appareil. Les ombres rejoindront cette liste quand il y en aura.
@@ -75,7 +88,7 @@ pub struct Settings {
 }
 
 const DENSITIES: [f64; 3] = [2.0, 1.5, 1.0];
-const IMAGES: [u32; 3] = [2048, 1024, 512];
+const IMAGES: [u32; 3] = [4096, 2048, 512];
 const TRIANGLES: [usize; 3] = [12_000, 7_000, 2_000];
 /// Les paliers et leur marche : entre deux paliers, un réglage à la fois, la densité, puis les images,
 /// puis les formes.
@@ -207,10 +220,11 @@ mod tests {
 
     #[test]
     fn far_away_the_object_becomes_points_then_one_point_without_a_jump() {
-        assert_eq!(far(600.0).solid, 1.0);
-        assert!(far(600.0).points.iter().all(|(_, opacity)| *opacity == 0.0));
-        let mut before = far(200.0);
-        let mut size = 200.0f32;
+        // Grande comme une icône, la chaise est encore entière.
+        assert_eq!(far(27.0).solid, 1.0);
+        assert!(far(27.0).points.iter().all(|(_, opacity)| *opacity == 0.0));
+        let mut before = far(40.0);
+        let mut size = 40.0f32;
         while size > 1.0 {
             size *= 0.998;
             let now = far(size);
@@ -218,7 +232,7 @@ mod tests {
             assert!(now.solid >= 1.0 || size < POINTS_FULL);
             assert!(now.solid + points >= 0.999, "un trou à {size}");
             // Chaque grille arrive et repart doucement.
-            for grid in [32, 16, 8, 4, 2, 1] {
+            for grid in [16, 8, 4, 2, 1] {
                 let seen = |far: &Far| far.points.iter().filter(|p| p.0 == grid).map(|p| p.1).sum::<f32>();
                 assert!((seen(&now) - seen(&before)).abs() < 0.05, "la grille {grid} saute à {size}");
             }
@@ -226,6 +240,17 @@ mod tests {
             before = now;
         }
         assert_eq!(before, Far { solid: 0.0, points: [(1, 1.0), (1, 0.0)] });
+    }
+
+    #[test]
+    fn up_close_each_point_becomes_four() {
+        // Un point d'image d'un millimètre : lisse à 4 pixels, puis un point, puis quatre fois plus.
+        assert_eq!(grain(0.001, 4000.0), None);
+        assert_eq!(grain(0.001, 5100.0), Some(0.001));
+        assert_eq!(grain(0.001, 9900.0), Some(0.001));
+        assert_eq!(grain(0.001, 10_100.0), Some(0.0005));
+        assert_eq!(grain(0.001, 161_000.0), Some(0.001 / 32.0));
+        assert_eq!(grain(0.0, f32::INFINITY), None, "un objet sans images");
     }
 
     /// Combien de changements en `seconds` secondes d'images de `ms`.
@@ -251,7 +276,7 @@ mod tests {
             let moved = [pair[0].density > pair[1].density, pair[0].images > pair[1].images, pair[0].triangles > pair[1].triangles];
             assert_eq!(moved, [i % 3 == 0, i % 3 == 1, i % 3 == 2], "marche {i}");
         }
-        assert_eq!(Guard::new("normal").unwrap().settings(), Settings { density: 1.5, images: 1024, triangles: 7_000 });
+        assert_eq!(Guard::new("normal").unwrap().settings(), Settings { density: 1.5, images: 2048, triangles: 7_000 });
         assert_eq!(steps[6], Settings { density: 1.0, images: 512, triangles: 2_000 });
         assert!(Guard::new("ultra").is_none());
     }

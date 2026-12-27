@@ -12,10 +12,11 @@ async function download(address, signal) {
 }
 
 // `engine` : le moteur, démarré ; `address` : le fichier complet ; `light` : le même objet, pour un
-// appareil modeste ; `signal` : tout s'arrête quand l'objet s'en va.
+// appareil modeste ; `fine` : le même encore, plus net, téléchargé seulement quand on s'en approche et que
+// le fichier complet l'annonce ; `signal` : tout s'arrête quand l'objet s'en va.
 // Pour essayer : `tier` (high, normal, light) fixe le palier, `level` le niveau de détail, `images` le
 // format des images (none : sans elles). Dès que l'un est donné, le garde ne règle plus rien.
-export async function show(canvas, { engine, address, light, tier, level, images, signal }) {
+export async function show(canvas, { engine, address, light, fine, tier, level, images, signal }) {
   const free = tier === undefined && level === undefined && images === undefined;
   // Sans WebGPU, l'appareil commence au palier léger : son fichier d'abord, le complet s'il suit bien.
   const modest = free ? window.__holoWithoutWebGPU || !(await navigator.gpu?.requestAdapter().catch(() => null)) : tier === "light" && level === undefined;
@@ -38,12 +39,18 @@ export async function show(canvas, { engine, address, light, tier, level, images
       const settings = latest;
       latest = null;
       try {
-        if (partial && (settings.images > LIGHT.images || settings.triangles > LIGHT.triangles)) {
-          const bytes = await download(address, signal);
+        const change = async (file) => {
+          const bytes = await download(file, signal);
           signal?.throwIfAborted();
-          const whole = engine.place_model(bytes);
+          wanted = engine.place_model(bytes);
+        };
+        if (partial && (settings.images > LIGHT.images || settings.triangles > LIGHT.triangles)) {
+          await change(address);
           partial = false;
-          wanted = whole;
+        } else if (settings.close && fine) {
+          const file = fine;
+          fine = null; // une seule fois, même s'il ne vient pas
+          await change(file);
         }
         const skip = engine.await_images();
         if (skip !== undefined) await dress(skip);
@@ -119,7 +126,7 @@ async function start(box) {
     held.stage = viewOf(box, engine, end.signal);
     const stem = box.dataset.model;
     const options = { engine, address: `${stem}.holo3d`, signal: end.signal };
-    await show(held.stage.firstChild, { ...options, light: `${stem}.light.holo3d` });
+    await show(held.stage.firstChild, { ...options, light: `${stem}.light.holo3d`, fine: `${stem}.fine.holo3d` });
     // La première image de l'objet habillé est dessinée : elle prend la place de la photo.
     await nextFrame();
     await nextFrame();
@@ -321,7 +328,19 @@ function viewOf(box, engine, signal) {
   });
   // La carte graphique a lâché l'objet : la photo revient.
   stage.addEventListener("webglcontextlost", () => { if (live.get(box)?.stage === stage) { failed.add(box); release(box); } }, true);
-  stage.append(canvas);
+  // Assez près pour voir la matière en points : un petit panneau dit qu'on y est, et ce que mesure un point.
+  const matter = document.createElement("p");
+  matter.className = "holo-model-matter";
+  matter.setAttribute("role", "status");
+  const size = document.createElement("span");
+  size.ariaHidden = "true"; // elle change sans cesse : le lecteur d'écran n'annonce que l'entrée
+  engine.on_matter((metres) => {
+    if (metres === undefined) return matter.replaceChildren();
+    const mm = (metres * 1000).toLocaleString(box.closest("[lang]")?.lang || undefined, { maximumSignificantDigits: 1 });
+    size.textContent = ` · ${box.dataset.point.replace("{}", mm)}`;
+    if (!matter.firstChild) matter.append(box.dataset.matter, size);
+  });
+  stage.append(canvas, matter);
   box.insertBefore(stage, how);
   return stage;
 }

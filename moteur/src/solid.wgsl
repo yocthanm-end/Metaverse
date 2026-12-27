@@ -11,7 +11,8 @@ struct Frame {
     // w vaut 1 quand les images de l'objet sont prêtes ; avant, sa matière unie.
     sun_color: vec4<f32>,
     // Le regard au milieu de l'écran, puis vers son bord droit et son bord haut. middle.w : où en est
-    // le passage d'un niveau de détail au suivant, de 0 à 1 ; right.w vaut 1 pour celui qui s'en va.
+    // le passage d'un niveau de détail au suivant, de 0 à 1 ; right.w vaut 1 pour celui qui s'en va ;
+    // up.w : le plus petit point de matière, en pixels de l'écran.
     middle: vec4<f32>,
     right: vec4<f32>,
     up: vec4<f32>,
@@ -155,6 +156,69 @@ fn fs(o: Output) -> @location(0) vec4<f32> {
     return lit(o);
 }
 
+// La matière vue de tout près (`detail::grain`) : chaque point de ses images devient une bille à sa
+// couleur ; en s'approchant encore, quatre plus petites la remplacent, chacune un peu différente.
+struct Grain {
+    // De 0, une surface lisse, à 1, des points.
+    shown: f32,
+    color: vec3<f32>,
+    // La pente de la bille, dans les deux sens de l'image.
+    tilt: vec2<f32>,
+};
+
+fn chance(cell: vec2<f32>) -> f32 {
+    let at = vec2<u32>(vec2<i32>(cell));
+    var h = (at.x * 2654435761u) ^ (at.y * 2246822519u);
+    h = (h ^ (h >> 15u)) * 739982445u;
+    h = h ^ (h >> 12u);
+    return f32(h & 65535u) / 65535.0;
+}
+
+fn vary(at: vec2<f32>) -> f32 {
+    return 0.86 + 0.28 * chance(floor(at));
+}
+
+// Une bille dans son carré : sa pente, et ce qu'elle en couvre. `pixel` : ce que mesure un pixel.
+fn bead(at: vec2<f32>, pixel: f32) -> vec3<f32> {
+    let away = fract(at) * 2.0 - 1.0;
+    let cover = 1.0 - smoothstep(0.94 - 2.0 * pixel, 0.94 + pixel, length(away));
+    return vec3<f32>(away * cover * 0.7, cover);
+}
+
+// Entre les billes, l'ombre ; elles sont plus claires d'autant, pour que la matière ne s'assombrisse pas.
+fn lightness(cover: f32) -> f32 {
+    return 0.3 + 1.0 * cover;
+}
+
+// La couleur de l'image au milieu de la bille.
+fn bead_color(place: vec2<f32>, many: f32) -> vec3<f32> {
+    let middle = (floor(place * many) + 0.5) / many;
+    return textureSampleLevel(color_image, smooth_image, middle / vec2<f32>(textureDimensions(color_image)), 0.0).rgb;
+}
+
+// `place` : l'endroit sur l'image, compté en points de celle-ci.
+fn grain(place: vec2<f32>) -> Grain {
+    let step = max(length(dpdx(place)), length(dpdy(place)));
+    // Un point de l'image, compté en plus petits points de matière.
+    let wide = 1.0 / max(step * frame.up.w, 1e-9);
+    var g = Grain(smoothstep(0.6, 1.1, wide), vec3<f32>(0.0), vec2<f32>(0.0));
+    if (g.shown > 0.0) {
+        let level = log2(max(wide, 1.0));
+        let whole = min(floor(level), 12.0);
+        let many = f32(1u << u32(whole));
+        // Les quatre suivantes arrivent quand il y a la place.
+        let coming = smoothstep(0.55, 1.0, level - whole);
+        let now = bead(place * many, step * many);
+        let next = bead(place * many * 2.0, step * many * 2.0);
+        // Chacune varie un peu, comme la bille dont elle vient.
+        let parent = select(vary(place * many * 0.5), 1.0, whole < 0.5);
+        let own = select(vary(place * many), 1.0, whole < 0.5);
+        g.color = mix(bead_color(place, many) * parent * own * lightness(now.z), bead_color(place, many * 2.0) * own * vary(place * many * 2.0) * lightness(next.z), coming);
+        g.tilt = mix(now.xy, next.xy, coming);
+    }
+    return g;
+}
+
 fn lit(o: Output) -> vec4<f32> {
     // Les parenthèses comptent : sans elles, WebGPU lit « < » comme le début d'un type.
     let has = select(vec3<bool>(false), (o.images.xyz < vec3<u32>(255u)), frame.sun_color.w > 0.5);
@@ -162,8 +226,12 @@ fn lit(o: Output) -> vec4<f32> {
     let painted = textureSample(color_image, smooth_image, o.place).rgb;
     let relief = textureSample(relief_image, smooth_image, o.place).ra * 2.0 - 1.0;
     let worn = textureSample(surface_image, smooth_image, o.place).rgb;
-    let base = select(o.color, painted, has.x);
-    let n = select(normalize(o.normal), embossed(o, relief), has.y);
+    let points = grain(o.place * vec2<f32>(textureDimensions(color_image)));
+    let shown_points = select(0.0, points.shown, has.x);
+    let base = mix(select(o.color, painted, has.x), points.color, shown_points);
+    // Le vert du relief monte, la place sur l'image descend.
+    let slope = select(vec2<f32>(0.0), relief, has.y) + points.tilt * vec2<f32>(1.0, -1.0) * shown_points;
+    let n = select(normalize(o.normal), embossed(o, slope), has.y || shown_points > 0.0);
     let surface = select(vec3<f32>(1.0, o.surface), worn, has.z);
     let to_eye = normalize(frame.eye.xyz - o.world);
     let to_sun = frame.sun.xyz;

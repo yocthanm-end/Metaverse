@@ -3,7 +3,8 @@
 //! La page arrive avec la photo de l'objet : c'est ce que garde un navigateur sans JavaScript ou sans
 //! carte graphique. Quand l'objet approche de l'écran, `web/model.js` le télécharge et le pose à la
 //! place de sa photo ; le visiteur le tourne et s'en approche. À côté du fichier, `holo prepare` a
-//! écrit les deux autres : la photo (`chaise.jpg`) et le même objet en léger (`chaise.light.holo3d`).
+//! écrit les autres : la photo (`chaise.jpg`), le même objet en léger (`chaise.light.holo3d`) et, si le
+//! modèle a des images assez fines, en plus net pour qui s'en approche (`chaise.fine.holo3d`).
 
 use crate::flat::{escape, path_on};
 use crate::holo::{Block, Error, Value};
@@ -17,7 +18,7 @@ pub fn html(block: &Block, classes: &str, name: &str, base: &str, french: bool) 
         return Err(refused("chaque paramètre de « Model » est nommé : Model(source: \"chaise.holo3d\", label: \"Une chaise en bois\")".into()));
     }
     let source = match block.argument("source").map(|a| &a.value) {
-        Some(Value::Text(file)) if path_on(file) && !file.ends_with(".light.holo3d") && file.strip_suffix(".holo3d").is_some_and(|stem| !stem.is_empty() && !stem.ends_with('/')) => file,
+        Some(Value::Text(file)) if path_on(file) && !file.ends_with(".light.holo3d") && !file.ends_with(".fine.holo3d") && file.strip_suffix(".holo3d").is_some_and(|stem| !stem.is_empty() && !stem.ends_with('/')) => file,
         Some(Value::Text(file)) if [".glb", ".gltf", ".fbx", ".obj", ".stl", ".blend"].iter().any(|end| file.to_ascii_lowercase().ends_with(end)) => {
             return Err(refused(format!("« {file} » n'est pas encore prêt pour une page : prépare-le avec « holo prepare modele.glb chaise.holo3d », puis écris source: \"chaise.holo3d\" (un autre format s'enregistre d'abord en .glb, par exemple avec Blender)")))
         }
@@ -33,15 +34,15 @@ pub fn html(block: &Block, classes: &str, name: &str, base: &str, french: bool) 
     if label.contains('{') {
         return Err(refused("« Model(label: …) » est un texte fixe : il ne montre pas de valeur « {…} »".into()));
     }
-    let (how, open, close) = if french {
-        ("Touche pour agrandir, glisse pour tourner, pince pour t'approcher. Au clavier : Entrée, les flèches, + et −.", "Agrandir", "Fermer")
+    let (how, open, close, matter, point) = if french {
+        ("Touche pour agrandir, glisse pour tourner, pince pour t'approcher. Au clavier : Entrée, les flèches, + et −.", "Agrandir", "Fermer", "Dans la matière", "un point : {} mm")
     } else {
-        ("Tap to enlarge, drag to turn, pinch to get closer. On a keyboard: Enter, the arrows, + and −.", "Enlarge", "Close")
+        ("Tap to enlarge, drag to turn, pinch to get closer. On a keyboard: Enter, the arrows, + and −.", "Enlarge", "Close", "Inside the matter", "one point: {} mm")
     };
     let (base, label) = (escape(base), escape(label));
     let stem = escape(source.trim_end_matches(".holo3d"));
     Ok(format!(
-        "<div class=\"{classes}\"{name} data-model=\"{base}{stem}\" data-label=\"{label}\" data-open=\"{open}\" data-close=\"{close}\"><img class=\"holo-model-photo\" src=\"{base}{stem}.jpg\" alt=\"{label}\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>{how}</p></div>"
+        "<div class=\"{classes}\"{name} data-model=\"{base}{stem}\" data-label=\"{label}\" data-open=\"{open}\" data-close=\"{close}\" data-matter=\"{matter}\" data-point=\"{point}\"><img class=\"holo-model-photo\" src=\"{base}{stem}.jpg\" alt=\"{label}\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>{how}</p></div>"
     ))
 }
 
@@ -54,7 +55,7 @@ mod tests {
     #[test]
     fn a_model_arrives_as_its_photo() {
         let html = crate::flat_view("Page(children: [ Model(name: Chair, source: \"meubles/chaise.holo3d\", label: \"Une chaise d'été <en> bois\") ])", "/boutique/").unwrap();
-        assert!(html.contains("<div class=\"holo-Model\" data-name=\"Chair\" data-model=\"/boutique/meubles/chaise\" data-label=\"Une chaise d'été &lt;en&gt; bois\" data-open=\"Agrandir\" data-close=\"Fermer\"><img class=\"holo-model-photo\" src=\"/boutique/meubles/chaise.jpg\" alt=\"Une chaise d'été &lt;en&gt; bois\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>Touche pour agrandir"), "{html}");
+        assert!(html.contains("<div class=\"holo-Model\" data-name=\"Chair\" data-model=\"/boutique/meubles/chaise\" data-label=\"Une chaise d'été &lt;en&gt; bois\" data-open=\"Agrandir\" data-close=\"Fermer\" data-matter=\"Dans la matière\" data-point=\"un point : {} mm\"><img class=\"holo-model-photo\" src=\"/boutique/meubles/chaise.jpg\" alt=\"Une chaise d'été &lt;en&gt; bois\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>Touche pour agrandir"), "{html}");
         assert!(!html.contains("<canvas") && !html.contains("data-live"), "sans JavaScript, seulement la photo ; sans moteur de page à attendre");
         assert!(crate::flat_view("Page(lang: \"en\", children: [ Model(source: \"a.holo3d\", label: \"A chair\") ])", "").unwrap().contains("Tap to enlarge"));
     }
@@ -71,6 +72,7 @@ mod tests {
             ("Model(source: \"chaise.png\", label: \"x\")", "fait par « holo prepare »"),
             ("Model(source: \".holo3d\", label: \"x\")", "attend « source »"),
             ("Model(source: \"chaise.light.holo3d\", label: \"x\")", "attend « source »"),
+            ("Model(source: \"chaise.fine.holo3d\", label: \"x\")", "attend « source »"),
             ("Model(source: \"../chaise.holo3d\", label: \"x\")", "attend « source »"),
             ("Model(source: \"https://x.fr/chaise.holo3d\", label: \"x\")", "attend « source »"),
             ("Model(\"chaise.holo3d\", label: \"x\")", "est nommé"),

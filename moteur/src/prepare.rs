@@ -33,6 +33,10 @@ const WORST: f32 = 0.02;
 const LIGHT: &str = "light.holo3d";
 const LIGHT_PIXELS: u32 = 512;
 const LIGHT_TRIANGLES: usize = 2000;
+/// Le même objet vu de près : son fichier n'existe que si le modèle a des images plus fines que celles
+/// du fichier principal.
+const FINE: &str = "fine.holo3d";
+const FINE_PIXELS: u32 = 2048;
 /// La photo de l'objet, aux proportions de `Model` dans la page.
 const PHOTO: &str = "jpg";
 const PHOTO_SIZE: (u32, u32) = (1200, 900);
@@ -168,13 +172,18 @@ impl Raw {
 /// Le côté, les images de chaque sorte, et celles de chaque matière.
 type Pictures = (u32, [Vec<Vec<u8>>; KINDS], Vec<[u8; KINDS]>);
 
+/// Le côté qu'auront les images : une puissance de deux, que les cartes graphiques divisent sans reste ;
+/// jamais agrandies. Rien quand le modèle n'en a pas.
+fn side(matters: &[Matter], pixels: u32) -> Option<u32> {
+    let sources = |m: &Matter| [m.color.clone(), m.surface.clone(), m.relief.as_ref().map(|r| r.0.clone()), m.hollows.as_ref().map(|h| h.0.clone())];
+    let largest = matters.iter().flat_map(sources).flatten().map(|image| image.width().max(image.height())).max()?;
+    Some(1 << largest.min(pixels).max(4).ilog2())
+}
+
 /// Les images de toutes les matières, prêtes : les nombres écrits à côté (une teinte, une force) sont
 /// déjà dedans, et ce que la carte graphique lit ensemble est réuni. Deux matières se les partagent.
 fn pictures(matters: &[Matter], pixels: u32) -> Result<Option<Pictures>, String> {
-    let sources = |m: &Matter| [m.color.clone(), m.surface.clone(), m.relief.as_ref().map(|r| r.0.clone()), m.hollows.as_ref().map(|h| h.0.clone())];
-    let Some(largest) = matters.iter().flat_map(sources).flatten().map(|image| image.width().max(image.height())).max() else { return Ok(None) };
-    // Une puissance de deux, que les cartes graphiques divisent sans reste ; jamais agrandie.
-    let side = 1 << largest.min(pixels).max(4).ilog2();
+    let Some(side) = side(matters, pixels) else { return Ok(None) };
     let whole = |share: f32| (share * 255.0).round() as u8;
     type Key = [(usize, u32); 5];
     let from = |image: Option<&Painted>, by: f32| (image.map_or(0, |image| Rc::as_ptr(image) as usize), by.to_bits());
@@ -280,7 +289,10 @@ pub fn command(arguments: &[String]) -> Result<String, String> {
         written(output, &bytes)?;
         Ok(bytes.len())
     };
-    let model = raw.packed(pixels)?.lighter(triangles);
+    let mut model = raw.packed(pixels)?.lighter(triangles);
+    // Un objet aux trop nombreuses images garde celles de son fichier principal.
+    let finer = side(&raw.matters, FINE_PIXELS).filter(|side| model.images.as_ref().is_some_and(|images| images.side < *side && images.files.iter().map(Vec::len).sum::<usize>() as u64 * u64::from(*side).pow(2) <= MAX_TEXELS));
+    model.fine = finer;
     let mut said = vec![format!("{} : {}, droits : {}", output.display(), weight(save(&model, &output)?), model.rights)];
     for (i, level) in model.levels.iter().enumerate() {
         said.push(format!("  niveau {i} : {} triangles, {} sommets, écart {:.2} mm", level.indices.len() / 3, level.vertices, level.error * 1000.0));
@@ -297,6 +309,11 @@ pub fn command(arguments: &[String]) -> Result<String, String> {
     let light = output.with_extension(LIGHT);
     let bytes = save(&raw.packed(pixels.min(LIGHT_PIXELS))?.lighter(triangles.min(LIGHT_TRIANGLES)), &light)?;
     said.push(format!("{} : {}, pour un appareil modeste", light.display(), weight(bytes)));
+    if let Some(side) = finer {
+        let fine = output.with_extension(FINE);
+        let bytes = save(&raw.packed(side)?.lighter(triangles), &fine)?;
+        said.push(format!("{} : {}, des images de {side} points de côté, téléchargé seulement de près", fine.display(), weight(bytes)));
+    }
     let photo = output.with_extension(PHOTO);
     let mut jpeg = Vec::new();
     raw.photo(PHOTO_SIZE.0, PHOTO_SIZE.1).write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)).map_err(|e| e.to_string())?;
@@ -748,7 +765,7 @@ fn build(corners: &Corners, materials: Vec<Material>, rights: &str) -> Result<Bu
     if materials.len() == 1 {
         sorted_matter.clear();
     }
-    let model = Model { rights: rights.into(), frame, vertices: sorted, materials, matter: sorted_matter, images: None, levels };
+    let model = Model { rights: rights.into(), frame, vertices: sorted, materials, matter: sorted_matter, images: None, fine: None, levels };
     Ok((model, left, size, sorted_steps))
 }
 
@@ -1129,6 +1146,28 @@ mod tests {
     }
 
     #[test]
+    fn finer_images_go_to_a_file_of_their_own() {
+        let folder = Folder::new("fine");
+        let (mut description, data) = painted();
+        description["asset"]["copyright"] = json!("Moi, CC0");
+        picture(&folder, "couleur.png", [255, 0, 0], [0, 0, 255]);
+        picture(&folder, "surface.png", [9, 51, 255], [9, 255, 0]);
+        folder.file("objet 1.bin", &data);
+        let file = folder.file("cube.gltf", description.to_string().as_bytes()).display().to_string();
+        let read = |name: &str| Model::read(&std::fs::read(folder.0.join(name)).unwrap()).unwrap();
+        // Des images de huit points de côté ; quatre dans le fichier principal.
+        let said = command(&[file.clone(), "--pixels".into(), "4".into()]).unwrap();
+        assert!(said.contains("cube.fine.holo3d") && said.contains("8 points de côté"), "{said}");
+        let (main, fine) = (read("cube.holo3d"), read("cube.fine.holo3d"));
+        assert_eq!((main.fine, main.images.unwrap().side), (Some(8), 4));
+        assert_eq!((fine.fine, fine.images.unwrap().side, &fine.levels), (None, 8, &main.levels));
+        assert_eq!(read("cube.light.holo3d").fine, None);
+        // Le fichier principal les a déjà toutes : rien d'autre à annoncer.
+        assert!(!command(&[file]).unwrap().contains("cube.fine.holo3d"));
+        assert_eq!(read("cube.holo3d").fine, None);
+    }
+
+    #[test]
     fn a_hostile_picture_is_refused() {
         let folder = Folder::new("picture");
         let (description, data) = painted();
@@ -1179,6 +1218,7 @@ mod tests {
         assert!(light.frame == model.frame && light.levels[0].indices.len() <= LIGHT_TRIANGLES * 3);
         let photo = image::open(folder.0.join("boule.jpg")).unwrap();
         assert_eq!((photo.width(), photo.height()), PHOTO_SIZE);
+        assert!(model.fine.is_none() && !folder.0.join("boule.fine.holo3d").exists(), "sans images, rien de plus net");
         assert!(command(&[file.clone(), file]).unwrap_err().contains(".holo3d"), "jamais par-dessus le modèle");
         assert!(command(&[]).unwrap_err().contains("usage"));
     }

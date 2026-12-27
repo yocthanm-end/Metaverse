@@ -78,9 +78,18 @@ struct Solids {
     next: Option<Object>,
     /// Celui qu'il vient de remplacer, le temps du passage de l'un à l'autre.
     old: Option<Object>,
-    /// La profondeur de chaque pixel, à la taille de la zone de dessin.
-    depth: wgpu::TextureView,
+    /// L'image avant qu'elle soit lissée, et sa profondeur, à la taille de la zone de dessin.
+    screen: Screen,
     far: FarPoints,
+}
+
+/// Les bords sont lisses : chaque pixel de l'écran est la moyenne de quatre échantillons.
+const SAMPLES: u32 = 4;
+const SMOOTH: wgpu::MultisampleState = wgpu::MultisampleState { count: SAMPLES, mask: !0, alpha_to_coverage_enabled: false };
+
+struct Screen {
+    color: wgpu::TextureView,
+    depth: wgpu::TextureView,
 }
 
 /// L'objet au loin, en points (`far.wgsl`).
@@ -316,15 +325,16 @@ impl Renderer {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
-            let depth = self.solids.is_some().then(|| self.depth_buffer());
-            if let (Some(solids), Some(depth)) = (self.solids.as_mut(), depth) {
-                solids.depth = depth;
+            let screen = self.solids.is_some().then(|| self.screen());
+            if let (Some(solids), Some(screen)) = (self.solids.as_mut(), screen) {
+                solids.screen = screen;
             }
         }
     }
 
-    fn depth_buffer(&self) -> wgpu::TextureView {
-        target(&self.device, "profondeur", self.config.width, self.config.height, DEPTH)
+    fn screen(&self) -> Screen {
+        let view = |label, format| target(&self.device, label, self.config.width, self.config.height, format, SAMPLES);
+        Screen { color: view("avant lissage", self.config.format), depth: view("profondeur", DEPTH) }
     }
 
     /// Pose un objet plein, à la place du précédent s'il y en avait un. `mesh` contient tous ses
@@ -455,7 +465,7 @@ impl Renderer {
             entries: &[image(0), image(1), image(2), wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }],
         });
         const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2, 4 => Float32x2, 5 => Uint8x4];
-        let solid = |entry: &str, format| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let solid = |entry: &str, format, multisample| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("objets pleins"),
             layout: Some(&layout(&[&bind_group_layout, &images_layout])),
             vertex: wgpu::VertexState {
@@ -473,7 +483,7 @@ impl Renderer {
             // Les faces tournées vers l'intérieur ne se dessinent pas : la moitié du travail en moins.
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face: wgpu::FrontFace::Ccw, cull_mode: Some(wgpu::Face::Back), ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less, stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(),
+            multisample,
             multiview: None,
             cache: None,
         });
@@ -489,21 +499,21 @@ impl Renderer {
             }),
             primitive: Default::default(),
             depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: false, depth_compare, stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(),
+            multisample: SMOOTH,
             multiview: None,
             cache: None,
         });
         Solids {
-            pipeline: solid("fs", self.config.format),
-            passing: solid("fs_passing", self.config.format),
+            pipeline: solid("fs", self.config.format, SMOOTH),
+            passing: solid("fs_passing", self.config.format, SMOOTH),
             // Au plus loin, et seulement là où l'objet n'est pas : ce qu'il cache n'est pas calculé.
             behind: sky_drawing("fs_sky", wgpu::CompareFunction::LessEqual, None),
             veil: sky_drawing("fs_veil", wgpu::CompareFunction::Always, Some(wgpu::BlendState::ALPHA_BLENDING)),
             object: self.object(mesh, shapes, &images_layout),
             next: None,
             old: None,
-            depth: self.depth_buffer(),
-            far: self.far_points(solid("fs", SMALL_FORMAT)),
+            screen: self.screen(),
+            far: self.far_points(solid("fs", SMALL_FORMAT, Default::default())),
             images_layout,
             lenses,
         }
@@ -511,7 +521,7 @@ impl Renderer {
 
     fn far_points(&self, small_pipeline: wgpu::RenderPipeline) -> FarPoints {
         let device = &self.device;
-        let small = target(device, "l'objet au loin", SMALL, SMALL, SMALL_FORMAT);
+        let small = target(device, "l'objet au loin", SMALL, SMALL, SMALL_FORMAT, 1);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("l'objet au loin"), size: std::mem::size_of::<FarUniforms>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("l'objet au loin"),
@@ -542,7 +552,7 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
-        FarPoints { small_pipeline, pipeline, uniforms, bind_group, small, depth: target(device, "profondeur au loin", SMALL, SMALL, DEPTH) }
+        FarPoints { small_pipeline, pipeline, uniforms, bind_group, small, depth: target(device, "profondeur au loin", SMALL, SMALL, DEPTH, 1) }
     }
 
     /// Le format des images d'un objet sur cet appareil : `wanted` s'il le lit, sinon le meilleur.
@@ -587,13 +597,13 @@ impl Renderer {
         }
     }
 
-    /// Ce que le moteur a réservé sur la carte graphique, en octets : la zone de dessin (deux images,
-    /// et la profondeur), les points, et l'objet.
+    /// Ce que le moteur a réservé sur la carte graphique, en octets : la zone de dessin (deux images ;
+    /// avec un objet, quatre couleurs et quatre profondeurs par pixel), les points, et l'objet.
     pub fn memory(&self) -> u64 {
         let screen = u64::from(self.config.width) * u64::from(self.config.height) * 4;
         let solids = self.solids.as_ref().map_or(0, |solids| {
             let object = |o: &Object| o.shape + o.images;
-            screen + object(&solids.object) + [&solids.next, &solids.old].into_iter().flatten().map(object).sum::<u64>() + u64::from(SMALL * SMALL) * 8 + (sky::WIDTH * sky::HEIGHT * sky::LAYERS * 8) as u64
+            screen * 2 * u64::from(SAMPLES) + object(&solids.object) + [&solids.next, &solids.old].into_iter().flatten().map(object).sum::<u64>() + u64::from(SMALL * SMALL) * 8 + (sky::WIDTH * sky::HEIGHT * sky::LAYERS * 8) as u64
         });
         screen * 2 + INSTANCES_MAX * std::mem::size_of::<Instance>() as u64 + solids
     }
@@ -631,6 +641,8 @@ impl Renderer {
             let [r, g, b] = sky::SUN_COLOR;
             let mut rays = camera.rays(self.aspect()).map(|[x, y, z]| [x, y, z, 0.0]);
             rays[0][3] = look.leaving.map_or(1.0, |(_, progress)| progress);
+            // Le plus petit point de matière, en pixels de l'écran.
+            rays[2][3] = detail::GRAIN * self.config.height as f32 / (look.half_height * 2.0);
             let frame = Frame {
                 view_projection: camera.view_projection(self.aspect()),
                 eye: [x, y, z, look.far.solid],
@@ -702,8 +714,8 @@ impl Renderer {
             }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("objets pleins"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
-                depth_stencil_attachment: depth(&solids.depth),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &solids.screen.color, resolve_target: Some(&view), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard } })],
+                depth_stencil_attachment: depth(&solids.screen.depth),
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
@@ -764,14 +776,14 @@ fn weight(format: wgpu::TextureFormat, side: u32) -> u64 {
     (0..=side.ilog2()).map(|level| u64::from((side >> level).div_ceil(block)).pow(2) * u64::from(bytes)).sum()
 }
 
-fn target(device: &wgpu::Device, label: &str, width: u32, height: u32, format: wgpu::TextureFormat) -> wgpu::TextureView {
-    // La profondeur ne se relit pas ; la petite image de l'objet au loin, si.
-    let read = if format == DEPTH { wgpu::TextureUsages::empty() } else { wgpu::TextureUsages::TEXTURE_BINDING };
+fn target(device: &wgpu::Device, label: &str, width: u32, height: u32, format: wgpu::TextureFormat, samples: u32) -> wgpu::TextureView {
+    // Seule la petite image de l'objet au loin se relit.
+    let read = if format == DEPTH || samples > 1 { wgpu::TextureUsages::empty() } else { wgpu::TextureUsages::TEXTURE_BINDING };
     let description = wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
-        sample_count: 1,
+        sample_count: samples,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | read,
