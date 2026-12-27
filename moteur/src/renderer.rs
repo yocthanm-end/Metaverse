@@ -3,10 +3,14 @@
 
 use crate::detail;
 use crate::navigation::Sprite;
+use crate::scene::{Piece, Place};
 use crate::sky;
 use crate::solid::{Camera, Mesh, Paint, Vec3, Vertex, NO_IMAGE};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::HtmlCanvasElement;
+
+mod stage;
+use stage::Stage;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -75,6 +79,7 @@ struct Solids {
     /// Dans la matière, quand elle se traverse : ses parois, puis ses points.
     inside: Option<[wgpu::RenderPipeline; 2]>,
     images_layout: wgpu::BindGroupLayout,
+    lens_layout: wgpu::BindGroupLayout,
     /// Ce qu'on voit ; le niveau qui s'en va ; la petite image des points.
     lenses: [Lens; 3],
     object: Object,
@@ -85,7 +90,11 @@ struct Solids {
     /// L'image avant qu'elle soit lissée, et sa profondeur, à la taille de la zone de dessin.
     screen: Screen,
     far: FarPoints,
+    /// Les objets posés autour de celui-ci, quand c'est une pièce.
+    stage: Option<Stage>,
 }
+
+const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2, 4 => Float32x2, 5 => Uint8x4];
 
 /// Les bords sont lisses : chaque pixel de l'écran est la moyenne de quatre échantillons.
 const SAMPLES: u32 = 4;
@@ -126,6 +135,8 @@ pub struct Look {
     pub half_height: f32,
     /// L'œil est dans la matière.
     pub inside: Option<Inside>,
+    /// Les objets d'une scène, et le côté de l'image de leurs ombres.
+    pub scene: Option<(Vec<Piece>, u32)>,
 }
 
 /// La matière vue du dedans (ADR-124).
@@ -159,6 +170,8 @@ pub struct Renderer {
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     solids: Option<Solids>,
+    /// L'appareil sait additionner dans une image de nombres : la lumière du ciel se calcule (`stage.rs`).
+    adds: bool,
     pub backend: &'static str,
 }
 
@@ -265,6 +278,9 @@ impl Renderer {
         config.present_mode = wgpu::PresentMode::Fifo;
         surface.configure(&device, &config);
 
+        let numbers = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
+        let adds = numbers.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT) && numbers.flags.contains(wgpu::TextureFormatFeatureFlags::BLENDABLE);
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("points"),
             source: wgpu::ShaderSource::Wgsl(include_str!("renderer.wgsl").into()),
@@ -332,7 +348,7 @@ impl Renderer {
             cache: None,
         });
 
-        Ok(Renderer { surface, device, queue, config, pipeline, instances, uniforms, bind_group, solids: None, backend })
+        Ok(Renderer { surface, device, queue, config, pipeline, instances, uniforms, bind_group, solids: None, adds, backend })
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -361,6 +377,25 @@ impl Renderer {
             let object = self.object(mesh, shapes, &solids.images_layout);
             self.solids.as_mut().unwrap().next = Some(object);
         }
+    }
+
+    /// Pose une pièce : l'objet déjà là en est les murs et le sol. `spots` : ses sommets (`scene::spots`) ;
+    /// `shadows` : le côté de l'image des ombres.
+    pub fn open_stage(&mut self, ball: (Vec3, f32), spots: Vec<[Vec3; 2]>, shadows: u32) {
+        if let Some(solids) = self.solids.as_mut() {
+            solids.stage = Some(Stage::new(&self.device, self.config.format, [&solids.lens_layout, &solids.images_layout], ball, spots, shadows, self.adds));
+        }
+    }
+
+    /// Un objet de plus dans la pièce, posé à chacune de ces places. Rend son numéro.
+    pub fn add_piece(&mut self, mesh: &Mesh, shapes: &[detail::Shape], places: &[Place]) -> Option<usize> {
+        let object = self.object(mesh, shapes, &self.solids.as_ref()?.images_layout);
+        Some(self.solids.as_mut()?.stage.as_mut()?.add(&self.device, object, mesh, places))
+    }
+
+    /// Combien d'images encore avant que la lumière de la scène soit finie.
+    pub fn unlit(&self) -> usize {
+        self.solids.as_ref().and_then(|solids| solids.stage.as_ref()).map_or(0, Stage::unlit)
     }
 
     fn object(&self, mesh: &Mesh, shapes: &[detail::Shape], images_layout: &wgpu::BindGroupLayout) -> Object {
@@ -479,7 +514,6 @@ impl Renderer {
             label: Some("images"),
             entries: &[image(0), image(1), image(2), wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }],
         });
-        const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2, 4 => Float32x2, 5 => Uint8x4];
         let solid = |entry: &str, format, multisample, hidden| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("objets pleins"),
             layout: Some(&layout(&[&bind_group_layout, &images_layout])),
@@ -552,7 +586,9 @@ impl Renderer {
             screen: self.screen(),
             far: self.far_points(solid("fs", SMALL_FORMAT, Default::default(), wgpu::Face::Back)),
             images_layout,
+            lens_layout: bind_group_layout,
             lenses,
+            stage: None,
         }
     }
 
@@ -599,8 +635,9 @@ impl Renderer {
         names.iter().filter(|name| wanted == Some(**name)).chain(&names).find(reads).copied().unwrap_or("rgba")
     }
 
-    /// Pose les images de l'objet : par sorte, leur nombre, et toutes leurs tailles à la suite.
-    pub fn place_images(&mut self, format: &str, side: u32, kinds: [(u32, &[u8]); 3]) -> Result<(), String> {
+    /// Pose les images de l'objet, ou de cet objet de la scène : par sorte, leur nombre, et toutes leurs
+    /// tailles à la suite.
+    pub fn place_images(&mut self, piece: Option<usize>, format: &str, side: u32, kinds: [(u32, &[u8]); 3]) -> Result<(), String> {
         let (needed, formats) = image_formats(format).ok_or("format d'image inconnu")?;
         let solids = self.solids.as_mut().ok_or("pas d'objet à couvrir")?;
         if !self.device.features().contains(needed) {
@@ -616,14 +653,20 @@ impl Renderer {
             bytes.chunks_exact(weight(format, side) as usize).map(|bytes| image_view(&self.device, &self.queue, format, side, bytes)).collect::<Vec<_>>()
         });
         let blank = blank(&self.device, &self.queue);
-        // L'objet qui attendait ses images prend la place de l'autre d'un seul coup, habillé.
-        solids.exchange();
-        for part in solids.object.levels.iter_mut().flatten() {
+        let object = match piece {
+            Some(piece) => solids.stage.as_mut().and_then(|stage| stage.objects.get_mut(piece)).ok_or("pas d'objet à couvrir")?,
+            None => {
+                // L'objet qui attendait ses images prend la place de l'autre d'un seul coup, habillé.
+                solids.exchange();
+                &mut solids.object
+            }
+        };
+        for part in object.levels.iter_mut().flatten() {
             let worn = [0, 1, 2].map(|kind| views[kind].get(usize::from(part.worn[kind])).unwrap_or(&blank));
             part.images = image_group(&self.device, &solids.images_layout, worn);
         }
-        solids.object.painted = true;
-        solids.object.images = kinds.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+        object.painted = true;
+        object.images = kinds.iter().map(|(_, bytes)| bytes.len() as u64).sum();
         Ok(())
     }
 
@@ -640,7 +683,7 @@ impl Renderer {
         let screen = u64::from(self.config.width) * u64::from(self.config.height) * 4;
         let solids = self.solids.as_ref().map_or(0, |solids| {
             let object = |o: &Object| o.shape + o.images;
-            screen * 2 * u64::from(SAMPLES) + object(&solids.object) + [&solids.next, &solids.old].into_iter().flatten().map(object).sum::<u64>() + u64::from(SMALL * SMALL) * 8 + (sky::WIDTH * sky::HEIGHT * sky::LAYERS * 8) as u64
+            screen * 2 * u64::from(SAMPLES) + object(&solids.object) + [&solids.next, &solids.old].into_iter().flatten().map(object).sum::<u64>() + solids.stage.as_ref().map_or(0, Stage::memory) + u64::from(SMALL * SMALL) * 8 + (sky::WIDTH * sky::HEIGHT * sky::LAYERS * 8) as u64
         });
         screen * 2 + INSTANCES_MAX * std::mem::size_of::<Instance>() as u64 + solids
     }
@@ -668,6 +711,11 @@ impl Renderer {
         if let (Some((_, Look { leaving: None, .. })), Some(solids)) = (object, self.solids.as_mut()) {
             solids.old = None;
         }
+        if let (Some((_, Look { scene: Some((pieces, shadows)), .. })), Some(Solids { stage: Some(stage), object: room, .. })) = (object, self.solids.as_mut()) {
+            stage.sharpen(&self.device, *shadows);
+            stage.shade(&self.device, &self.queue, pieces);
+            stage.write(&self.queue, room, pieces);
+        }
         let solid = object.zip(self.solids.as_ref());
         // L'écran attend du sRGB : s'il ne le code pas lui-même, c'est la dernière étape qui le fait.
         let encode = if self.config.format.is_srgb() { 0.0 } else { 1.0 };
@@ -684,7 +732,8 @@ impl Renderer {
                 view_projection: camera.view_projection(self.aspect()),
                 eye: [x, y, z, look.far.solid],
                 sun: [sx, sy, sz, encode],
-                sun_color: [r, g, b, if solids.object.painted { 1.0 } else { 0.0 }],
+                // Dans une scène, chaque objet dit lui-même s'il est habillé.
+                sun_color: [r, g, b, if solids.object.painted || solids.stage.is_some() { 1.0 } else { 0.0 }],
                 rays,
                 matter: look.inside.as_ref().map_or([0.0; 4], |Inside { skin: (_, paint), apart, beads }| [paint.at[0], paint.at[1], *apart, *beads as f32]),
                 tint: look.inside.as_ref().map_or([0.0; 4], |Inside { skin: ([r, g, b], paint), .. }| [*r, *g, *b, if paint.images[0] == NO_IMAGE { 0.0 } else { 1.0 }]),
@@ -758,7 +807,9 @@ impl Renderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            if let (Some(Inside { skin: (_, paint), beads, .. }), Some([walls, points])) = (&look.inside, &solids.inside) {
+            if let Some((stage, (pieces, _))) = solids.stage.as_ref().zip(look.scene.as_ref()) {
+                stage.draw(&mut pass, &solids.object, pieces, &solids.lenses[0]);
+            } else if let (Some(Inside { skin: (_, paint), beads, .. }), Some([walls, points])) = (&look.inside, &solids.inside) {
                 pass.set_pipeline(walls);
                 draw(&mut pass, &solids.object, look.level, &solids.lenses[0]);
                 let parts = &solids.object.levels[look.level];

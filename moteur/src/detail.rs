@@ -76,7 +76,7 @@ pub fn grain(texel: f32, pixels: f32) -> Option<f32> {
     (size >= 1.0 && size.is_finite()).then(|| texel / size.log2().floor().exp2())
 }
 
-/// Ce que le moteur règle selon l'appareil. Les ombres rejoindront cette liste quand il y en aura.
+/// Ce que le moteur règle selon l'appareil.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
     /// Pixels calculés par pixel de la page, au plus.
@@ -87,12 +87,18 @@ pub struct Settings {
     pub triangles: usize,
     /// Dans la matière, le côté du cube de points dessiné autour de l'œil.
     pub beads: u32,
+    /// Dans une scène, le côté de l'image des ombres du soleil.
+    pub shadows: u32,
 }
+
+/// Une scène a droit à plus de triangles qu'un objet seul : autant de fois plus.
+pub const SCENE: usize = 5;
 
 const DENSITIES: [f64; 3] = [2.0, 1.5, 1.0];
 const IMAGES: [u32; 3] = [4096, 2048, 512];
 const TRIANGLES: [usize; 3] = [12_000, 7_000, 2_000];
 const BEADS: [u32; 3] = [48, 44, 26];
+const SHADOWS: [u32; 3] = [2048, 2048, 1024];
 /// Les paliers et leur marche : entre deux paliers, un réglage à la fois, la densité, puis les images,
 /// puis les formes.
 pub const TIERS: [(&str, u8); 3] = [("high", 0), ("normal", 3), ("light", 6)];
@@ -141,7 +147,7 @@ impl Guard {
     }
     pub fn settings(&self) -> Settings {
         let step = usize::from(self.step);
-        Settings { density: DENSITIES[(step + 2) / 3], images: IMAGES[(step + 1) / 3], triangles: TRIANGLES[step / 3], beads: BEADS[step / 3] }
+        Settings { density: DENSITIES[(step + 2) / 3], images: IMAGES[(step + 1) / 3], triangles: TRIANGLES[step / 3], beads: BEADS[step / 3], shadows: SHADOWS[step / 3] }
     }
 
     /// Une image a duré `ms` ; le moteur occupe `memory` octets. Vrai si un réglage vient de changer.
@@ -279,8 +285,8 @@ mod tests {
             let moved = [pair[0].density > pair[1].density, pair[0].images > pair[1].images, pair[0].triangles > pair[1].triangles];
             assert_eq!(moved, [i % 3 == 0, i % 3 == 1, i % 3 == 2], "marche {i}");
         }
-        assert_eq!(Guard::new("normal").unwrap().settings(), Settings { density: 1.5, images: 2048, triangles: 7_000, beads: 44 });
-        assert_eq!(steps[6], Settings { density: 1.0, images: 512, triangles: 2_000, beads: 26 });
+        assert_eq!(Guard::new("normal").unwrap().settings(), Settings { density: 1.5, images: 2048, triangles: 7_000, beads: 44, shadows: 2048 });
+        assert_eq!(steps[6], Settings { density: 1.0, images: 512, triangles: 2_000, beads: 26, shadows: 1024 });
         assert!(Guard::new("ultra").is_none());
     }
 

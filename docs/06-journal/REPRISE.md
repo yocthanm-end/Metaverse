@@ -14,8 +14,8 @@ Pour la session qui prend la suite (le PC de Yocthan peut s'éteindre, faute de 
 
 Décidé par Yocthan le 2026-12-27 : finir ce qui est validé, puis avancer **petit à petit**, un point à la fois, dans cet ordre.
 
-1. **Le panier suit le visiteur** : fait (`ADR-125`), branche `langage/le-panier-suit-le-compte`.
-2. **Du simple objet au monde** : d'abord **une pièce meublée** (sol, murs, plusieurs objets, leurs ombres). Le personnage et les blocs à assembler viennent après.
+1. **Le panier suit le visiteur** : fait (`ADR-125`), dans `main` (PR 10).
+2. **Du simple objet au monde** : **la pièce meublée** se dessine (branche `trois-d/une-piece-meublee`, adresse `/mondes/big-bang.holo?solid=room`), sans mot nouveau. À faire : montrer l'image à Yocthan, décider avec lui les mots (`ADR-126`, leçon 147), faire changer la taille des images avec le palier, mesurer sur le Flip 5 quand il dit « test ». Le personnage et les blocs à assembler viennent après.
 3. **L'IA dans le langage** : la piste est dans [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md), « Après la chaise ».
 4. **Le paiement, en dernier** (« on va faire le paiement en dernier » ; #252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo` ; `ADR-120`, leçon 143). « Comme un vrai paiement » : une **phase d'essai** et une **phase en ligne**. Une prise universelle, aucun prestataire imposé, jamais un numéro de carte sur la page ni chez l'auteur. Le montant se calcule sur le serveur, jamais d'après une valeur gardée (`ADR-125`).
 

@@ -415,6 +415,8 @@ pub struct Surface {
     levels: Vec<(Vec<u32>, Vec<(Vec3, f32)>)>,
     /// Le niveau qui compte : le plus fin que l'appareil dessine.
     level: usize,
+    /// Les premiers points sont ceux d'une pièce (`scene.rs`) : on la voit, mais elle est creuse.
+    hollow: usize,
 }
 
 const GROUP: usize = 32;
@@ -469,7 +471,25 @@ impl Surface {
             };
             (corners.to_vec(), corners.chunks(GROUP * 3).map(ball).collect())
         }).collect();
-        Surface { points, skins: mesh.vertices.iter().map(|v| (v.material.color, v.paint)).collect(), levels, level: 0 }
+        Surface { points, skins: mesh.vertices.iter().map(|v| (v.material.color, v.paint)).collect(), levels, level: 0, hollow: 0 }
+    }
+    /// Ses murs arrêtent le regard, et n'enferment pas de matière : l'œil peut être des deux côtés.
+    pub fn hollow(mut self) -> Surface {
+        self.hollow = self.points.len();
+        self
+    }
+    /// Ajoute le niveau le plus fin d'une autre surface.
+    pub fn join(&mut self, other: Surface) {
+        let base = self.points.len() as u32;
+        self.points.extend(other.points);
+        self.skins.extend(other.skins);
+        let (Some((corners, balls)), Some((more, others))) = (self.levels.first_mut(), other.levels.into_iter().next()) else { return };
+        // Les groupes gardent leur compte : le dernier se complète avec un triangle sans surface.
+        if let Some(last) = corners.last().copied() {
+            corners.resize(corners.len().next_multiple_of(GROUP * 3), last);
+        }
+        corners.extend(more.into_iter().map(|i| i + base));
+        balls.extend(others);
     }
     /// Le niveau le plus fin que l'appareil dessine : c'est lui que l'œil ne traverse pas.
     pub fn use_level(&mut self, level: usize) {
@@ -579,7 +599,11 @@ impl Surface {
     /// on y entre par une face vue de face.
     pub fn way_out(&self, from: Vec3, toward: Vec3, berth: f32) -> f32 {
         let mut walls: Vec<(f32, bool)> = Vec::new();
-        self.meet(from, toward, |far, front, _| walls.push((far, front)));
+        self.meet(from, toward, |far, front, corners| {
+            if corners[0] as usize >= self.hollow {
+                walls.push((far, front));
+            }
+        });
         walls.sort_by(|a, b| a.0.total_cmp(&b.0));
         // Une arête touche deux triangles : ce n'est qu'une rencontre.
         walls.dedup_by(|b, a| a.1 == b.1 && b.0 - a.0 < 1e-6);

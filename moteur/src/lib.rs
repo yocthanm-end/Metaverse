@@ -65,6 +65,8 @@ pub mod sketch;
 pub mod model;
 /// Les objets pleins (ADR-049) : la caméra, les formes, les couleurs.
 pub mod solid;
+/// Une scène : une pièce, des objets posés dedans, et les ombres qu’ils se font (PLAN-3D).
+pub mod scene;
 /// Ce qu'un objet montre selon sa distance et selon l'appareil (PLAN-3D, étapes 8 et 9).
 pub mod detail;
 /// Le ciel qui éclaire les objets pleins : une image calculée (ADR-049).
