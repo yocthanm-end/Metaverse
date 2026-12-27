@@ -3576,6 +3576,8 @@ const tests = [
     const start = (ms) => p.value(`(() => { window.__ms = ${ms}; document.getElementById("world").dispatchEvent(new PointerEvent("pointerdown", { pointerId: 9 })); document.getElementById("world").dispatchEvent(new PointerEvent("pointerup", { pointerId: 9 })); })()`);
     const files = () => p.value(`performance.getEntriesByType("resource").map((r) => r.name.split("/").pop()).filter((n) => n.endsWith(".holo3d")).join()`);
     try {
+      // Une petite fenêtre : l'essai dessine des milliers d'images, même sans carte graphique.
+      if (!phone) await b.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 240, deviceScaleFactor: 1, mobile: false });
       await p.open("/mondes/big-bang.holo?solid=chair&webgl", 300);
       await p.until("window.__holoImages", 20000);
       await pause(300);
@@ -3583,7 +3585,7 @@ const tests = [
       if (first.tier !== "light" || first.triangles > 2000 || first.images_side !== 512 || (await files()) !== "chaise.light.holo3d") faults.push(`au départ : ${JSON.stringify(first)}, ${await files()}`);
       await start(16.7);
       // Vingt secondes fluides de suite : un réglage de mieux, et le fichier complet.
-      if (!(await p.until("window.__holo.tier_step < 6 && window.__holo.triangles > 2500", 60000))) faults.push(`il ne monte pas : ${JSON.stringify(await p.value("window.__holo"))}`);
+      if (!(await p.until("window.__holo.tier_step < 6 && window.__holo.triangles > 2500", 120000))) faults.push(`il ne monte pas : ${JSON.stringify(await p.value("window.__holo"))}`);
       const richer = await p.value("window.__holo");
       if ((await files()) !== "chaise.light.holo3d,chaise.holo3d") faults.push(`fichiers : ${await files()}`);
       await p.value("window.__ms = 45");
@@ -3591,6 +3593,7 @@ const tests = [
       if (b.errors.length) faults.push(b.errors.join(" | "));
       return [faults.length === 0, faults.length ? faults.join(" ; ") : `léger, ${first.triangles} triangles ; fluide, marche ${richer.tier_step}, ${richer.triangles} triangles ; lent, de nouveau léger ; ${await p.value("window.__holo.memory_mb")} Mo comptés`];
     } finally {
+      if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
       await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
     }
   }],
@@ -3758,6 +3761,8 @@ const tests = [
     const opened = async (how) => {
       if (!(await q.until(big, 3000))) { faults.push(`${how} ne l'ouvre pas en grand`); return false; }
       await pause(400);
+      // Sur une machine lente, il grandit encore.
+      await q.until(`${big}.getBoundingClientRect().width === 390`, 3000);
       const { width, height } = await q.value(`(() => { const { width, height } = ${big}.getBoundingClientRect(); return { width, height }; })()`);
       if (width !== 390 || height !== 700) faults.push(`${how} : ${width} × ${height} au lieu de tout l'écran`);
       return true;
@@ -3770,6 +3775,7 @@ const tests = [
       await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: true });
       await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       await q.open(`/${lesson}`, 0);
+      await q.value('void addEventListener("webglcontextlost", () => { window.__lost = (window.__lost ?? 0) + 1; }, true)');
       if (!(await q.until(`document.querySelector(".holo-Model[data-shown]")`))) throw new Error("l'objet n'arrive pas");
       await pause(400);
       const { x, y } = await q.value(`(() => { const r = document.querySelector(".holo-Model").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
@@ -3789,6 +3795,10 @@ const tests = [
       // 3. Pincer approche bien plus près qu'avant : chaque geste grossit encore.
       for (let i = 1; i <= 3; i++) { await finger([[175, 350], [145, 350]], [[215, 350], [245, 350]]); await changed(`pincer, geste ${i}`); }
       if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer grossit la page");
+      if (!(await q.value(`Boolean(${big})`))) {
+        const now = await q.value(`JSON.stringify({ page: location.pathname, montré: "shown" in (document.querySelector(".holo-Model")?.dataset ?? {}), perdue: window.__lost ?? 0, moteur: window.__holo })`);
+        throw new Error(`la vue en grand s'est fermée toute seule : ${now} ; ${[...faults, ...b.errors].join(" ; ")}`);
+      }
       const axe = await q.value(`${readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8")}\n;window.axe.run(document.querySelector("dialog.holo-model-big"), { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id).join())`);
       if (axe) faults.push(`axe : ${axe}`);
       // 4. ✕ : il revient à sa place ; l'objet entier se revoit.

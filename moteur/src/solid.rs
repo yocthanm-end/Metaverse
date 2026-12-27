@@ -150,34 +150,47 @@ impl Camera {
         if let Some(depth) = ahead.filter(|depth| self.distance < self.radius && *depth > self.distance) {
             (self.target, self.distance) = (along(eye, forward, depth), depth);
         }
-        let toward = along(along(forward, right, at[0]), up, at[1]);
-        // Rien sous les doigts ni devant : on va vers la matière la plus proche de ce qu'on regarde.
-        let nearby = || {
-            let toward = sub(surface.nearest(self.target)?.1, eye);
-            surface.hit(eye, toward).map(|depth| (toward, depth))
+        let at_screen = |x: f32, y: f32| along(along(forward, right, x), up, y);
+        let under = |x: f32, y: f32| surface.hit(eye, at_screen(x, y)).map(|depth| (at_screen(x, y), depth));
+        // Rien sous les doigts : la matière la plus proche d'eux à l'écran, cherchée en cercles.
+        let beside = || {
+            (0..64).find_map(|i| {
+                let (wide, turn) = (0.1 * 1.5f32.powi(i / 8), (i % 8) as f32 * TAU / 8.0);
+                under(at[0] + wide * turn.cos() / aspect, at[1] + wide * turn.sin())
+            })
         };
-        let (toward, depth, closest, drift) = match (surface.hit(eye, toward), ahead) {
-            (Some(depth), _) => (toward, depth, CLOSEST, false),
-            (None, Some(depth)) => (forward, depth, CLOSEST, false),
-            (None, None) => match nearby() {
-                Some((toward, depth)) => (toward, depth, CLOSEST, true),
-                None => (forward, self.distance, 0.3, false),
-            },
+        let aimed = under(at[0], at[1]);
+        let (toward, depth, closest) = match aimed.or_else(beside) {
+            Some((toward, depth)) => (toward, depth, CLOSEST),
+            // Rien nulle part : on n'avance pas jusqu'à se perdre dans le vide.
+            None => (forward, self.distance, 0.3),
         };
         let mut factor = factor.min(depth / (self.radius * closest)).max(1.0);
         let place = along(eye, toward, depth);
         // L'œil va droit vers cet endroit. Sur les côtés non plus, il ne frôle rien de trop près.
         let berth = (self.radius * CLOSEST / 2.0).min(self.gap);
-        let free = |factor: f32| surface.gap(along(place, sub(eye, place), 1.0 / factor)).is_none_or(|gap| gap >= berth);
+        let free = |eye: Vec3| surface.gap(eye).is_none_or(|gap| gap >= berth);
         for _ in 0..12 {
-            if free(factor) {
+            if free(along(place, sub(eye, place), 1.0 / factor)) {
                 break;
             }
             factor = factor.sqrt();
         }
-        // Cet endroit reste sous les doigts ; s'il n'y était pas, il vient au milieu de l'écran.
-        self.target = along(place, sub(self.target, place), if drift { factor.powi(-3) } else { 1.0 / factor });
+        // Cet endroit reste sous les doigts.
+        self.target = along(place, sub(self.target, place), 1.0 / factor);
         self.distance = (self.distance / factor).max(self.radius * 1e-4);
+        if aimed.is_none() {
+            // Il n'y était pas : il glisse vers le milieu de l'écran, si la voie est libre.
+            let eye = self.eye();
+            let toward = sub(place, eye);
+            let aside = along(toward, forward, -dot(toward, forward) / dot(forward, forward));
+            let slid = along(eye, aside, 1.0 - 1.0 / factor);
+            if free(slid) && surface.hit(slid, sub(place, slid)).is_some_and(|part| part > 0.99) {
+                self.target = along(self.target, aside, 1.0 - 1.0 / factor);
+            }
+        }
+        // Passer près d'autre chose n'arrête pas l'approche : ici, l'œil ne sort que de la matière.
+        self.gap = surface.gap(self.eye()).map_or(self.gap, |gap| gap.min(self.gap));
         self.clear(surface);
     }
     /// Revient à l'objet entier, en douceur : `part` de 0 à 1 du chemin. Vrai quand on y est.
@@ -432,26 +445,18 @@ impl Surface {
     }
     /// La distance d'un point à la matière ; rien quand il n'y en a pas.
     pub fn gap(&self, point: Vec3) -> Option<f32> {
-        self.nearest(point).map(|(gap, _)| gap)
-    }
-    /// L'endroit de la matière le plus proche d'un point, et sa distance.
-    fn nearest(&self, point: Vec3) -> Option<(f32, Vec3)> {
         // Au plus loin, le bout opposé de la boule la plus proche.
         let least = self.levels.get(self.level)?.1.iter().map(|(middle, radius)| length(sub(*middle, point)) + radius).fold(f32::MAX, f32::min);
-        let best = std::cell::Cell::new((least * least * 1.001, point));
+        let best = std::cell::Cell::new(least * least * 1.001);
         let near = |middle: Vec3, radius: f32| {
             let least = (length(sub(middle, point)) - radius).max(0.0);
-            least * least <= best.get().0
+            least * least <= best.get()
         };
         for corners in self.groups(near).flat_map(|group| group.chunks_exact(3)) {
-            let place = nearest(point, [0, 1, 2].map(|i| self.points[corners[i] as usize]));
-            let away = sub(point, place);
-            if dot(away, away) < best.get().0 {
-                best.set((dot(away, away), place));
-            }
+            let away = sub(point, nearest(point, [0, 1, 2].map(|i| self.points[corners[i] as usize])));
+            best.set(best.get().min(dot(away, away)));
         }
-        let (gap, place) = best.get();
-        (least < f32::MAX).then(|| (gap.sqrt(), place))
+        (least < f32::MAX).then(|| best.get().sqrt())
     }
     /// De combien avancer dans cette direction (de longueur 1) pour être hors de la matière, à `berth` de
     /// toute surface. Zéro quand on y est déjà.
@@ -787,6 +792,38 @@ mod tests {
             pushed += usize::from(camera.distance > close * 1.01);
         }
         assert!(moved > 1900 && pushed >= 12, "{moved} pas, {pushed} fois repoussé");
+    }
+
+    /// D'où que l'on vienne, et où que l'on pince, vide ou bois, on finit tout près de la matière : ce que
+    /// l'œil frôle en passant ne l'arrête pas.
+    #[test]
+    fn approaching_never_stops_half_way() {
+        let (mesh, shapes) = crate::holo3d::Model::read(include_bytes!("../mondes/chaise.holo3d")).unwrap().shapes();
+        let surface = Surface::of(&mesh, &shapes.iter().map(|s| s.triangles).collect::<Vec<_>>());
+        let (center, radius) = mesh.sphere();
+        let mut seed = 7u64;
+        let mut chance = || {
+            seed = seed * 16807 % 2147483647;
+            seed as f32 / 2147483647.0 * 2.0 - 1.0
+        };
+        let mut far = Vec::new();
+        for start in 0..120 {
+            let mut camera = Camera::around(center, radius);
+            camera.turn(chance() * 3.0, chance() * 1.5, &surface);
+            for steps in [16, 80] {
+                let at = [chance() * 0.8, chance() * 0.7];
+                for _ in 0..steps {
+                    camera.approach(1.13, at, 0.5, &surface);
+                }
+                if steps == 16 {
+                    camera.turn(chance() * 0.8, chance() * 0.6, &surface);
+                }
+            }
+            if camera.gap > radius * CLOSEST * 2.0 {
+                far.push((start, camera.gap / radius));
+            }
+        }
+        assert!(far.is_empty(), "{} approches arrêtées en chemin : {far:?}", far.len());
     }
 
     /// Au clavier, on s'approche du milieu de l'écran : s'il tombe dans un vide de l'objet, la matière la
