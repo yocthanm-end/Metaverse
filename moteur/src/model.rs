@@ -33,11 +33,15 @@ pub fn html(block: &Block, classes: &str, name: &str, base: &str, french: bool) 
     if label.contains('{') {
         return Err(refused("« Model(label: …) » est un texte fixe : il ne montre pas de valeur « {…} »".into()));
     }
-    let how = if french { "Glisse pour tourner, pince pour t'approcher. Au clavier : les flèches, + et −." } else { "Drag to turn, pinch to get closer. On a keyboard: the arrows, + and −." };
+    let (how, open, close) = if french {
+        ("Touche pour agrandir, glisse pour tourner, pince pour t'approcher. Au clavier : Entrée, les flèches, + et −.", "Agrandir", "Fermer")
+    } else {
+        ("Tap to enlarge, drag to turn, pinch to get closer. On a keyboard: Enter, the arrows, + and −.", "Enlarge", "Close")
+    };
     let (base, label) = (escape(base), escape(label));
     let stem = escape(source.trim_end_matches(".holo3d"));
     Ok(format!(
-        "<div class=\"{classes}\"{name} data-model=\"{base}{stem}\" data-label=\"{label}\"><img class=\"holo-model-photo\" src=\"{base}{stem}.jpg\" alt=\"{label}\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>{how}</p></div>"
+        "<div class=\"{classes}\"{name} data-model=\"{base}{stem}\" data-label=\"{label}\" data-open=\"{open}\" data-close=\"{close}\"><img class=\"holo-model-photo\" src=\"{base}{stem}.jpg\" alt=\"{label}\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>{how}</p></div>"
     ))
 }
 
@@ -50,9 +54,9 @@ mod tests {
     #[test]
     fn a_model_arrives_as_its_photo() {
         let html = crate::flat_view("Page(children: [ Model(name: Chair, source: \"meubles/chaise.holo3d\", label: \"Une chaise d'été <en> bois\") ])", "/boutique/").unwrap();
-        assert!(html.contains("<div class=\"holo-Model\" data-name=\"Chair\" data-model=\"/boutique/meubles/chaise\" data-label=\"Une chaise d'été &lt;en&gt; bois\"><img class=\"holo-model-photo\" src=\"/boutique/meubles/chaise.jpg\" alt=\"Une chaise d'été &lt;en&gt; bois\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>Glisse pour tourner"), "{html}");
+        assert!(html.contains("<div class=\"holo-Model\" data-name=\"Chair\" data-model=\"/boutique/meubles/chaise\" data-label=\"Une chaise d'été &lt;en&gt; bois\" data-open=\"Agrandir\" data-close=\"Fermer\"><img class=\"holo-model-photo\" src=\"/boutique/meubles/chaise.jpg\" alt=\"Une chaise d'été &lt;en&gt; bois\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>Touche pour agrandir"), "{html}");
         assert!(!html.contains("<canvas") && !html.contains("data-live"), "sans JavaScript, seulement la photo ; sans moteur de page à attendre");
-        assert!(crate::flat_view("Page(lang: \"en\", children: [ Model(source: \"a.holo3d\", label: \"A chair\") ])", "").unwrap().contains("Drag to turn"));
+        assert!(crate::flat_view("Page(lang: \"en\", children: [ Model(source: \"a.holo3d\", label: \"A chair\") ])", "").unwrap().contains("Tap to enlarge"));
     }
 
     #[test]

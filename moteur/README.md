@@ -152,13 +152,16 @@ Samsung Galaxy Z Flip 5 (SM-F731N), Android 17, Chrome 159, le 2026-12-27, commi
 
 - **La qualité monte toute seule** : un cran après 19,8 puis 20,5 secondes de mouvement (deux essais), comme prévu (`CALM`). Les arrêts ne comptent pas : une chaise qu'on touche par à-coups met plus longtemps.
 - Le processus de l'onglet : environ 110 Mo (budget : 220). La batterie est restée entre 38,4 et 38,9 °C pendant toute la séance, sur le câble, donc en charge.
-- Pas mesuré : 15 minutes de suite, débranché ; le Flip 3 ; un téléphone modeste ; un iPhone. Ce téléphone n'a jamais ralenti : **la descente de qualité reste à voir sur un vrai appareil**.
+- **Quinze minutes de suite, débranché**, la chaise tournant sans arrêt (`outils/mesures/duree-chaise.js`) : 59,7 images par seconde chaque minute, **aucune image en retard** (la plus lente : 17,1 ms), au palier `high` du début à la fin (11 866 triangles, densité 2, 30 Mo). Batterie de 64 à 60 %, soit environ 16 % par heure, écran allumé compris. Chaleur de la batterie : entre 38,5 et 39,3 °C, sans monter.
+- Pas mesuré : le Flip 3 ; un téléphone modeste ; un iPhone. Ce téléphone n'a jamais ralenti : **la descente de qualité reste à voir sur un vrai appareil**.
 
 Ce que ces mesures ne disent pas : la consommation de batterie, l'échauffement dans la durée, le comportement sans WebGPU (WebGL 2), et celui d'un téléphone plus modeste. Une seule série a été faite.
 
 Pour mesurer le mode de secours (WebGL 2) sur un appareil qui a WebGPU, ajouter `?webgl` à l'adresse.
 
 Pour refaire les mesures : `adb reverse tcp:8080 tcp:8080`, `adb forward tcp:9222 localabstract:chrome_devtools_remote`, ouvrir la page dans Chrome sur le téléphone (écran allumé et déverrouillé), puis `node outils/measure-phone.mjs big-bang.holo @outils/mesures/big-bang.js` ou `node outils/measure-phone.mjs boutique.holo @outils/mesures/vue-points.js`.
+
+Pour la chaise : `node outils/measure-phone.mjs solid=chair @outils/mesures/duree-chaise.js`, puis débrancher (l'écran dit quoi faire) ; en rebranchant, `node outils/measure-phone.mjs solid=chair "JSON.stringify(window.__duree, null, 1)"`. La chaleur, elle, se lit après coup dans `adb shell dumpsys battery`.
 
 Pour la batterie et la chaleur dans la durée : sur le Big Bang, `node outils/measure-phone.mjs big-bang.holo @outils/mesures/duree.js`, puis débrancher le câble pendant 15 minutes. L'écran reste allumé, et la page zoome et dézoome toute seule. En rebranchant, on lit les chiffres minute par minute avec `node outils/measure-phone.mjs big-bang.holo "JSON.stringify(window.__duree, null, 1)"`. Tant que le câble est branché, le téléphone se recharge : la batterie ne se mesure que débranché.
 
@@ -211,7 +214,7 @@ Repris de la proposition de Gemini, à vérifier sur le téléphone :
 | `src/solid.rs`, `src/solid.wgsl` | Les objets pleins (ADR-049) : les conventions (mètres, axes de glTF, couleurs linéaires), la caméra, le cube et la boule d'essai (`?solid=both`) ; leur étape de dessin, avec la profondeur, est dans `renderer.rs` |
 | `src/holo3d.rs` | Le fichier `.holo3d` version 1 (ADR-049) : le rangement octet par octet, l'écriture, et la lecture qui vérifie toutes les tailles avant d'allouer ; `/mondes/big-bang.holo?solid=chair` montre la chaise (`&level=3` : un niveau plus simple) |
 | `src/detail.rs`, `src/far.wgsl` | Ce qu'un objet montre selon sa distance (niveaux de détail, points au loin) et selon l'appareil (le garde des paliers) ; `&tier=high`, `normal` ou `light` fixe le palier, `&measures=1` le montre |
-| `src/model.rs`, `web/model.js` | `Model` (ADR-123) : ses refus et sa photo dans la page, puis l'objet à sa place : quand le télécharger, quel fichier, ses images, les changements de palier, les gestes, quatre moteurs au plus |
+| `src/model.rs`, `web/model.js` | `Model` (ADR-123) : ses refus et sa photo dans la page, puis l'objet à sa place : quand le télécharger, quel fichier, ses images, les changements de palier, les gestes, l'objet en grand (`enlarge`), quatre moteurs au plus |
 | `src/photo.rs` | La photo d'un modèle, prise par `holo prepare` avec la caméra, le soleil et le ciel du moteur, sans carte graphique |
 | `src/sky.rs` | Le ciel qui éclaire les objets pleins : une image calculée, une couche par rugosité ; `/mondes/big-bang.holo?solid=materials` montre dix matières |
 | `web/basis/` | Les images d'un objet dans la page : `images.js` et `worker.js` (les nôtres), et le décodeur de [Basis Universal](https://github.com/BinomialLLC/basis_universal) tel quel (`basis_transcoder.js` et `.wasm`, Binomial, Apache 2.0, copiés du paquet npm `three` 0.188.0) ; `?solid=chair&images=none` pour s'en passer |

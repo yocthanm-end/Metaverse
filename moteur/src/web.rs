@@ -13,6 +13,7 @@ use crate::detail::{self, Guard, Shape};
 use crate::mosaic::Mosaic;
 use crate::navigation::Navigation;
 use crate::renderer::{Look, Renderer};
+use crate::solid::Surface;
 
 /// Au-delà, les pixels coûtent cher sur un téléphone pour un gain invisible.
 const DENSITY_MAX: f64 = 2.0;
@@ -20,6 +21,12 @@ const DENSITY_MAX: f64 = 2.0;
 /// Un objet plein : la caméra qui tourne autour de lui, et ce qu'on en montre.
 struct View {
     camera: crate::solid::Camera,
+    /// Sa forme, pour s'approcher de ce qui est sous les doigts.
+    surface: Surface,
+    /// Le geste a commencé sur l'objet vu tête en bas : il tourne dans l'autre sens, jusqu'à la fin du geste.
+    turned_over: bool,
+    /// On revient à l'objet entier (`rest_solid`).
+    going_home: bool,
     shapes: Vec<Shape>,
     level: usize,
     /// Le niveau qui s'en va, et où en est le passage, de 0 à 1.
@@ -30,7 +37,7 @@ struct View {
     /// Faux quand l'adresse impose un réglage : le garde ne règle plus rien.
     free: bool,
     /// Les niveaux de l'objet qui attend ses images pour prendre la place de celui-ci.
-    next: Option<Vec<Shape>>,
+    next: Option<(Vec<Shape>, Surface)>,
     images: Option<Pictures>,
 }
 
@@ -46,6 +53,8 @@ struct Pictures {
 
 /// D'un niveau de détail au suivant, en secondes.
 const PASSAGE: f32 = 0.25;
+/// Revenir à l'objet entier : les deux tiers du chemin en ce temps, en secondes.
+const HOMEWARD: f32 = 0.08;
 
 impl View {
     /// Le niveau à montrer d'ici.
@@ -54,6 +63,9 @@ impl View {
     }
     /// Change de niveau s'il le faut, et fait avancer le passage en cours.
     fn advance(&mut self, dt: f32, aspect: f32, height: f32) {
+        if self.going_home {
+            self.going_home = !self.camera.go_home(1.0 - (-dt / HOMEWARD).exp());
+        }
         if let Some((from, progress)) = self.leaving {
             self.leaving = Some((from, progress + dt / PASSAGE)).filter(|(_, progress)| *progress < 1.0);
         } else {
@@ -65,8 +77,8 @@ impl View {
     }
     /// L'objet qui attendait est posé : on passe de l'un à l'autre en douceur.
     fn exchange(&mut self, aspect: f32, height: f32) {
-        if let Some(shapes) = self.next.take() {
-            self.shapes = shapes;
+        if let Some((shapes, surface)) = self.next.take() {
+            (self.shapes, self.surface) = (shapes, surface);
             self.leaving = Some((self.level, 0.0));
             self.level = self.wanted(aspect, height, None);
         }
@@ -157,7 +169,8 @@ pub fn place_model(bytes: &[u8]) -> Result<JsValue, JsValue> {
     let (mesh, shapes) = model.shapes();
     let wanted = with_view(|view, renderer, height| {
         renderer.place_solid(&mesh, &shapes);
-        view.next = Some(shapes);
+        let surface = finest(&mesh, &shapes);
+        view.next = Some((shapes, surface));
         let wanted = expect_images(view, renderer, model.images, None)?;
         if wanted.is_null() {
             renderer.place_next();
@@ -167,6 +180,11 @@ pub fn place_model(bytes: &[u8]) -> Result<JsValue, JsValue> {
     })?;
     wake()?;
     Ok(wanted)
+}
+
+/// La forme du niveau le plus fin.
+fn finest(mesh: &crate::solid::Mesh, shapes: &[Shape]) -> Surface {
+    Surface::of(mesh, shapes.first().map_or(0, |shape| shape.triangles))
 }
 
 /// Note les images que l'objet attend, et prépare ce qu'il faut au décodeur ; rien s'il n'en a pas.
@@ -366,6 +384,14 @@ fn view_size(canvas: &HtmlCanvasElement) -> (f64, f64) {
     (f64::from(canvas.client_width()).max(1.0), f64::from(canvas.client_height()).max(1.0))
 }
 
+/// Un endroit de l'écran, tel que la caméra le voit : de -1 à 1, x à droite, y en haut ; et la forme de
+/// la zone de dessin.
+fn seen_at(canvas: &HtmlCanvasElement, x: f32, y: f32) -> ([f32; 2], f32) {
+    let zone = canvas.get_bounding_client_rect();
+    let (width, height) = (zone.width().max(1.0) as f32, zone.height().max(1.0) as f32);
+    ([(x - zone.left() as f32) / width * 2.0 - 1.0, 1.0 - (y - zone.top() as f32) / height * 2.0], width / height)
+}
+
 async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosaic>, solid: Option<Solid>) -> Result<(), JsValue> {
     adjust_size(&canvas, DENSITY_MAX);
     let (mut renderer, canvas) = Renderer::new_one(canvas).await?;
@@ -375,7 +401,7 @@ async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosai
         let guard = Guard::new(&tier).ok_or_else(|| JsValue::from_str("palier inconnu : high, normal ou light"))?;
         renderer.place_solid(&mesh, &shapes);
         let (center, radius) = mesh.sphere();
-        let mut view = View { camera: crate::solid::Camera::around(center, radius), shapes, level: 0, leaving: None, fixed: level, guard, free, next: None, images: None };
+        let mut view = View { camera: crate::solid::Camera::around(center, radius), surface: finest(&mesh, &shapes), turned_over: false, going_home: false, shapes, level: 0, leaving: None, fixed: level, guard, free, next: None, images: None };
         view.level = view.wanted(renderer.aspect(), canvas.height() as f32, None);
         Ok::<View, JsValue>(view)
     }).transpose()?;
@@ -463,6 +489,13 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
             ev.prevent_default();
             let mut state = e.borrow_mut();
             let pos = (ev.client_x() as f32, ev.client_y() as f32);
+            let first = state.pointers.is_empty();
+            if let Some(view) = state.solid.as_mut() {
+                view.going_home = false;
+                if first {
+                    view.turned_over = view.camera.upside_down();
+                }
+            }
             state.pointers.insert(ev.pointer_id(), pos);
             state.starts.insert(ev.pointer_id(), pos);
         }),
@@ -487,8 +520,10 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
                 let d_after = ((new_one.0 - other.0).powi(2) + (new_one.1 - other.1).powi(2)).sqrt().max(1.0);
                 let (view_w, view_h) = view_size(&state.canvas);
                 let state = &mut *state;
-                if let Some(View { camera, .. }) = state.solid.as_mut() {
-                    camera.approach(d_after / d_before);
+                if let Some(View { camera, surface, .. }) = state.solid.as_mut() {
+                    // Ce qui est entre les deux doigts y reste.
+                    let (at, aspect) = seen_at(&state.canvas, (new_one.0 + other.0) / 2.0, (new_one.1 + other.1) / 2.0);
+                    camera.approach(d_after / d_before, at, aspect, surface);
                 } else { match state.mosaic.as_mut() {
                     // Le milieu des deux doigts reste sur le même point de l'image.
                     Some(m) => m.zoom_in(f64::from(d_after / d_before), f64::from(new_one.0 + other.0) / 2.0, f64::from(new_one.1 + other.1) / 2.0, view_w, view_h),
@@ -496,10 +531,11 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
                 } }
             } else {
                 let state = &mut *state;
-                if let Some(View { camera, .. }) = state.solid.as_mut() {
+                if let Some(View { camera, turned_over, .. }) = state.solid.as_mut() {
                     // L'objet suit le doigt : la hauteur de l'écran lui fait faire un demi-tour.
                     let half_turn = std::f32::consts::PI / height;
-                    camera.turn(-(new_one.0 - old.0) * half_turn, (new_one.1 - old.1) * half_turn);
+                    let across = (new_one.0 - old.0) * half_turn;
+                    camera.turn(if *turned_over { across } else { -across }, (new_one.1 - old.1) * half_turn);
                 } else { match state.mosaic.as_mut() {
                     // Glisser avec le bouton droit, avec Maj, ou en mode « tourner » : la page
                     // tourne, on la voit de biais. Sinon, glisser la déplace.
@@ -551,10 +587,12 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
         let mut state = e.borrow_mut();
         let (view_w, view_h) = view_size(&state.canvas);
         let state = &mut *state;
-        if let Some(View { camera, .. }) = state.solid.as_mut() {
+        if let Some(View { camera, surface, going_home, .. }) = state.solid.as_mut() {
             // Un pincement sur un pavé tactile arrive avec Ctrl, par petits pas : on les grossit.
             let step = if ev.ctrl_key() && ev.delta_y().abs() < 50.0 { ev.delta_y() * 6.0 } else { ev.delta_y() };
-            camera.approach(2f32.powf(-(step as f32) * 0.0018));
+            let (at, aspect) = seen_at(&state.canvas, ev.client_x() as f32, ev.client_y() as f32);
+            *going_home = false;
+            camera.approach(2f32.powf(-(step as f32) * 0.0018), at, aspect, surface);
             return;
         }
         match state.mosaic.as_mut() {
@@ -646,14 +684,29 @@ pub fn stop() {
 /// Tourne l'objet au clavier : en radians, comme un doigt qui glisse vers la droite et vers le bas.
 #[wasm_bindgen]
 pub fn turn_solid(right: f32, down: f32) -> Result<(), JsValue> {
-    with_view(|view, _, _| { view.camera.turn(-right, down); Ok(()) })?;
+    with_view(|view, _, _| {
+        view.going_home = false;
+        view.camera.turn(if view.camera.upside_down() { right } else { -right }, down);
+        Ok(())
+    })?;
     wake()
 }
 
 /// S'approche de l'objet (`factor` au-dessus de 1), ou s'en éloigne.
 #[wasm_bindgen]
 pub fn approach_solid(factor: f32) -> Result<(), JsValue> {
-    with_view(|view, _, _| { view.camera.approach(factor); Ok(()) })?;
+    with_view(|view, renderer, _| {
+        view.going_home = false;
+        view.camera.approach(factor, [0.0; 2], renderer.aspect(), &view.surface);
+        Ok(())
+    })?;
+    wake()
+}
+
+/// Revient à l'objet entier, en douceur, sans changer le côté d'où on le regarde.
+#[wasm_bindgen]
+pub fn rest_solid() -> Result<(), JsValue> {
+    with_view(|view, _, _| { view.going_home = true; Ok(()) })?;
     wake()
 }
 

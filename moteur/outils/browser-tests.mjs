@@ -3721,6 +3721,109 @@ const tests = [
       served.stop();
     }
   }],
+  ["un objet 3D en grand (Model) : un toucher, un clic ou Entrée l'ouvre sur tout l'écran ; il tourne dans tous les sens sans se bloquer et on approche tout près ; ✕ et Échap le remettent dans la page, en entier (serve)", async (_, b) => {
+    // ADR-123, leçon 145, servie par holo serve.
+    const lesson = "145-un-objet-en-3d.holo";
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.jpg"]);
+    const q = page(b, served.base);
+    const faults = [];
+    const big = `document.querySelector("dialog.holo-model-big[open] .holo-model-view")`;
+    const small = `document.querySelector(".holo-Model > .holo-model-stage > .holo-model-view")`;
+    const look = async () => `data:image/png;base64,${(await b.send("Page.captureScreenshot", { format: "png" })).result.data}`;
+    // Sans le haut de l'écran, où sont les boutons.
+    const apart = (one, other) => q.value(`(async () => {
+      const read = async (from) => { const image = await createImageBitmap(await (await fetch(from)).blob()); const pen = new OffscreenCanvas(60, 100).getContext("2d"); pen.imageSmoothingQuality = "high"; pen.drawImage(image, 0, 0, 60, 100); return pen.getImageData(0, 12, 60, 88).data; };
+      const [one, other] = [await read(${JSON.stringify(one)}), await read(${JSON.stringify(other)})];
+      return one.reduce((sum, value, i) => sum + Math.abs(value - other[i]), 0) / (60 * 88 * 3);
+    })()`);
+    let before;
+    const changed = async (name) => {
+      await pause(350);
+      const now = await look();
+      const by = await apart(before, now);
+      before = now;
+      if (by < 0.5) faults.push(`${name} : l'objet ne bouge pas (${by.toFixed(2)})`);
+      return by;
+    };
+    const finger = async (...paths) => {
+      const at = (i) => paths.map(([[x, y], [ex, ey]], id) => ({ x: x + ((ex - x) * i) / 10, y: y + ((ey - y) * i) / 10, id }));
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+      for (let i = 1; i <= 10; i++) { await b.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i) }); await pause(16); }
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    const key = async (name, code, text) => { await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, windowsVirtualKeyCode: code, text }); await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, windowsVirtualKeyCode: code }); };
+    const opened = async (how) => {
+      if (!(await q.until(big, 3000))) { faults.push(`${how} ne l'ouvre pas en grand`); return false; }
+      await pause(400);
+      const { width, height } = await q.value(`(() => { const { width, height } = ${big}.getBoundingClientRect(); return { width, height }; })()`);
+      if (width !== 390 || height !== 700) faults.push(`${how} : ${width} × ${height} au lieu de tout l'écran`);
+      return true;
+    };
+    const closed = async (how) => {
+      if (!(await q.until(`${small} && !document.querySelector("dialog.holo-model-big")`, 3000))) faults.push(`${how} ne le remet pas dans la page`);
+      await pause(900);
+    };
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: true });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until(`document.querySelector(".holo-Model[data-shown]")`))) throw new Error("l'objet n'arrive pas");
+      await pause(400);
+      const { x, y } = await q.value(`(() => { const r = document.querySelector(".holo-Model").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      // 1. Un doigt qui glisse ne l'ouvre pas ; un toucher, si.
+      await finger([[x - 60, y], [x + 60, y]]);
+      await pause(300);
+      if (await q.value(`Boolean(${big})`)) faults.push("glisser l'ouvre en grand");
+      await key("Escape", 27);
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      if (!(await opened("un toucher"))) throw new Error(faults.join(" ; "));
+      // 2. De haut en bas, encore et encore : l'objet fait plus d'un tour sans jamais se bloquer.
+      before = await look();
+      for (let i = 1; i <= 8; i++) { await finger([[195, 200], [200, 420]]); await changed(`tour de haut en bas, geste ${i}`); }
+      for (let i = 1; i <= 3; i++) { await finger([[80, 350], [300, 352]]); await changed(`tour de côté, geste ${i}`); }
+      if (await q.value("scrollY")) faults.push("la page défile derrière l'objet en grand");
+      // 3. Pincer approche bien plus près qu'avant : chaque geste grossit encore.
+      for (let i = 1; i <= 3; i++) { await finger([[175, 350], [145, 350]], [[215, 350], [245, 350]]); await changed(`pincer, geste ${i}`); }
+      if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer grossit la page");
+      const axe = await q.value(`${readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8")}\n;window.axe.run(document.querySelector("dialog.holo-model-big"), { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id).join())`);
+      if (axe) faults.push(`axe : ${axe}`);
+      // 4. ✕ : il revient à sa place ; l'objet entier se revoit.
+      const cross = await q.value(`(() => { const r = document.querySelector("dialog.holo-model-big > button").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width }; })()`);
+      if (cross.width < 44) faults.push("✕ est trop petit pour un doigt");
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: cross.x, y: cross.y }] });
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await closed("✕");
+      const edge = await q.value(`(async () => { const image = await createImageBitmap(await (await fetch(${JSON.stringify(await look())})).blob()); const r = document.querySelector(".holo-Model").getBoundingClientRect(); const pen = new OffscreenCanvas(390, 700).getContext("2d"); pen.drawImage(image, 0, 0); const left = pen.getImageData(r.x + 12, r.y + r.height / 2, 1, 1).data; return left[0] > 60 && Math.abs(left[0] - left[2]) < 60; })()`);
+      if (!edge) faults.push("de retour dans la page, l'objet n'est pas vu en entier");
+      // 5. À la souris et au clavier : un clic, Entrée, + tout près, la molette, Échap.
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      for (const type of ["mousePressed", "mouseReleased"]) await b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+      if (await opened("un clic")) {
+        before = await look();
+        await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 195, y: 350, deltaX: 0, deltaY: -240 });
+        await changed("la molette, en grand");
+        await key("Escape", 27);
+        await closed("Échap");
+      }
+      await key("Enter", 13, "\r");
+      if (await opened("Entrée")) {
+        before = await look();
+        for (let i = 0; i < 9; i++) await key("+", 187, "+");
+        await changed("neuf fois +");
+        for (let i = 0; i < 3; i++) await key("+", 187, "+");
+        await changed("trois + de plus, là où l'on s'arrêtait avant");
+        await key("Escape", 27);
+        await closed("Échap, après Entrée");
+      }
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : "toucher, clic, Entrée ; onze gestes de tour, trois pincements ; ✕ et Échap"];
+    } finally {
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
+      await b.send("Emulation.clearDeviceMetricsOverride");
+      served.stop();
+    }
+  }],
   ["sans JavaScript, holo serve fait marcher les boutons (serve)", async (_, b) => {
     const served = await startHoloServe(["14-prix.holo", "68-liste-qui-change.holo"]);
     const q = page(b, served.base);

@@ -6,6 +6,25 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — La chaise s'ouvre en grand, tourne dans tous les sens, et l'on touche presque le bois
+
+![Sur le Flip 5 de Yocthan : la chaise ouverte en grand, puis approchée, puis vue de dessus](images/2026-12-27-chaise-en-grand-flip5.png)
+
+- Contexte : Yocthan a essayé la leçon 145 sur son téléphone. « Quand on clique, la photo où se trouve la chaise doit s'agrandir, et c'est là que je peux continuer les manipulations » ; « le 360 ne marche pas encore » ; « un zoom profond, jusque là, je ne l'ai pas vu ».
+- Les causes : la caméra s'arrêtait exprès juste avant de passer par-dessus l'objet, et ne pouvait pas entrer dans la bulle qui l'entoure. Aucun toucher n'était prévu.
+- Fait (`ADR-123`, règle 5 ; même leçon) :
+  - **En grand** : un toucher, un clic, Entrée ou le bouton du coin. L'objet grandit depuis sa place. ✕, Échap ou le retour du téléphone le remettent dans la page, vu en entier.
+  - **Tous les sens** : l'orientation se calcule d'après les angles seuls, sans couture au-dessus ni au-dessous. Vu tête en bas, l'objet suit toujours le doigt.
+  - **S'approcher de ce qu'on pince** : le moteur garde la forme de l'objet et cherche ce qui est sous les doigts. L'approche s'arrête à environ quatre centimètres du bois.
+- **Quinze minutes débranché** sur le Flip 5 (`outils/mesures/duree-chaise.js`) : 59,7 images par seconde, aucune en retard, au palier `high` ; 4 % de batterie ; pas de chauffe. Le tableau est dans `moteur/README.md`.
+- Erreurs commises :
+  - Le mot `scroll` ajouté dans le style de toutes les pages : un essai du moteur l'interdit, avec raison. Retiré.
+  - La chaise ne reprenait pas le clavier après la fermeture : rien ne peut le recevoir tant que l'écran entier est là.
+  - Vu sur le téléphone, pas sur le PC : un cadre bleu et des bandes grises pendant l'ouverture. Corrigés.
+- Limite : de tout près, les images de la chaise (1 024 points) sont floues. À décider avec Yocthan : des images plus fines, chargées seulement quand on s'approche ; et des bords plus lisses.
+
+---
+
 ## 2026-12-27 — La chaise mesurée sur le Flip 5 (étape 10 du plan 3D, première partie)
 
 ![La leçon 145 sur le Flip 5 de Yocthan, avant et après un tour du doigt](images/2026-12-27-chaise-flip5.png)

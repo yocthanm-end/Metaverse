@@ -85,7 +85,7 @@ const seen = new IntersectionObserver((entries) => {
 }, { rootMargin: "200px" });
 const sized = new ResizeObserver((entries) => {
   // Une page cachée (derrière un monde) n'a plus de taille : rien à redessiner.
-  for (const { target, contentRect } of entries) if (contentRect.width) live.get(target)?.engine?.wake();
+  for (const { target, contentRect } of entries) if (contentRect.width) live.get(target.closest(".holo-Model"))?.engine?.wake();
 });
 
 // Suit les `Model` de cette partie de la page. Rappelée quand la page est refaite.
@@ -116,7 +116,7 @@ async function start(box) {
     const engine = resting.pop() ?? (await freshEngine());
     held.engine = engine;
     end.signal.throwIfAborted();
-    held.stage = viewOf(box, engine);
+    held.stage = viewOf(box, engine, end.signal);
     const stem = box.dataset.model;
     const options = { engine, address: `${stem}.holo3d`, signal: end.signal };
     await show(held.stage.firstChild, { ...options, light: `${stem}.light.holo3d` });
@@ -125,7 +125,7 @@ async function start(box) {
     await nextFrame();
     end.signal.throwIfAborted();
     box.dataset.shown = "";
-    sized.observe(box);
+    sized.observe(held.stage);
     const how = box.querySelector(".holo-model-how");
     if (how && !box.dataset.known) how.hidden = false;
   } catch (e) {
@@ -146,12 +146,13 @@ function release(box) {
   const held = live.get(box);
   if (!held) return;
   live.delete(box);
-  sized.unobserve(box);
+  if (held.stage) sized.unobserve(held.stage);
   held.end.abort();
   delete box.dataset.shown;
   const how = box.querySelector(".holo-model-how");
   if (how) how.hidden = true;
   held.stage?.remove();
+  held.big?.remove();
   if (held.settled) recycle(held);
 }
 
@@ -167,11 +168,81 @@ async function recycle(held) {
   resting.push(engine);
 }
 
-// La zone où l'objet se dessine, et ses gestes. Un doigt qui va de haut en bas fait défiler la page ;
-// de côté, il tourne l'objet. La molette fait défiler la page, sauf avec Ctrl (ou un pincement).
+const ICONS = { open: "M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6", close: "M5 5l14 14M19 5L5 19" };
+function button(icon, label, act) {
+  const made = document.createElement("button");
+  made.type = "button";
+  made.className = "holo-model-button";
+  made.setAttribute("aria-label", label);
+  made.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[icon]}"/></svg>`;
+  made.addEventListener("click", (event) => { event.stopPropagation(); act(); });
+  return made;
+}
+
+// Du cadre de la page à l'écran entier, ou l'inverse : l'objet grandit depuis l'endroit touché.
+function fly(box, big, stage, back) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return { done: Promise.resolve(), land() {} };
+  const from = box.getBoundingClientRect();
+  const { clientWidth: width, clientHeight: height } = big;
+  const timing = { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)", direction: back ? "reverse" : "normal", fill: "both" };
+  const scale = Math.min(from.width, from.height) / Math.min(width, height);
+  const flights = [
+    big.animate({ clipPath: [`inset(${from.top}px ${width - from.right}px ${height - from.bottom}px ${from.left}px round 12px)`, "inset(0px 0px 0px 0px round 0px)"] }, timing),
+    stage.animate({ transform: [`translate(${from.left + (from.width - width) / 2}px, ${from.top + (from.height - height) / 2}px) scale(${scale})`, "none"] }, timing),
+  ];
+  return { done: Promise.allSettled(flights.map((flight) => flight.finished)), land: () => flights.forEach((flight) => flight.cancel()) };
+}
+
+// En grand : l'objet remplit l'écran, et tous les gestes sont pour lui. « ✕ », Échap ou le retour du
+// téléphone le remettent à sa place dans la page, vu en entier.
+function enlarge(box) {
+  const held = live.get(box);
+  if (!held?.stage || held.big || !box.hasAttribute("data-shown")) return;
+  const { stage, engine } = held;
+  // Dessous, dans la page, la photo reprend sa place : on la voit autour de l'objet qui grandit.
+  const big = document.createElement("dialog");
+  held.big = big;
+  big.className = "holo-model-big";
+  big.setAttribute("aria-label", box.dataset.label);
+  let leaving = false;
+  const back = () => {
+    if (held.big !== big) return;
+    held.big = null;
+    const here = live.get(box) === held;
+    if (here) box.insertBefore(stage, box.querySelector(".holo-model-how"));
+    big.remove(); // tant que l'écran entier est là, rien d'autre ne peut recevoir le clavier
+    if (!here) return;
+    stage.firstChild.focus({ preventScroll: true });
+    engine.rest_solid();
+  };
+  const leave = async () => {
+    if (leaving) return;
+    leaving = true;
+    engine.rest_solid();
+    const flight = fly(box, big, stage, true);
+    await flight.done;
+    back();
+    flight.land();
+  };
+  big.addEventListener("cancel", (event) => {
+    if (!event.cancelable) return;
+    event.preventDefault();
+    leave();
+  });
+  big.addEventListener("close", back);
+  big.append(stage, button("close", box.dataset.close, leave));
+  box.append(big);
+  big.showModal();
+  engine.wake();
+  const flight = fly(box, big, stage, false);
+  flight.done.then(flight.land);
+}
+
+// La zone où l'objet se dessine, et ses gestes. Dans la page, un doigt qui va de haut en bas fait
+// défiler ; de côté, il tourne l'objet. La molette fait défiler la page, sauf avec Ctrl (ou un pincement).
 //
 // Les gestes s'attachent à un cadre autour d'elle : sans WebGPU, le moteur la remplace par une neuve.
-function viewOf(box, engine) {
+function viewOf(box, engine, signal) {
   const stage = document.createElement("div");
   stage.className = "holo-model-stage";
   const canvas = document.createElement("canvas");
@@ -189,12 +260,26 @@ function viewOf(box, engine) {
     box.dataset.known = "";
     if (how) how.hidden = true;
   };
-  // Un doigt qui part vers le haut ou le bas est pour la page : sans attendre son sens, l'objet
-  // pencherait un peu chaque fois qu'on défile dessus.
+  const big = () => Boolean(live.get(box)?.big);
+  if (!box.querySelector(":scope > .holo-model-button")) box.append(button("open", box.dataset.open, () => enlarge(box)));
+  // Un toucher (ou un clic) sans glisser l'ouvre en grand.
+  let pressed = null;
+  // Le cadre bleu montre où est le clavier : après un doigt ou la souris, il n'a rien à dire.
+  stage.addEventListener("pointerdown", () => { stage.dataset.touched = ""; }, true);
+  addEventListener("keydown", () => delete stage.dataset.touched, { capture: true, signal });
+  stage.addEventListener("pointerdown", (event) => { pressed = event.isPrimary ? { x: event.clientX, y: event.clientY, slid: false } : { slid: true }; }, true);
+  stage.addEventListener("pointermove", (event) => { if (pressed && event.isPrimary && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 8) pressed.slid = true; }, true);
+  stage.addEventListener("click", () => {
+    if (pressed?.slid || big()) return;
+    known();
+    enlarge(box);
+  });
+  // Dans la page, un doigt qui part vers le haut ou le bas est pour elle : sans attendre son sens,
+  // l'objet pencherait un peu chaque fois qu'on défile dessus.
   const fingers = new Map();
   stage.addEventListener("pointerdown", (event) => {
     if (event.pointerType !== "touch") return;
-    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY, turns: false });
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY, turns: big() });
     if (fingers.size > 1) for (const finger of fingers.values()) finger.turns = true;
   }, true);
   stage.addEventListener("pointermove", (event) => {
@@ -217,12 +302,13 @@ function viewOf(box, engine) {
       event.stopPropagation();
     }, { passive: false });
   }
-  stage.addEventListener("wheel", (event) => { if (!event.ctrlKey) event.stopPropagation(); }, true);
+  stage.addEventListener("wheel", (event) => { if (!event.ctrlKey && !big()) event.stopPropagation(); }, true);
   stage.addEventListener("wheel", (event) => { known(); event.stopPropagation(); });
   stage.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
     const step = 0.15;
     const act = {
+      Enter: () => enlarge(box),
       ArrowLeft: () => engine.turn_solid(-step, 0), ArrowRight: () => engine.turn_solid(step, 0),
       ArrowUp: () => engine.turn_solid(0, -step), ArrowDown: () => engine.turn_solid(0, step),
       "+": () => engine.approach_solid(1.15), "=": () => engine.approach_solid(1.15), "-": () => engine.approach_solid(1 / 1.15),

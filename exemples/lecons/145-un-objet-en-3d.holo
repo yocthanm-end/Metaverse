@@ -2,8 +2,11 @@
 //
 // Ce qu'on apprend :
 //   Model(source: "145-chaise.holo3d", label: "…") : un objet en trois dimensions dans la page.
-//   On le tourne au doigt ou à la souris, on s'en approche en pinçant (ou Ctrl + molette) ; au
-//   clavier, les flèches, + et −. De haut en bas, le doigt fait toujours défiler la page.
+//   Un toucher, un clic ou Entrée l'ouvre en grand : on le tourne alors dans tous les sens, par-dessus
+//   et par-dessous, et on s'approche en pinçant (ou à la molette) jusqu'à toucher le bois. ✕, Échap ou
+//   le retour du téléphone le remettent dans la page.
+//   Dans la page aussi, un doigt de côté le tourne ; de haut en bas, le doigt la fait défiler.
+//   Au clavier : les flèches, + et −.
 //   label: est obligatoire : c'est ce qu'entend une personne qui ne voit pas l'objet.
 //   La qualité suit l'appareil : un téléphone modeste reçoit un objet plus léger.
 //   La page montre d'abord une photo de l'objet. Sans JavaScript ou sans carte graphique, elle reste.
@@ -25,7 +28,7 @@ Page(
   title: "Leçon 145 : un objet en 3D",
   children: [
     H1("Une chaise à regarder de près"),
-    P("Fais-la tourner, puis approche-toi du bois."),
+    P("Touche-la pour l'ouvrir en grand, fais-la tourner dans tous les sens, puis approche-toi du bois."),
 
     Model(source: "145-chaise.holo3d", label: "Une chaise à bascule en bois sombre, avec des accoudoirs"),
 

@@ -2649,7 +2649,9 @@ Model { aspect-ratio: 1; }
 
 - **`source:`** est un objet préparé, rangé à côté du fichier. Pars d'un modèle en `.glb` ou en `.gltf` (Blender en enregistre), puis lance `holo prepare chair.glb chair.holo3d --rights "Auteur, source, licence"`. La commande écrit trois fichiers, à garder ensemble : `chair.holo3d`, `chair.light.holo3d` pour les appareils modestes, et `chair.jpg`, sa photo.
 - **`label:`** est obligatoire : c'est ce qu'entend une personne qui ne voit pas l'objet.
-- **Les gestes** : un doigt de côté, ou la souris, le tourne ; deux doigts, ou Ctrl et la molette, l'approchent ; au clavier, les flèches, + et −. De haut en bas, le doigt fait défiler la page.
+- **En grand** : un toucher, un clic ou Entrée ouvre l'objet sur tout l'écran (le bouton du coin aussi). Il tourne alors dans tous les sens, par-dessus et par-dessous, sans se bloquer. ✕, Échap ou le retour du téléphone le remettent dans la page, vu en entier.
+- **S'approcher** : deux doigts, ou la molette, vont vers ce qu'ils montrent, jusqu'à toucher presque la surface.
+- **Dans la page** : un doigt de côté, ou la souris, tourne l'objet ; deux doigts, ou Ctrl et la molette, l'approchent ; de haut en bas, le doigt fait défiler la page. Au clavier, les flèches, + et −.
 - **La photo se montre d'abord**, et reste sans JavaScript ou sans carte graphique.
 - La lumière et la qualité sont l'affaire du moteur : un téléphone modeste reçoit l'objet léger.
 - Quatre objets tournent à la fois ; les autres montrent leur photo en attendant.
@@ -3334,7 +3336,7 @@ L'exemple le plus complet : [`exemples/boutique-comparee/boutique.holo`](../../e
 - Pour le champ mot de passe (`ADR-114`) : la liste des mots de passe courants ou volés ; le bouton « Montrer » sur les pages de compte ; vérifier plus tard un mot de passe choisi (`new: true`) ; un mot de passe qui se vérifie sans `holo serve`.
 - Pour la zone de dessin (`ADR-115`) : des calques, une gomme, un remplissage, une image de fond, la pression du stylet ; dessiner à plusieurs sur la même feuille, trait par trait.
 - Pour les notifications page fermée (`ADR-119`) : un texte par abonné, une valeur `{…}` dans le texte ; l'essai avec un vrai service et sur un vrai téléphone.
-- Pour les objets 3D (`ADR-123`) : un objet qui tourne tout seul ; plusieurs objets dans une même scène ; l'essai sur un vrai téléphone.
+- Pour les objets 3D (`ADR-123`) : un objet qui tourne tout seul ; plusieurs objets dans une même scène.
 - Pour les capacités du navigateur (`ADR-093` à `ADR-096`) : la caméra ne prend pas de photo, le microphone ne donne pas de son ; pas de rappel après la fermeture de la page (il faudrait un serveur de « push ») ; pas d'import en CSV ni par glisser-déposer ; pas de copie hors-ligne d'une page qui a un compte, un formulaire ou des valeurs partagées, ni d'envoi mis en attente.
 - Pour les listes de définitions (`ADR-097`) : pas de liste de termes qui change pendant la visite (`Repeat(over:)`), ni de définition faite de plusieurs paragraphes.
 - Pour les nombres négatifs (`ADR-102`) : une glissière, une valeur partagée, l'adresse et un fichier exporté ne prennent pas encore de nombre négatif.

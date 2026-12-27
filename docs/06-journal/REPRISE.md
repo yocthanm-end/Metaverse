@@ -27,7 +27,8 @@ Les PR 2 à 8 sont vertes. Sur le PC, la suite Chrome entière passe aussi (106 
 
 - À essayer aussi, sur le téléphone : la leçon 145 (tourner, pincer, défiler par-dessus la chaise).
 - Fait sur le Flip 5, par le câble : 59,7 images par seconde partout, tableau dans `moteur/README.md`. Compter avec `frames_drawn`, jamais les images de la page, et sans toucher l'écran.
-- À mesurer encore : 15 minutes de suite, débranché (demander avant à Yocthan) ; le Flip 3 ; un téléphone modeste. `/mondes/big-bang.holo?solid=chair&measures=1`, puis avec `&webgl` ; `&tier=high`, `normal` ou `light` fixe le palier.
+- Fait aussi : 15 minutes débranché, aucune image en retard, 4 % de batterie, pas de chauffe.
+- À mesurer encore : le Flip 3 ; un téléphone modeste. `/mondes/big-bang.holo?solid=chair&measures=1`, puis avec `&webgl` ; `&tier=high`, `normal` ou `light` fixe le palier.
 - À régler d'après ces mesures : les seuils du garde (`WINDOW`, `CALM`, dans `src/detail.rs`), qui sont des paris. `outils/mesures/duree.js` fait zoomer sans arrêt : il convient aussi à la chaise.
 - À mesurer aussi : le calcul du ciel (0,11 s en natif dans le nuage), le décodage des images, la mémoire de l'onglet par le câble.
 - WebGPU se vérifie dans le nuage : les réglages de Chrome sont dans le journal, à l'étape 7.
