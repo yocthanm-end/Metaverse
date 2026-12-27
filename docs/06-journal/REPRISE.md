@@ -6,7 +6,7 @@ Pour la session qui prend la suite (le PC de Yocthan peut s'éteindre, faute de 
 
 ## Où on en est
 
-Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusionné**, et rien ne l'est avant que Yocthan dise « test ».
+Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusionné**, et rien ne l'est avant la fin de ses essais (ouverts le 2026-12-27).
 
 | PR | Branche | Contenu | État |
 |---|---|---|---|
@@ -19,14 +19,15 @@ Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusion
 | 7 | `trois-d/premier-objet-plein` | la 3D, étapes 1 à 3 | fini |
 | 8 | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 9 et 11 : `Model` (`ADR-123`, leçon 145), `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images ; le lointain en points et les paliers | fini |
 
-Les PR 2 à 6 sont vertes. La PR 7 est rouge pour un seul essai, « comptes : QR local relu », sans lien avec la 3D et réussi cinq fois sur cinq dans le nuage : **à relancer**.
+Les PR 2 à 8 sont vertes. Sur le PC, la suite Chrome entière passe aussi (106 sur 106, en vrai WebGPU).
 
 ## La prochaine étape
 
 **L'étape 10 de [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md)** : les mesures, avec Yocthan et ses téléphones, quand il dira « test ». L'étape 11 est faite : `Model(source:, label:)`.
 
 - À essayer aussi, sur le téléphone : la leçon 145 (tourner, pincer, défiler par-dessus la chaise).
-- À mesurer : `/mondes/big-bang.holo?solid=chair&measures=1`, en WebGPU, puis avec `&webgl`. `&tier=high`, `normal` ou `light` fixe le palier.
+- Fait sur le Flip 5, par le câble : 59,7 images par seconde partout, tableau dans `moteur/README.md`. Compter avec `frames_drawn`, jamais les images de la page, et sans toucher l'écran.
+- À mesurer encore : 15 minutes de suite, débranché (demander avant à Yocthan) ; le Flip 3 ; un téléphone modeste. `/mondes/big-bang.holo?solid=chair&measures=1`, puis avec `&webgl` ; `&tier=high`, `normal` ou `light` fixe le palier.
 - À régler d'après ces mesures : les seuils du garde (`WINDOW`, `CALM`, dans `src/detail.rs`), qui sont des paris. `outils/mesures/duree.js` fait zoomer sans arrêt : il convient aussi à la chaise.
 - À mesurer aussi : le calcul du ciel (0,11 s en natif dans le nuage), le décodage des images, la mémoire de l'onglet par le câble.
 - WebGPU se vérifie dans le nuage : les réglages de Chrome sont dans le journal, à l'étape 7.

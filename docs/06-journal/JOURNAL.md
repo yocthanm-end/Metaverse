@@ -6,6 +6,22 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — La chaise mesurée sur le Flip 5 (étape 10 du plan 3D, première partie)
+
+![La leçon 145 sur le Flip 5 de Yocthan, avant et après un tour du doigt](images/2026-12-27-chaise-flip5.png)
+
+- Contexte : « Oui, lance les mesures sur mon téléphone » (Yocthan). Par le câble, Android 17, Chrome 159.
+- **59,7 images par seconde partout** : WebGPU, WebGL 2, palier `high`, et `Model` dans une page. Le tableau est dans [`moteur/README.md`](../../moteur/README.md).
+- La qualité monte toute seule après 20 secondes de mouvement. Aucun seuil du garde n'est changé : ce téléphone ne ralentit jamais, il ne dit donc rien de la descente.
+- La suite Chrome entière passe sur le PC, en vrai WebGPU : 106 essais sur 106, en 13 minutes. Les huit PR sont vertes, sauf la 1, que la 2 répare.
+- Erreurs commises, dans mes mesures :
+  - **Je comptais les images de la page, pas celles de la chaise.** Une chaise immobile donnait aussi 59,7. Le compte vient maintenant du moteur (`frames_drawn`).
+  - **Sur la leçon 145, mon doigt simulé visait une autre zone de dessin** : la chaise ne tournait pas. Mesure refaite, avec une image avant et une après.
+  - **J'ai cru le garde en panne** : la qualité ne montait pas après 50 secondes. De vrais doigts touchaient l'écran pendant une des mesures, et arrêtaient la chaise. La trace complète d'un essai raté le montre : 11,5 secondes de mouvement sur 23.
+- Vu, pas corrigé : les bords de la chaise sont en escalier au palier `normal` ; sur la page d'essai `?solid`, la zone de dessin dépasse le bas de l'écran, la chaise est donc un peu trop bas.
+
+---
+
 ## 2026-12-27 — Le PC reprend la main : la 3D sur une vraie carte graphique, la phase d'essais s'ouvre
 
 ![La chaise en WebGPU sur le PC de Yocthan : les veines du bois, l'usure de l'assise, les bagues claires](images/2026-12-27-chaise-webgpu-pc.png)

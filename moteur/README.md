@@ -139,6 +139,21 @@ Sur ce téléphone, le mode de secours est aussi fluide que WebGPU. Cela dit que
 
 Ce téléphone ne fait pas moins bien que le Flip 5. Ce n'est toujours pas un téléphone modeste : c'était un haut de gamme en 2021.
 
+### La chaise en 3D, sur le Flip 5
+
+Samsung Galaxy Z Flip 5 (SM-F731N), Android 17, Chrome 159, le 2026-12-27, commit `1264c6c`, par le câble. Page `/mondes/big-bang.holo?solid=chair&measures=1`, un doigt simulé qui fait tourner la chaise pendant 8 secondes ; seules les images **dessinées par le moteur** sont comptées.
+
+| Page | Images par seconde | La plus lente | Palier, triangles | Densité, images | Mémoire comptée par le moteur | Première image, moteur en cache |
+|---|---|---|---|---|---|---|
+| WebGPU | 59,7 | 21,5 ms | `normal`, 5 933 | 1,5 ; 1 024 | 23 Mo | 231 ms (2 022 ms au tout premier chargement) |
+| WebGL 2 (`&webgl`) | 59,7 | 29 ms | `light`, 1 482 | 1 ; 512 | 15 Mo | 137 ms |
+| WebGPU, `&tier=high` | 59,7 | 24,4 ms | `high`, 5 933 (11 866 de près) | 2 ; 1 024 | 30 Mo | 237 ms |
+| Leçon 145, `Model` dans une page | 59,7 | 18,7 ms | `normal`, 5 933 | 1,5 ; 1 024 | 18 Mo | 293 ms |
+
+- **La qualité monte toute seule** : un cran après 19,8 puis 20,5 secondes de mouvement (deux essais), comme prévu (`CALM`). Les arrêts ne comptent pas : une chaise qu'on touche par à-coups met plus longtemps.
+- Le processus de l'onglet : environ 110 Mo (budget : 220). La batterie est restée entre 38,4 et 38,9 °C pendant toute la séance, sur le câble, donc en charge.
+- Pas mesuré : 15 minutes de suite, débranché ; le Flip 3 ; un téléphone modeste ; un iPhone. Ce téléphone n'a jamais ralenti : **la descente de qualité reste à voir sur un vrai appareil**.
+
 Ce que ces mesures ne disent pas : la consommation de batterie, l'échauffement dans la durée, le comportement sans WebGPU (WebGL 2), et celui d'un téléphone plus modeste. Une seule série a été faite.
 
 Pour mesurer le mode de secours (WebGL 2) sur un appareil qui a WebGPU, ajouter `?webgl` à l'adresse.
