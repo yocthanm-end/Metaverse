@@ -299,7 +299,7 @@ pub fn check_styles(program: &Program) -> Result<(), Error> {
 }
 
 /// Les blocs qui agissent : on les touche, on y écrit, ils mènent ailleurs ou se jouent.
-const ACTING: &[&str] = &["Button", "A", "Input", "Checkbox", "Choice", "Slider", "Form", "Point", "Details", "Video", "Model", "Board"];
+const ACTING: &[&str] = &["Button", "A", "Input", "Checkbox", "Choice", "Slider", "Form", "Point", "Details", "Video", "Model", "Room", "Board"];
 
 /// La parité (règle de Yocthan du 2026-10-07, ADR-069) : ce qui existe sur un appareil existe sur
 /// l'autre. `display: none` dans `phone:`, `computer:` ou `narrow:` ne cache donc que ce qui se
@@ -773,6 +773,8 @@ mod tests {
             include_str!("../../exemples/lecons/142-prevenir-quand-la-page-est-fermee.holo"),
             include_str!("../../exemples/lecons/145-un-objet-en-3d.holo"),
             include_str!("../../exemples/lecons/146-un-objet-traverse-de-partout.holo"),
+            // Une pièce meublée : plusieurs objets, chacun à sa place (ADR-126).
+            include_str!("../../exemples/lecons/147-une-piece-meublee.holo"),
         ];
         for lesson in lessons {
             crate::check_page(lesson).unwrap();
@@ -814,6 +816,10 @@ mod tests {
         }
         // Un objet en trois dimensions (ADR-123).
         for word in ["Model(", "source: \"145-chaise.holo3d\""] {
+            assert!(source.contains(word), "« {word} » manque dans l'exemple");
+        }
+        // Une pièce meublée : ses mesures, son sol, ses murs, la place de chaque objet (ADR-126).
+        for word in ["Room(", "depth: 3.4m", "floor: \"147-parquet.holo3d\"", "walls:", "at: [0.35m, -1.7m]", "turn: 90deg", "on: Table"] {
             assert!(source.contains(word), "« {word} » manque dans l'exemple");
         }
         // Travailler un texte (ADR-103).

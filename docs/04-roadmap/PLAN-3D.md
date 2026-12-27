@@ -48,7 +48,7 @@ Elles viennent d'une réflexion de Yocthan avec Claude, le 2026-10-09, jugée bo
 
 ## Après la chaise (pas dans ce planning)
 
-**Une pièce meublée** (2026-12-27, choix de Yocthan : « on part sur une pièce meublée et après on va voir le reste ») : le moteur dessine plusieurs objets dans la même image, avec l'ombre du soleil et celle du ciel, calculées une fois. Page d'essai : `/mondes/big-bang.holo?solid=room`. Les mots du langage restent à décider. Ensuite viennent les blocs à assembler, puis un personnage que la caméra suit.
+**Une pièce meublée** (2026-12-27, choix de Yocthan : « on part sur une pièce meublée et après on va voir le reste ») : le moteur dessine plusieurs objets dans la même image, avec l'ombre du soleil et celle du ciel, calculées une fois. Page d'essai : `/mondes/big-bang.holo?solid=room`. Les mots sont décidés et construits le même jour : `Room(width:, depth:, children: [ Model(…, at:, turn:, on:) ])`, `ADR-126`, leçon 147. Ensuite viennent les blocs à assembler, puis un personnage que la caméra suit.
 
 **À la fin de la 3D : l'IA dans le langage.** Yocthan, le 2026-10-09 : « à la fin de la 3D, on réfléchira à l'intégration de l'IA ». Il n'a jamais vu de langage qui l'inclue. Les contraintes déjà connues :
 

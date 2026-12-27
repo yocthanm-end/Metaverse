@@ -7,7 +7,7 @@
 use std::f32::consts::TAU;
 
 use crate::detail::{self, Shape};
-use crate::solid::{cross, dot, multiply, normalize, Mat4, Material, Mesh, Paint, Vec3, Vertex, NO_IMAGE};
+use crate::solid::{bounds, cross, dot, multiply, normalize, sub, Mat4, Material, Mesh, Paint, Surface, Vec3, Vertex, NO_IMAGE};
 
 /// La lumière du ciel arrive de ces directions : chacune se calcule une fois.
 pub const SKIES: usize = 96;
@@ -97,6 +97,18 @@ pub fn levels(pieces: &[Piece], pixels: impl Fn(&Piece) -> f32, triangles: usize
     levels
 }
 
+/// Comment l'auteur pose un objet (`Model` dans `Room`, ADR-126), en mètres. La pièce se voit d'en haut,
+/// comme sur un plan : vers la droite, puis vers nous.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Wish {
+    /// Le milieu de l'objet, depuis celui de la pièce, ou de l'objet qui le porte.
+    pub at: [f32; 2],
+    /// Sa hauteur ; sur un autre objet, celle d'où il descend.
+    pub up: Option<f32>,
+    /// En radians, dans le sens des aiguilles d'une montre.
+    pub turn: f32,
+}
+
 /// Une pièce rectangulaire, en mètres : sa largeur (X), sa profondeur (Z), sa hauteur.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Room {
@@ -116,6 +128,37 @@ impl Room {
     pub fn ball(&self) -> (Vec3, f32) {
         let [width, depth, height] = self.size;
         ([0.0, height * 0.42, 0.0], (width * width + depth * depth + height * height).sqrt() * 0.4)
+    }
+    /// Où cet objet se pose. Il ne traverse pas un mur : il s'arrête contre lui. `on` : l'objet qui le porte,
+    /// combien de triangles a sa forme la plus fine, et où il est ; on descend alors jusqu'à ce qu'on
+    /// touche, ou jusqu'au sol s'il n'y a rien dessous.
+    pub fn settle(&self, mesh: &Mesh, wish: Wish, on: Option<(&Mesh, usize, Place)>) -> Place {
+        let foot = |mesh: &Mesh| {
+            let [low, high] = bounds(mesh.vertices.iter().map(|v| v.position));
+            ([(low[0] + high[0]) / 2.0, low[1], (low[2] + high[2]) / 2.0], high[1] - low[1])
+        };
+        let (middle, tall) = foot(mesh);
+        let [right, front] = wish.at;
+        // Ce qui est posé sur un objet tourne avec lui.
+        let turned = Place { at: [0.0; 3], turn: on.map_or(0.0, |(_, _, place)| place.turn) - wish.turn };
+        let aim = on.map_or([right, 0.0, front], |(support, _, place)| { let ([x, y, z], _) = foot(support); place.put([x + right, y, z + front]) });
+        let around = |most: f32| bounds(mesh.vertices.iter().map(|v| sub(v.position, middle)).filter(|p| p[1] <= most).map(|p| turned.put(p)));
+        let [low, high] = around(f32::MAX);
+        let inside = |axis: usize, side: f32| {
+            let half = side / 2.0 - SKIRTING[1];
+            let (least, most) = (-half - low[axis], half - high[axis]);
+            if least > most { (least + most) / 2.0 } else { aim[axis].clamp(least, most) }
+        };
+        let (x, z) = (inside(0, self.size[0]), inside(2, self.size[1]));
+        let height = on.map_or(wish.up.unwrap_or(0.0), |(support, triangles, place)| {
+            let surface = Surface::of(&place.moved(support), &[triangles]);
+            let from = aim[1] + wish.up.unwrap_or(foot(support).1 + 0.01);
+            // Ce qui touche : le bas de l'objet, à son milieu et vers ses quatre coins.
+            let [low, high] = around(tall * 0.05);
+            let under = |a: f32, b: f32| surface.hit([x + low[0] + (high[0] - low[0]) * a, from, z + low[2] + (high[2] - low[2]) * b], [0.0, -1.0, 0.0]);
+            [(0.5, 0.5), (0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)].into_iter().filter_map(|(a, b)| under(a, b)).reduce(f32::min).map_or(0.0, |fall| from - fall)
+        });
+        Place { at: sub([x, height, z], turned.put(middle)), ..turned }
     }
     /// Ses murs, son sol et ses plinthes, tournés vers l'intérieur. `cell` : le côté des carreaux, en
     /// mètres. La lumière du ciel se calcule à chaque coin : il en faut assez pour que l'ombre d'un pied
@@ -192,7 +235,7 @@ pub fn from_light(toward: Vec3, center: Vec3, radius: f32) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::solid::{project, sub, Camera, Surface};
+    use crate::solid::{cube, project, Camera};
 
     fn near(a: Vec3, b: Vec3) -> bool {
         a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4)
@@ -234,6 +277,66 @@ mod tests {
         let tiled: Vec<&Vertex> = mesh.vertices.iter().filter(|v| v.paint.images[0] == 0).collect();
         assert!(!tiled.is_empty() && tiled.iter().all(|v| v.position[1] == 0.0 && v.paint.at == [v.position[0] / 2.0, v.position[2] / 2.0]));
         assert!(room(None).mesh(1.0).vertices.iter().all(|v| v.paint == Paint::NONE));
+    }
+
+    /// Une caisse dont le modèle n'est pas centré : c'est son milieu qui compte, et son dessous.
+    fn crate_of(size: Vec3) -> Mesh {
+        let mut mesh = cube(1.0, Material::paint([0.5; 3]));
+        let [low, high] = bounds(mesh.vertices.iter().map(|v| v.position));
+        for v in &mut mesh.vertices {
+            v.position = [0, 1, 2].map(|i| (v.position[i] - low[i]) / (high[i] - low[i]) * size[i] + 3.0);
+        }
+        mesh
+    }
+    fn placed(mesh: &Mesh, place: Place) -> [Vec3; 2] {
+        bounds(mesh.vertices.iter().map(|v| place.put(v.position)))
+    }
+
+    #[test]
+    fn an_object_stands_where_the_author_says_and_never_in_a_wall() {
+        let room = room(None);
+        let sofa = crate_of([2.0, 0.8, 1.0]);
+        let put = |at: [f32; 2], up: Option<f32>, degrees: f32| placed(&sofa, room.settle(&sofa, Wish { at, up, turn: degrees.to_radians() }, None));
+        assert!(near(put([0.0, 0.0], None, 0.0)[0], [-1.0, 0.0, -0.5]) && near(put([0.5, 0.2], None, 0.0)[1], [1.5, 0.8, 0.7]));
+        assert!(near(put([0.0, 0.0], Some(1.2), 0.0)[0], [-1.0, 1.2, -0.5]), "accroché");
+        // Un quart de tour : sa largeur va d'avant en arrière.
+        assert!(near(put([0.0, 0.0], None, 90.0)[1], [0.5, 0.8, 1.0]));
+        // Trop loin vers le fond, il s'arrête contre le mur, à l'épaisseur de la plinthe ; dans un coin aussi.
+        assert!(near(put([0.0, -1.5], None, 0.0)[0], [-1.0, 0.0, -1.494]));
+        assert!(near(put([9.0, 9.0], None, 90.0)[1], [1.994, 0.8, 1.494]));
+        // Plus grand que la pièce, il reste au milieu.
+        let huge = crate_of([9.0, 1.0, 1.0]);
+        assert!(near(placed(&huge, room.settle(&huge, Wish { at: [1.0, 0.0], ..Wish::default() }, None))[0], [-4.5, 0.0, -0.5]));
+        // Dans le sens des aiguilles d'une montre, vu d'en haut : ce qui nous faisait face regarde à gauche.
+        let place = room.settle(&sofa, Wish { turn: TAU / 4.0, ..Wish::default() }, None);
+        assert!(near(place.lean([0.0, 0.0, 1.0]), [-1.0, 0.0, 0.0]));
+    }
+
+    /// Une étagère : une planche au sol, une à 1 m, une à 2 m. Le vase descend jusqu'à ce qu'il touche.
+    #[test]
+    fn an_object_put_on_another_goes_down_until_it_touches() {
+        let room = Room { size: [6.0, 6.0, 3.0], ..room(None) };
+        let board = |up: f32| { let mut board = crate_of([1.0, 0.1, 0.4]); board.vertices.iter_mut().for_each(|v| v.position[1] += up); board };
+        let shelf = board(0.0).with(board(1.0), [0.0; 3]).with(board(1.9), [0.0; 3]);
+        let vase = crate_of([0.2, 0.5, 0.2]);
+        for degrees in [0.0f32, 90.0, 200.0] {
+            let turn = degrees.to_radians();
+            let there = room.settle(&shelf, Wish { at: [1.5, -1.0], up: None, turn }, None);
+            let put = |at: [f32; 2], up: Option<f32>| placed(&vase, room.settle(&vase, Wish { at, up, turn: 0.0 }, Some((&shelf, shelf.triangles(), there))));
+            for (up, stands) in [(None, 2.0), (Some(1.5), 1.1), (Some(0.9), 0.1), (Some(5.0), 2.0)] {
+                assert!((put([0.0, 0.0], up)[0][1] - stands).abs() < 1e-3, "lâché de {up:?} : {:?}", put([0.0, 0.0], up));
+            }
+            // Au bord, il tourne avec elle ; à côté, il descend jusqu'au sol.
+            let middle = |[low, high]: [Vec3; 2]| [0, 1, 2].map(|i| (low[i] + high[i]) / 2.0);
+            let end = middle(put([0.4, 0.0], None));
+            assert!(near(end, [1.5 + 0.4 * turn.cos(), 2.25, -1.0 + 0.4 * turn.sin()]), "{degrees} : {end:?}");
+            assert!(put([0.9, 0.0], None)[0][1].abs() < 1e-4);
+        }
+        // Un vase sur un vase, sur l'étagère.
+        let there = room.settle(&shelf, Wish::default(), None);
+        let first = room.settle(&vase, Wish::default(), Some((&shelf, shelf.triangles(), there)));
+        let second = room.settle(&vase, Wish::default(), Some((&vase, vase.triangles(), first)));
+        assert!((placed(&vase, second)[0][1] - 2.5).abs() < 1e-3);
     }
 
     #[test]

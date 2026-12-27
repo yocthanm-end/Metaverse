@@ -226,7 +226,7 @@ pub fn check(program: &Program) -> Result<(), Error> {
                     return Err(error("16 ressources locales au plus ; pas d'autres pages, scripts ou modules : ceux du moteur sont ajoutés par le moteur"));
                 }
                 let mut private = program.root.argument("access").is_some() || !program.shared.is_empty() || program.root.argument("modules").is_some() || program.root.argument("keep").is_some() || program.root.argument("data").is_some() || !program.imports.is_empty();
-                rules::for_each_block(&program.root, &mut |b| { private |= matches!(b.name.as_str(), "Form" | "Point" | "World" | "Sound" | "Video" | "Model" | "Device" | "Notification" | "Transfer"); Ok(()) })?;
+                rules::for_each_block(&program.root, &mut |b| { private |= matches!(b.name.as_str(), "Form" | "Point" | "World" | "Sound" | "Video" | "Model" | "Room" | "Device" | "Notification" | "Transfer"); Ok(()) })?;
                 if private { return Err(error("le premier hors-ligne garde une page publique locale : pas de compte, partage, données reçues, import, formulaire, module, capture, son, vidéo, objet 3D ou autre capacité dans cette page")); }
                 let source = format!("{:?}", program.root);
                 if source.contains("signedIn") || source.contains("account") { return Err(error("une page hors-ligne ne lit pas un compte")); }

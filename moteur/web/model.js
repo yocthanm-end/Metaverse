@@ -1,6 +1,7 @@
 // Un objet 3D dans la page : le télécharger, l'habiller de ses images, puis suivre le garde des
 // paliers (`src/detail.rs`), qui règle la qualité selon l'appareil (PLAN-3D, étapes 5 à 9). Et le bloc
-// `Model` (ADR-123) : `watch` pose l'objet à la place de sa photo quand il approche de l'écran.
+// `Model` (ADR-123) : `watch` pose l'objet à la place de sa photo quand il approche de l'écran. Une pièce
+// meublée (`Room`, ADR-126) suit le même chemin ; `web/room.js` la bâtit.
 
 // Ce que contient le fichier léger d'un objet (`holo prepare` en écrit un à côté du complet).
 const LIGHT = { images: 512, triangles: 2000 };
@@ -11,6 +12,11 @@ export async function download(address, signal) {
   return new Uint8Array(await answer.arrayBuffer());
 }
 
+// Sans WebGPU, l'appareil commence au palier léger.
+export async function isModest() {
+  return Boolean(window.__holoWithoutWebGPU) || !(await navigator.gpu?.requestAdapter().catch(() => null));
+}
+
 // `engine` : le moteur, démarré ; `address` : le fichier complet ; `light` : le même objet, pour un
 // appareil modeste ; `fine` : le même encore, plus net, téléchargé seulement quand on s'en approche et que
 // le fichier complet l'annonce ; `signal` : tout s'arrête quand l'objet s'en va.
@@ -19,8 +25,8 @@ export async function download(address, signal) {
 // format des images (none : sans elles). Dès que l'un est donné, le garde ne règle plus rien.
 export async function show(canvas, { engine, address, light, fine, tier, level, images, through, signal }) {
   const free = tier === undefined && level === undefined && images === undefined;
-  // Sans WebGPU, l'appareil commence au palier léger : son fichier d'abord, le complet s'il suit bien.
-  const modest = free ? window.__holoWithoutWebGPU || !(await navigator.gpu?.requestAdapter().catch(() => null)) : tier === "light" && level === undefined;
+  // Le fichier léger d'abord ; le complet si l'appareil suit bien.
+  const modest = free ? await isModest() : tier === "light" && level === undefined;
   let partial = Boolean(light) && modest;
   const bytes = await download(partial ? light : address, signal);
   signal?.throwIfAborted();
@@ -70,8 +76,10 @@ export async function show(canvas, { engine, address, light, fine, tier, level, 
 }
 
 // Combien d'objets tournent à la fois : chacun a son moteur et sa place sur la carte graphique. Les
-// autres gardent leur photo, jusqu'à ce que l'un des premiers sorte de l'écran.
+// autres gardent leur photo, jusqu'à ce que l'un des premiers sorte de l'écran. Une pièce compte pour trois.
 const LIVE_MAX = 4;
+const BLOCKS = ".holo-Model,.holo-Room";
+const weight = (box) => (box.dataset.room ? 3 : 1);
 const live = new Map(); // le bloc → ce qui le fait tourner
 const near = new Set(); // les blocs à l'écran, ou tout près
 const failed = new WeakSet(); // sans carte graphique, ou sans fichier : la photo reste
@@ -93,12 +101,12 @@ const seen = new IntersectionObserver((entries) => {
 }, { rootMargin: "200px" });
 const sized = new ResizeObserver((entries) => {
   // Une page cachée (derrière un monde) n'a plus de taille : rien à redessiner.
-  for (const { target, contentRect } of entries) if (contentRect.width) live.get(target.closest(".holo-Model"))?.engine?.wake();
+  for (const { target, contentRect } of entries) if (contentRect.width) live.get(target.closest(BLOCKS))?.engine?.wake();
 });
 
-// Suit les `Model` de cette partie de la page. Rappelée quand la page est refaite.
+// Suit les `Model` et les `Room` de cette partie de la page. Rappelée quand la page est refaite.
 export function watch(inside) {
-  for (const box of inside.querySelectorAll(".holo-Model[data-model]")) seen.observe(box);
+  for (const box of inside.querySelectorAll(BLOCKS)) seen.observe(box);
   settle();
 }
 
@@ -107,7 +115,7 @@ function settle() {
   for (const box of live.keys()) if (!box.isConnected) release(box);
   for (const box of near) {
     if (live.has(box) || failed.has(box)) continue;
-    if (live.size >= LIVE_MAX) {
+    while ([...live.keys()].reduce((sum, other) => sum + weight(other), weight(box)) > LIVE_MAX) {
       const away = [...live.keys()].find((other) => !near.has(other));
       if (!away) return;
       release(away);
@@ -125,9 +133,10 @@ async function start(box) {
     held.engine = engine;
     end.signal.throwIfAborted();
     held.stage = viewOf(box, engine, end.signal);
-    const stem = box.dataset.model;
-    const options = { engine, address: `${stem}.holo3d`, through: box.dataset.through, signal: end.signal };
-    await show(held.stage.firstChild, { ...options, light: `${stem}.light.holo3d`, fine: `${stem}.fine.holo3d` });
+    const { model: stem, room, through } = box.dataset;
+    const options = { engine, signal: end.signal };
+    if (room) await (await import("/room.js")).showRoom(held.stage.firstChild, { ...options, room: JSON.parse(room) });
+    else await show(held.stage.firstChild, { ...options, through, address: `${stem}.holo3d`, light: `${stem}.light.holo3d`, fine: `${stem}.fine.holo3d` });
     // La première image de l'objet habillé est dessinée : elle prend la place de la photo.
     await nextFrame();
     await nextFrame();
@@ -139,7 +148,7 @@ async function start(box) {
   } catch (e) {
     if (!end.signal.aborted) {
       // Pas de carte graphique, un fichier absent ou abîmé : la photo reste, et la page marche.
-      console.warn(`${box.dataset.model}.holo3d reste une photo : ${e?.message ?? e}`);
+      console.warn(`« ${box.dataset.label} » reste une photo : ${e?.message ?? e}`);
       failed.add(box);
       release(box);
     }

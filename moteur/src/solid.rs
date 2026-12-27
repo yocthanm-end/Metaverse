@@ -478,6 +478,13 @@ impl Surface {
         self.hollow = self.points.len();
         self
     }
+    /// Ses images ont `finer` fois plus de points de côté que celles auxquelles on la compare.
+    pub fn finer(mut self, finer: f32) -> Surface {
+        for (_, paint) in &mut self.skins {
+            paint.at = paint.at.map(|c| c * finer);
+        }
+        self
+    }
     /// Ajoute le niveau le plus fin d'une autre surface.
     pub fn join(&mut self, other: Surface) {
         let base = self.points.len() as u32;
@@ -630,6 +637,11 @@ pub struct Mesh {
     pub indices: Vec<u32>,
 }
 
+/// Les deux coins de la boîte qui contient ces points.
+pub fn bounds(points: impl Iterator<Item = Vec3>) -> [Vec3; 2] {
+    points.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| [[0, 1, 2].map(|i| low[i].min(p[i])), [0, 1, 2].map(|i| high[i].max(p[i]))])
+}
+
 impl Mesh {
     pub fn triangles(&self) -> usize {
         self.indices.len() / 3
@@ -643,13 +655,7 @@ impl Mesh {
     }
     /// Le centre et le rayon d'une sphère qui contient tout : ce que la caméra regarde.
     pub fn sphere(&self) -> (Vec3, f32) {
-        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-        for v in &self.vertices {
-            for axis in 0..3 {
-                low[axis] = low[axis].min(v.position[axis]);
-                high[axis] = high[axis].max(v.position[axis]);
-            }
-        }
+        let [low, high] = bounds(self.vertices.iter().map(|v| v.position));
         if self.vertices.is_empty() {
             return ([0.0; 3], 1.0);
         }

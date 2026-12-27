@@ -37,7 +37,7 @@ Page(
     Hr(),
     Row(gap: 16px, align: between, children: [
       A("← Leçon 145 : un objet en 3D", to: "145-un-objet-en-3d.holo"),
-      A("Leçon 1 : une page →", to: "01-page.holo"),
+      A("Leçon 147 : une pièce meublée →", to: "147-une-piece-meublee.holo"),
     ]),
   ],
 )

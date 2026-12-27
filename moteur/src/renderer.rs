@@ -387,10 +387,17 @@ impl Renderer {
         }
     }
 
-    /// Un objet de plus dans la pièce, posé à chacune de ces places. Rend son numéro.
-    pub fn add_piece(&mut self, mesh: &Mesh, shapes: &[detail::Shape], places: &[Place]) -> Option<usize> {
+    /// Un objet de plus pour la pièce ; il reste à le poser. Rend son numéro.
+    pub fn add_piece(&mut self, mesh: &Mesh, shapes: &[detail::Shape]) -> Option<usize> {
         let object = self.object(mesh, shapes, &self.solids.as_ref()?.images_layout);
-        Some(self.solids.as_mut()?.stage.as_mut()?.add(&self.device, object, mesh, places))
+        let objects = &mut self.solids.as_mut()?.stage.as_mut()?.objects;
+        objects.push(object);
+        Some(objects.len() - 1)
+    }
+    pub fn put_piece(&mut self, object: usize, mesh: &Mesh, place: Place) {
+        if let Some(stage) = self.solids.as_mut().and_then(|solids| solids.stage.as_mut()) {
+            stage.put(&self.device, object, mesh, place);
+        }
     }
 
     /// Combien d'images encore avant que la lumière de la scène soit finie.
