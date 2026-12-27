@@ -8,6 +8,7 @@
 
 use crate::flat::{escape, path_on};
 use crate::holo::{Block, Error, Value};
+use crate::solid::Sides;
 
 /// La description, au plus : une phrase, lue d'un trait.
 const LABEL_MAX: usize = 200;
@@ -34,6 +35,7 @@ pub fn html(block: &Block, classes: &str, name: &str, base: &str, french: bool) 
     if label.contains('{') {
         return Err(refused("« Model(label: …) » est un texte fixe : il ne montre pas de valeur « {…} »".into()));
     }
+    let through = through(block).map_err(refused)?;
     let (how, open, close, matter, point) = if french {
         ("Touche pour agrandir, glisse pour tourner, pince pour t'approcher. Au clavier : Entrée, les flèches, + et −.", "Agrandir", "Fermer", "Dans la matière", "un point : {} mm")
     } else {
@@ -41,9 +43,27 @@ pub fn html(block: &Block, classes: &str, name: &str, base: &str, french: bool) 
     };
     let (base, label) = (escape(base), escape(label));
     let stem = escape(source.trim_end_matches(".holo3d"));
+    // Sa matière se traverse (ADR-124) : par où, et ce que dit le panneau pendant la traversée.
+    let through = through.map_or(String::new(), |sides| {
+        let (inside, exit, beyond) = if french { ("Tu traverses la matière", "sortie : {}", "Te voilà de l'autre côté") } else { ("Going through the matter", "way out: {}", "You are on the other side") };
+        format!(" data-through=\"{sides}\" data-inside=\"{inside}\" data-exit=\"{exit}\" data-beyond=\"{beyond}\"")
+    });
     Ok(format!(
-        "<div class=\"{classes}\"{name} data-model=\"{base}{stem}\" data-label=\"{label}\" data-open=\"{open}\" data-close=\"{close}\" data-matter=\"{matter}\" data-point=\"{point}\"><img class=\"holo-model-photo\" src=\"{base}{stem}.jpg\" alt=\"{label}\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>{how}</p></div>"
+        "<div class=\"{classes}\"{name} data-model=\"{base}{stem}\" data-label=\"{label}\" data-open=\"{open}\" data-close=\"{close}\" data-matter=\"{matter}\" data-point=\"{point}\"{through}><img class=\"holo-model-photo\" src=\"{base}{stem}.jpg\" alt=\"{label}\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>{how}</p></div>"
     ))
+}
+
+/// `through: all`, ou les côtés par où l'on entre dans la matière : `through: top`, `through: [left, right]`.
+fn through(block: &Block) -> Result<Option<String>, String> {
+    let Some(argument) = block.argument("through") else { return Ok(None) };
+    let words: Option<Vec<&str>> = match &argument.value {
+        Value::Name(word) if word == "all" => Some(vec!["all"]),
+        Value::Name(side) => Some(vec![side]),
+        Value::List(sides) => sides.iter().map(|side| match side { Value::Name(side) => Some(side.as_str()), _ => None }).collect(),
+        _ => None,
+    };
+    let words = words.filter(|words| !words.is_empty() && (words[..] == ["all"] || words.iter().enumerate().all(|(i, word)| Sides::NAMES.contains(word) && !words[..i].contains(word))));
+    words.map(|words| Some(words.join(" "))).ok_or_else(|| "« Model(through: …) » dit par où l'on peut traverser l'objet : all, de partout, ou des côtés de l'objet vu de face, chacun une fois, parmi top, bottom, left, right, front et back, comme through: [top, bottom]. Sans « through », sa matière reste pleine".into())
 }
 
 #[cfg(test)]
@@ -58,6 +78,22 @@ mod tests {
         assert!(html.contains("<div class=\"holo-Model\" data-name=\"Chair\" data-model=\"/boutique/meubles/chaise\" data-label=\"Une chaise d'été &lt;en&gt; bois\" data-open=\"Agrandir\" data-close=\"Fermer\" data-matter=\"Dans la matière\" data-point=\"un point : {} mm\"><img class=\"holo-model-photo\" src=\"/boutique/meubles/chaise.jpg\" alt=\"Une chaise d'été &lt;en&gt; bois\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>Touche pour agrandir"), "{html}");
         assert!(!html.contains("<canvas") && !html.contains("data-live"), "sans JavaScript, seulement la photo ; sans moteur de page à attendre");
         assert!(crate::flat_view("Page(lang: \"en\", children: [ Model(source: \"a.holo3d\", label: \"A chair\") ])", "").unwrap().contains("Tap to enlarge"));
+    }
+
+    /// `through:` (ADR-124) : par où sa matière se traverse ; rien dans la page quand il n'y est pas.
+    #[test]
+    fn a_model_says_from_where_its_matter_can_be_crossed() {
+        let page = |lang: &str, through: &str| crate::flat_view(&format!("Page({lang}children: [ Model(source: \"a.holo3d\", label: \"x\"{through}) ])"), "").unwrap();
+        assert!(!page("", "").contains("data-through"));
+        for (written, sides) in [("all", "all"), ("top", "top"), ("[top, bottom]", "top bottom"), ("[left, right, front, back]", "left right front back")] {
+            let html = page("", &format!(", through: {written}"));
+            assert!(html.contains(&format!("data-point=\"un point : {{}} mm\" data-through=\"{sides}\" data-inside=\"Tu traverses la matière\" data-exit=\"sortie : {{}}\" data-beyond=\"Te voilà de l'autre côté\"><img")), "{html}");
+        }
+        assert!(page("lang: \"en\", ", ", through: all").contains("data-inside=\"Going through the matter\""));
+        for wrong in ["[]", "\"all\"", "true", "[all, top]", "[top, top]", "[top, under]", "sideways", "[\"top\"]", "2"] {
+            let said = refused(&format!("Model(source: \"a.holo3d\", label: \"x\", through: {wrong})"));
+            assert!(said.contains("through: [top, bottom]"), "{wrong} : {said}");
+        }
     }
 
     #[test]

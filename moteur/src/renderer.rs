@@ -4,7 +4,7 @@
 use crate::detail;
 use crate::navigation::Sprite;
 use crate::sky;
-use crate::solid::{Camera, Mesh, Vertex};
+use crate::solid::{Camera, Mesh, Paint, Vec3, Vertex, NO_IMAGE};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::HtmlCanvasElement;
 
@@ -33,6 +33,8 @@ struct Frame {
     sun: [f32; 4],
     sun_color: [f32; 4],
     rays: [[f32; 4]; 3],
+    matter: [f32; 4],
+    tint: [f32; 4],
 }
 
 /// Les triangles qui portent les mêmes images : ils se dessinent ensemble.
@@ -70,6 +72,8 @@ struct Solids {
     /// Le ciel, derrière l'objet ; puis par-dessus, quand l'objet s'efface au loin.
     behind: wgpu::RenderPipeline,
     veil: wgpu::RenderPipeline,
+    /// Dans la matière, quand elle se traverse : ses parois, puis ses points.
+    inside: Option<[wgpu::RenderPipeline; 2]>,
     images_layout: wgpu::BindGroupLayout,
     /// Ce qu'on voit ; le niveau qui s'en va ; la petite image des points.
     lenses: [Lens; 3],
@@ -120,6 +124,17 @@ pub struct Look {
     pub far: detail::Far,
     /// La demi-hauteur de l'écran, en pixels de la page.
     pub half_height: f32,
+    /// L'œil est dans la matière.
+    pub inside: Option<Inside>,
+}
+
+/// La matière vue du dedans (ADR-124).
+pub struct Inside {
+    /// La couleur de l'endroit où l'on est entré, et sa place sur les images.
+    pub skin: (Vec3, Paint),
+    /// Ce qui sépare deux points, en mètres, et combien on en dessine dans chaque sens.
+    pub apart: f32,
+    pub beads: u32,
 }
 
 /// Quatre points de la petite image par point de la grille la plus fine, dans chaque sens : les
@@ -338,10 +353,10 @@ impl Renderer {
     }
 
     /// Pose un objet plein, à la place du précédent s'il y en avait un. `mesh` contient tous ses
-    /// niveaux, à la suite ; `shapes` dit où chacun s'arrête.
-    pub fn place_solid(&mut self, mesh: &Mesh, shapes: &[detail::Shape]) {
+    /// niveaux, à la suite ; `shapes` dit où chacun s'arrête ; `crossed` : sa matière se traverse.
+    pub fn place_solid(&mut self, mesh: &Mesh, shapes: &[detail::Shape], crossed: bool) {
         if self.solids.is_none() {
-            self.solids = Some(self.solid_step(mesh, shapes));
+            self.solids = Some(self.solid_step(mesh, shapes, crossed));
         } else if let Some(solids) = &self.solids {
             let object = self.object(mesh, shapes, &solids.images_layout);
             self.solids.as_mut().unwrap().next = Some(object);
@@ -389,7 +404,7 @@ impl Renderer {
     }
 
     /// Tout ce qu'il faut pour dessiner des objets pleins : fabriqué une fois, au premier.
-    fn solid_step(&self, mesh: &Mesh, shapes: &[detail::Shape]) -> Solids {
+    fn solid_step(&self, mesh: &Mesh, shapes: &[detail::Shape], crossed: bool) -> Solids {
         use wgpu::util::DeviceExt;
         let device = &self.device;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("objets pleins"), source: wgpu::ShaderSource::Wgsl(include_str!("solid.wgsl").into()) });
@@ -465,7 +480,7 @@ impl Renderer {
             entries: &[image(0), image(1), image(2), wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }],
         });
         const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2, 4 => Float32x2, 5 => Uint8x4];
-        let solid = |entry: &str, format, multisample| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let solid = |entry: &str, format, multisample, hidden| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("objets pleins"),
             layout: Some(&layout(&[&bind_group_layout, &images_layout])),
             vertex: wgpu::VertexState {
@@ -481,7 +496,7 @@ impl Renderer {
                 targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
             // Les faces tournées vers l'intérieur ne se dessinent pas : la moitié du travail en moins.
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face: wgpu::FrontFace::Ccw, cull_mode: Some(wgpu::Face::Back), ..Default::default() },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face: wgpu::FrontFace::Ccw, cull_mode: Some(hidden), ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less, stencil: Default::default(), bias: Default::default() }),
             multisample,
             multiview: None,
@@ -503,9 +518,31 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
+        // Du dedans, ce sont les faces tournées vers l'extérieur qui ne se dessinent pas.
+        let inside = crossed.then(|| [
+            solid("fs_inside", self.config.format, SMOOTH, wgpu::Face::Front),
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("points de matière"),
+                layout: Some(&layout(&[&bind_group_layout, &images_layout])),
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_bead"), compilation_options: Default::default(), buffers: &[] },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_bead"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: self.config.format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less, stencil: Default::default(), bias: Default::default() }),
+                // Le bord d'un point couvre une partie des échantillons du pixel : il est lisse, sans rien trier.
+                multisample: wgpu::MultisampleState { alpha_to_coverage_enabled: true, ..SMOOTH },
+                multiview: None,
+                cache: None,
+            }),
+        ]);
         Solids {
-            pipeline: solid("fs", self.config.format, SMOOTH),
-            passing: solid("fs_passing", self.config.format, SMOOTH),
+            pipeline: solid("fs", self.config.format, SMOOTH, wgpu::Face::Back),
+            passing: solid("fs_passing", self.config.format, SMOOTH, wgpu::Face::Back),
+            inside,
             // Au plus loin, et seulement là où l'objet n'est pas : ce qu'il cache n'est pas calculé.
             behind: sky_drawing("fs_sky", wgpu::CompareFunction::LessEqual, None),
             veil: sky_drawing("fs_veil", wgpu::CompareFunction::Always, Some(wgpu::BlendState::ALPHA_BLENDING)),
@@ -513,7 +550,7 @@ impl Renderer {
             next: None,
             old: None,
             screen: self.screen(),
-            far: self.far_points(solid("fs", SMALL_FORMAT, Default::default())),
+            far: self.far_points(solid("fs", SMALL_FORMAT, Default::default(), wgpu::Face::Back)),
             images_layout,
             lenses,
         }
@@ -649,6 +686,8 @@ impl Renderer {
                 sun: [sx, sy, sz, encode],
                 sun_color: [r, g, b, if solids.object.painted { 1.0 } else { 0.0 }],
                 rays,
+                matter: look.inside.as_ref().map_or([0.0; 4], |Inside { skin: (_, paint), apart, beads }| [paint.at[0], paint.at[1], *apart, *beads as f32]),
+                tint: look.inside.as_ref().map_or([0.0; 4], |Inside { skin: ([r, g, b], paint), .. }| [*r, *g, *b, if paint.images[0] == NO_IMAGE { 0.0 } else { 1.0 }]),
             };
             let write = |lens: &Lens, frame: &Frame| self.queue.write_buffer(&lens.frame, 0, bytemuck::bytes_of(frame));
             write(&solids.lenses[0], &frame);
@@ -719,7 +758,16 @@ impl Renderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            if look.far.solid > 0.0 {
+            if let (Some(Inside { skin: (_, paint), beads, .. }), Some([walls, points])) = (&look.inside, &solids.inside) {
+                pass.set_pipeline(walls);
+                draw(&mut pass, &solids.object, look.level, &solids.lenses[0]);
+                let parts = &solids.object.levels[look.level];
+                if let Some(part) = parts.iter().find(|part| part.worn[0] == paint.images[0]).or(parts.first()) {
+                    pass.set_pipeline(points);
+                    pass.set_bind_group(1, &part.images, &[]);
+                    pass.draw(0..3, 0..beads.pow(3));
+                }
+            } else if look.far.solid > 0.0 {
                 pass.set_pipeline(if look.leaving.is_some() { &solids.passing } else { &solids.pipeline });
                 draw(&mut pass, &solids.object, look.level, &solids.lenses[0]);
                 if let Some((level, _)) = look.leaving {

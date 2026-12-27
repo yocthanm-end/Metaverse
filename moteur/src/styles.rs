@@ -772,6 +772,7 @@ mod tests {
             // Prévenir quand la page est fermée : une notification push (ADR-119).
             include_str!("../../exemples/lecons/142-prevenir-quand-la-page-est-fermee.holo"),
             include_str!("../../exemples/lecons/145-un-objet-en-3d.holo"),
+            include_str!("../../exemples/lecons/146-un-objet-traverse-de-partout.holo"),
         ];
         for lesson in lessons {
             crate::check_page(lesson).unwrap();

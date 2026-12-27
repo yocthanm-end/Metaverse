@@ -3904,6 +3904,82 @@ const tests = [
       served.stop();
     }
   }],
+  ["traverser la matière (Model) : through: all, on zoome jusqu'à entrer dans le bois, un panneau dit la sortie, on ressort de l'autre côté, et reculer ramène à l'objet entier ; un côté qui n'est pas permis reste plein (serve)", async (_, browser) => {
+    // ADR-124, leçon 146, servie par holo serve.
+    const lesson = "146-un-objet-traverse-de-partout.holo";
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.fine.holo3d", "145-chaise.jpg"]);
+    const b = await browser.tab();
+    const q = page(b, served.base);
+    const faults = [];
+    const key = async (name, code, text) => { await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, windowsVirtualKeyCode: code, text }); await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, windowsVirtualKeyCode: code }); await pause(25); };
+    const panel = () => q.value(`document.querySelector("dialog.holo-model-big .holo-model-matter")?.textContent`);
+    const engineSays = () => q.value("window.__holo");
+    const enlarge = async (name) => {
+      await q.value(`document.querySelector('[data-name="${name}"]').scrollIntoView({ block: "center" })`);
+      if (!(await q.until(`document.querySelector('[data-name="${name}"][data-shown]')`))) throw new Error(`${name} n'arrive pas`);
+      await q.value(`void document.querySelector('[data-name="${name}"] > .holo-model-button').click()`);
+      await q.until("document.querySelector('dialog.holo-model-big[open] .holo-model-view')", 3000);
+      await pause(400);
+      await q.value(`void document.querySelector("dialog.holo-model-big .holo-model-view").focus()`);
+    };
+    const wheel = async (by) => { await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 195, y: 376, deltaX: 0, deltaY: by }); await pause(25); };
+    // Les points du bois : la part des pixels nettement plus clairs que le fond, au milieu de l'écran.
+    // Contre-épreuve faite au même endroit, sans dessiner les points : 0 % ; avec eux, de 6 à 32 %.
+    const lit = async () => q.value(`(async () => {
+      const image = await createImageBitmap(await (await fetch("data:image/png;base64,${(await b.send("Page.captureScreenshot", { format: "png" })).result.data}")).blob());
+      const pen = new OffscreenCanvas(390, 700).getContext("2d");
+      pen.drawImage(image, 0, 0);
+      const reds = pen.getImageData(95, 250, 200, 200).data.filter((_, i) => i % 4 === 0).sort();
+      return 100 * reds.filter((red) => red > reds[reds.length / 2] + 20).length / reds.length;
+    })()`);
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+      await q.open(`/${lesson}`, 0);
+      // 1. De partout, à la molette, sur l'assise : tout droit dans le bois, sans rien d'autre que zoomer.
+      await enlarge("Everywhere");
+      const trip = [];
+      let points = null;
+      let said = "";
+      for (let i = 0; i < 160 && trip.at(-1) !== "beyond"; i++) {
+        await wheel(-100);
+        const { way_out_mm: exit, beyond } = await engineSays();
+        const where = beyond ? "beyond" : exit > 0 ? "inside" : "outside";
+        if (where === "inside" && points === null) {
+          for (let more = 0; more < 2; more++) await wheel(-100);
+          await pause(150);
+          said = await panel();
+          points = await lit();
+        }
+        if (where !== trip.at(-1)) trip.push(where);
+      }
+      if (trip[0] !== "outside" || trip[1] !== "inside" || trip[2] === undefined) faults.push(`le voyage : ${trip}`);
+      if (!/^Tu traverses la matière · sortie : [\d,]+\s(mm|cm)$/.test(said)) faults.push(`dedans, le panneau dit « ${said} »`);
+      if (!(points > 3)) faults.push(`dedans, pas de points : ${points} % de pixels clairs`);
+      if (trip.at(-1) === "beyond" && (await panel()) !== "Te voilà de l'autre côté") faults.push(`de l'autre côté, le panneau dit « ${await panel()} »`);
+      // 2. Reculer ramène à l'objet entier, sans rester pris dans le bois.
+      for (let i = 0; i < 110; i++) await wheel(100);
+      await pause(300);
+      const back = await engineSays();
+      if ((await panel()) || back.way_out_mm || back.gap_mm < 500) faults.push(`en reculant : « ${await panel()} », ${JSON.stringify(back)}`);
+      await key("Escape", 27);
+      await q.until("!document.querySelector('dialog.holo-model-big')", 3000);
+      // 3. Seulement de haut en bas : de face, le bois arrête ; d'en haut, on passe.
+      await enlarge("UpAndDown");
+      let entered = false;
+      for (let i = 0; i < 70; i++) { await key("+", 187, "+"); entered ||= (await engineSays()).way_out_mm > 0; }
+      const stopped = (await engineSays()).gap_mm;
+      if (entered || !(stopped > 0.3 && stopped < 5)) faults.push(`de face, le bois devait arrêter : entré ${entered}, à ${stopped} mm`);
+      for (let i = 0; i < 70; i++) await key("-", 189, "-");
+      for (let i = 0; i < 8; i++) await key("ArrowDown", 40);
+      for (let i = 0; i < 120 && !entered; i++) { await key("+", 187, "+"); entered = (await engineSays()).way_out_mm > 0; }
+      if (!entered) faults.push(`d'en haut, on n'entre pas : ${JSON.stringify(await engineSays())}`);
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `${trip.join(" → ")} ; dedans, « ${said} », ${points.toFixed(0)} % de pixels clairs ; de face, arrêté à ${stopped.toFixed(1)} mm ; d'en haut, on entre`];
+    } finally {
+      await b.close();
+      served.stop();
+    }
+  }],
   ["sans JavaScript, holo serve fait marcher les boutons (serve)", async (_, b) => {
     const served = await startHoloServe(["14-prix.holo", "68-liste-qui-change.holo"]);
     const q = page(b, served.base);

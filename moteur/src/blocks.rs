@@ -109,7 +109,7 @@ const BLOCK_SETTINGS: &[(&str, &[&str])] = &[
     // La zone de dessin du visiteur (ADR-115) : sa valeur, son nom, sa feuille, ses couleurs, ses
     // épaisseurs, les images qu'on enregistre.
     ("Sketch", crate::sketch::PARAMS),
-    ("Model", &["name", "source", "label"]),
+    ("Model", &["name", "source", "label", "through"]),
 ];
 
 /// Les réglages de chaque bloc, pour l'éditeur (ADR-046) : il propose ceux du bloc où l'on écrit.

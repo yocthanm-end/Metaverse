@@ -6,6 +6,27 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — Traverser la matière, de partout ou par certains côtés (leçon 146)
+
+![La leçon 146 au format d'un téléphone, sur le PC : la chaise, l'assise de près, trois étapes dans le bois au milieu de ses points, puis la sortie sous la chaise](images/2026-12-27-traverser-la-matiere.jpg)
+
+- Contexte : Yocthan, après l'essai de la leçon 145. « Un matériau peut être traversé » de haut en bas, de gauche à droite, en biais, « de partout » ; « il faudra que l'on ait de touches pour pouvoir contrôler la tangibilité du matériel » ; « si un utilisateur veut que son matériau puisse être traversable, il devra le programmer ». Et le nom de la leçon : « Un objet en 3D qui peut être traversé de partout. Ça sera le point 146. »
+- Fait (`ADR-124`) :
+  - **`Model(through: all)`**, ou des côtés de l'objet : `through: [top, bottom]`. Sans ce mot, la matière reste pleine, comme avant.
+  - **Le même geste** : on zoome, on passe la surface, on voyage, on ressort. Reculer ramène par où l'on est venu.
+  - **Dedans, des milliers de points** à la couleur de l'endroit où l'on est entré, chacun à sa place, et la paroi de sortie qui approche.
+  - **Le panneau** dit « Tu traverses la matière · sortie : 12 mm », puis « Te voilà de l'autre côté ».
+- Vérifié sur le PC : les tests Rust ; les sept essais Chrome de la 3D, dont un nouveau, qui traverse l'assise, revient, et trouve porte close sur un côté non permis ; le voyage entier filmé avec WebGPU et avec WebGL 2, sans image lente en régime (17 à 24 ms au pire, une seule de 40 à 54 ms quand les images fines arrivent).
+- Pas encore mesuré sur un téléphone.
+- Erreurs commises :
+  - Mes premières billes étaient trop grosses et trop peu nombreuses : une boîte de billes, pas de la matière. Elles sont maintenant cinq fois plus nombreuses et deux fois plus petites, et chacune ne demande plus qu'un triangle au lieu de deux.
+  - Une bande vide à la hauteur des yeux : les points évitaient les bords de leur case. Corrigé.
+  - Au ras de la sortie, l'ancienne règle « reculer hors de la matière » renvoyait l'œil de l'autre côté du bloc, d'un coup. Trouvé par le test des six côtés, avant l'écran.
+  - J'ai oublié que la page est lue par le moteur léger, et reconstruit seulement le grand : la leçon était refusée. Reconstruire les trois : le grand moteur, le léger, `holo`.
+  - Mon premier essai Chrome comptait les couleurs à l'écran pour prouver les points : tout est brun, il échouait devant une image juste. Il compte maintenant les pixels plus clairs que le fond, là où le bois est épais : 0 % sans les points, 33 % avec.
+
+---
+
 ## 2026-12-27 — Dans la matière : le bois devient des points, et l'œil ne traverse plus la chaise
 
 ![La leçon 145 au format d'un téléphone, sur le PC : la chaise entière, l'assise, puis le bois en points de 0,3 mm et de 0,02 mm, avec le panneau « Dans la matière »](images/2026-12-27-chaise-dans-la-matiere.png)

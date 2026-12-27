@@ -16,6 +16,10 @@ struct Frame {
     middle: vec4<f32>,
     right: vec4<f32>,
     up: vec4<f32>,
+    // Dans la matière : l'endroit de l'image par où l'on est entré ; ce qui sépare deux points, en mètres ;
+    // combien il y en a dans chaque sens. Puis la couleur de cette matière ; w vaut 1 si l'image la donne.
+    matter: vec4<f32>,
+    tint: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -269,4 +273,96 @@ fn lit(o: Output) -> vec4<f32> {
     let skylight = surface.x * (matte * (1.0 - share) * sky_layer(n, ROUGH) + share * reflection);
 
     return shown(sunlight + skylight);
+}
+
+// Dans la matière (ADR-124) : l'œil a passé la surface. Autour de lui, des points à la couleur de
+// l'endroit où il est entré, chacun à sa place dans l'objet ; au bout, la paroi par où l'on ressort.
+struct Bead {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) at: vec2<f32>,
+    // Où lire sa couleur ; puis sa clarté, et la part que la brume en cache.
+    @location(1) @interpolate(flat) place: vec2<f32>,
+    @location(2) @interpolate(flat) shade: vec2<f32>,
+};
+
+fn chances(cell: vec3<i32>) -> vec4<f32> {
+    let at = vec3<u32>(cell);
+    var h = (at.x * 2654435761u) ^ (at.y * 2246822519u) ^ (at.z * 3266489917u);
+    h = (h ^ (h >> 15u)) * 739982445u;
+    h = (h ^ (h >> 12u)) * 695872825u;
+    h = h ^ (h >> 15u);
+    let more = (h ^ (h >> 11u)) * 2654435761u;
+    return vec4<f32>(vec4<u32>(h & 1023u, (h >> 10u) & 1023u, (h >> 20u) & 1023u, more >> 22u)) / 1023.0;
+}
+
+// Jusqu'où l'on voit dans la matière : un peu plus de la moitié du cube de points.
+fn sight() -> f32 {
+    return frame.matter.z * frame.matter.w * 0.58;
+}
+
+fn haze(away: f32) -> f32 {
+    return smoothstep(0.1, 1.0, away / sight());
+}
+
+fn matter_color(place: vec2<f32>, level: f32) -> vec3<f32> {
+    let painted = textureSampleLevel(color_image, smooth_image, place, level).rgb;
+    return select(frame.tint.rgb, painted, frame.tint.w * frame.sun_color.w > 0.5);
+}
+
+fn deep() -> vec3<f32> {
+    return matter_color(frame.matter.xy, 5.0) * 0.4;
+}
+
+@vertex
+fn vs_bead(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32) -> Bead {
+    // Un seul triangle autour de chaque point : deux fois moins de travail qu'un carré.
+    var corners = array<vec2<f32>, 3>(vec2<f32>(-1.7321, -1.0), vec2<f32>(1.7321, -1.0), vec2<f32>(0.0, 2.0));
+    let wide = frame.matter.z;
+    let many = i32(frame.matter.w);
+    let i = i32(instance);
+    // Le cube suit l'œil, un peu en avant ; chaque point garde sa place dans l'objet.
+    let forward = normalize(frame.middle.xyz);
+    let first = vec3<i32>(floor((frame.eye.xyz + forward * sight() * 0.55) / wide)) - vec3<i32>(many / 2);
+    let turn = vec3<i32>(i % many, (i / many) % many, i / (many * many));
+    let cell = first + (((turn - first) % many) + many) % many;
+    let luck = chances(cell);
+    let own = chances(cell + vec3<i32>(7919));
+    let middle = (vec3<f32>(cell) + luck.xyz) * wide;
+    let away = distance(middle, frame.eye.xyz);
+    // Un point que l'œil traverse rapetisse : il ne se coupe pas d'un coup.
+    let size = wide * (0.06 + 0.13 * luck.w * luck.w) * smoothstep(0.3, 2.5, away / wide);
+    let at = corners[corner] * 1.15;
+    let seen = away < sight() && dot(middle - frame.eye.xyz, forward) > 0.0;
+    var o: Bead;
+    o.clip = frame.view_projection * vec4<f32>(middle + (normalize(frame.right.xyz) * at.x + normalize(frame.up.xyz) * at.y) * size, 1.0);
+    if (!seen) { o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0); }
+    o.at = at;
+    o.place = frame.matter.xy + (own.xy - 0.5) * 0.02;
+    o.shade = vec2<f32>(0.55 + 0.9 * own.z, haze(away));
+    return o;
+}
+
+@fragment
+fn fs_bead(o: Bead) -> @location(0) vec4<f32> {
+    let from_middle = length(o.at);
+    let edge = max(fwidth(from_middle), 1e-4);
+    let cover = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, from_middle);
+    if (cover <= 0.0) { discard; }
+    // Une petite bille, éclairée comme l'objet : le soleil d'un côté, un peu de jour partout.
+    let depth = sqrt(max(1.0 - from_middle * from_middle, 0.0));
+    let n = normalize(frame.right.xyz) * o.at.x + normalize(frame.up.xyz) * o.at.y - normalize(frame.middle.xyz) * depth;
+    let light = 0.7 + 1.8 * max(dot(n, frame.sun.xyz), 0.0) + 0.6 * depth;
+    let color = mix(matter_color(o.place, 0.0) * o.shade.x * light, deep(), o.shade.y);
+    return vec4<f32>(shown(color).rgb, cover);
+}
+
+// La paroi, vue du dedans : la même matière, que le jour traverse un peu.
+@fragment
+fn fs_inside(o: Output) -> @location(0) vec4<f32> {
+    let has = (o.images.x < 255u) && (frame.sun_color.w > 0.5);
+    let painted = textureSample(color_image, smooth_image, o.place).rgb;
+    let points = grain(o.place * vec2<f32>(textureDimensions(color_image)));
+    let base = select(o.color, mix(painted, points.color, points.shown), has);
+    let away = distance(o.world, frame.eye.xyz);
+    return shown(mix(base * 1.7, deep(), haze(away)));
 }

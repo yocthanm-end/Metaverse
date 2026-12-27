@@ -14,16 +14,17 @@ async function download(address, signal) {
 // `engine` : le moteur, démarré ; `address` : le fichier complet ; `light` : le même objet, pour un
 // appareil modeste ; `fine` : le même encore, plus net, téléchargé seulement quand on s'en approche et que
 // le fichier complet l'annonce ; `signal` : tout s'arrête quand l'objet s'en va.
+// `through` : les côtés par où l'on peut traverser sa matière (ADR-124).
 // Pour essayer : `tier` (high, normal, light) fixe le palier, `level` le niveau de détail, `images` le
 // format des images (none : sans elles). Dès que l'un est donné, le garde ne règle plus rien.
-export async function show(canvas, { engine, address, light, fine, tier, level, images, signal }) {
+export async function show(canvas, { engine, address, light, fine, tier, level, images, through, signal }) {
   const free = tier === undefined && level === undefined && images === undefined;
   // Sans WebGPU, l'appareil commence au palier léger : son fichier d'abord, le complet s'il suit bien.
   const modest = free ? window.__holoWithoutWebGPU || !(await navigator.gpu?.requestAdapter().catch(() => null)) : tier === "light" && level === undefined;
   let partial = Boolean(light) && modest;
   const bytes = await download(partial ? light : address, signal);
   signal?.throwIfAborted();
-  let wanted = await engine.start_model(canvas, bytes, tier, level, images);
+  let wanted = await engine.start_model(canvas, bytes, tier, level, images, through);
   const place = (...ready) => {
     signal?.throwIfAborted();
     return engine.place_images(...ready);
@@ -125,7 +126,7 @@ async function start(box) {
     end.signal.throwIfAborted();
     held.stage = viewOf(box, engine, end.signal);
     const stem = box.dataset.model;
-    const options = { engine, address: `${stem}.holo3d`, signal: end.signal };
+    const options = { engine, address: `${stem}.holo3d`, through: box.dataset.through, signal: end.signal };
     await show(held.stage.firstChild, { ...options, light: `${stem}.light.holo3d`, fine: `${stem}.fine.holo3d` });
     // La première image de l'objet habillé est dessinée : elle prend la place de la photo.
     await nextFrame();
@@ -328,17 +329,27 @@ function viewOf(box, engine, signal) {
   });
   // La carte graphique a lâché l'objet : la photo revient.
   stage.addEventListener("webglcontextlost", () => { if (live.get(box)?.stage === stage) { failed.add(box); release(box); } }, true);
-  // Assez près pour voir la matière en points : un petit panneau dit qu'on y est, et ce que mesure un point.
+  // Assez près pour voir la matière en points : un petit panneau dit qu'on y est, et ce que mesure un
+  // point. Si elle se traverse, il dit aussi à combien on en sort, puis qu'on est de l'autre côté.
   const matter = document.createElement("p");
   matter.className = "holo-model-matter";
   matter.setAttribute("role", "status");
   const size = document.createElement("span");
   size.ariaHidden = "true"; // elle change sans cesse : le lecteur d'écran n'annonce que l'entrée
-  engine.on_matter((metres) => {
-    if (metres === undefined) return matter.replaceChildren();
-    const mm = (metres * 1000).toLocaleString(box.closest("[lang]")?.lang || undefined, { maximumSignificantDigits: 1 });
-    size.textContent = ` · ${box.dataset.point.replace("{}", mm)}`;
-    if (!matter.firstChild) matter.append(box.dataset.matter, size);
+  const said = document.createTextNode("");
+  engine.on_matter((where, metres) => {
+    if (!where) return matter.replaceChildren();
+    const { matter: close, point, inside, exit, beyond } = box.dataset;
+    const written = (value, digits, options) => value.toLocaleString(box.closest("[lang]")?.lang || undefined, { maximumSignificantDigits: digits, ...options });
+    const [scale, unit] = metres < 0.1 ? [1000, "millimeter"] : metres < 1 ? [100, "centimeter"] : [1, "meter"];
+    size.textContent = {
+      close: () => ` · ${point.replace("{}", written(metres * 1000, 1))}`,
+      inside: () => ` · ${exit.replace("{}", written(metres * scale, 2, { style: "unit", unit }))}`,
+      beyond: () => "",
+    }[where]();
+    const words = { close, inside, beyond }[where];
+    if (said.data !== words) said.data = words;
+    if (!matter.firstChild) matter.append(said, size);
   });
   stage.append(canvas, matter);
   box.insertBefore(stage, how);

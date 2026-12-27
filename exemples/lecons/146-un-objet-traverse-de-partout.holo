@@ -1,0 +1,48 @@
+// Leçon 146 — Un objet en 3D qui peut être traversé de partout
+//
+// Ce qu'on apprend :
+//   Model(source: "…", label: "…", through: all) : la matière de l'objet se traverse.
+//   Sans through:, elle reste pleine : on s'en approche, on en fait le tour, on n'y entre pas (leçon 145).
+//   Avec through: all, on continue de zoomer : on passe la surface, on voyage dans le bois au milieu de
+//   ses points, puis on ressort de l'autre côté. Un petit panneau dit à combien est la sortie.
+//   En reculant, on repasse par où l'on est venu, jusqu'à revoir l'objet entier.
+//
+//   through: peut aussi ne permettre que certains côtés :
+//     through: top            par le dessus seulement
+//     through: [top, bottom]  de haut en bas, et de bas en haut
+//     through: [left, right]  de gauche à droite, et de droite à gauche
+//   Les six côtés : top, bottom, left, right, front, back. Ce sont ceux de l'objet vu de face, et ils
+//   tournent avec lui. En biais, c'est le côté le plus proche qui compte : avec [top, right], on passe
+//   aussi par le coin en haut à droite.
+//
+// À essayer :
+//   Ouvre la première chaise en grand et zoome très fort sur le bois, sans t'arrêter.
+//   Puis fais pareil avec la deuxième : par le dessus du siège on passe, par le côté on reste dehors.
+//   Écris through: front pour la deuxième, et regarde ce qui change.
+//
+// La chaise : « Rockingchair 01 », de Jorge Camacho, Poly Haven, licence CC0. C'est celle de la leçon 145.
+// (Les styles tout en bas servent à rendre la leçon lisible : voir la leçon 5.)
+
+Page(
+  title: "Leçon 146 : un objet traversé de partout",
+  children: [
+    H1("Une chaise qu'on traverse"),
+    P("Ouvre-la en grand et zoome très fort sur le bois : tu entres dedans, tu voyages entre ses points, puis tu ressors de l'autre côté."),
+    Model(name: Everywhere, source: "145-chaise.holo3d", label: "Une chaise à bascule en bois sombre, qu'on traverse de partout", through: all),
+
+    H2("Seulement de haut en bas"),
+    P("La même chaise, mais son bois ne s'ouvre que par le dessus et par le dessous. Sur les côtés, il reste plein."),
+    Model(name: UpAndDown, source: "145-chaise.holo3d", label: "La même chaise, qu'on traverse seulement par le dessus et par le dessous", through: [top, bottom]),
+
+    Hr(),
+    Row(gap: 16px, align: between, children: [
+      A("← Leçon 145 : un objet en 3D", to: "145-un-objet-en-3d.holo"),
+      A("Leçon 1 : une page →", to: "01-page.holo"),
+    ]),
+  ],
+)
+Page { background: #101020; color: white; font-family: Georgia, serif; padding: 24px 16px; }
+H1 { color: #E9B44C; font-size: 28px; }
+H2 { color: #E9B44C; font-size: 22px; }
+A { color: #8fd3ff; }
+Model { aspect-ratio: 4/3; }

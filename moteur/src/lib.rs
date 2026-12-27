@@ -294,6 +294,8 @@ pub fn vocabulary() -> String {
             "lowercase", "capitalize", "underline", "line-through", "bold", "italic", "normal", "solid", "dashed", "dotted", "members", "everyone",
             // Les formes de plus (ADR-111), pour `Shape(form:)` et `form:` dans un style.
             "hexagon", "star", "heart", "wave",
+            // Par où l'on traverse un objet (ADR-124), pour `Model(through:)`.
+            "all", "front",
         ]),
         list(&["count", "total", "year", "month", "day", "weekday", "hour", "minute", "account", "signedIn", "scroll"]),
         list(format::FORMATS),

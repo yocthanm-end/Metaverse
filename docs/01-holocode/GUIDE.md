@@ -2650,13 +2650,14 @@ Model { aspect-ratio: 1; }
 - **`source:`** est un objet préparé, rangé à côté du fichier. Pars d'un modèle en `.glb` ou en `.gltf` (Blender en enregistre), puis lance `holo prepare chair.glb chair.holo3d --rights "Auteur, source, licence"`. La commande écrit trois fichiers, à garder ensemble : `chair.holo3d`, `chair.light.holo3d` pour les appareils modestes, et `chair.jpg`, sa photo. Si ton modèle a des images de 2 048 points ou plus, elle en écrit un quatrième, `chair.fine.holo3d`, que la page ne télécharge que lorsqu'on s'approche.
 - **`label:`** est obligatoire : c'est ce qu'entend une personne qui ne voit pas l'objet.
 - **En grand** : un toucher, un clic ou Entrée ouvre l'objet sur tout l'écran (le bouton du coin aussi). Il tourne alors dans tous les sens, par-dessus et par-dessous, sans se bloquer. ✕, Échap ou le retour du téléphone le remettent dans la page, vu en entier.
-- **S'approcher** : deux doigts, ou la molette, vont vers ce qu'ils montrent, jusqu'à toucher presque la surface. De tout près, elle devient des points, qui se divisent en quatre à mesure qu'on avance ; un petit panneau dit qu'on est dans la matière. On en fait le tour, on ne la traverse pas.
+- **S'approcher** : deux doigts, ou la molette, vont vers ce qu'ils montrent, jusqu'à toucher presque la surface. De tout près, elle devient des points, qui se divisent en quatre à mesure qu'on avance ; un petit panneau dit qu'on est dans la matière. On en fait le tour, on ne la traverse pas, sauf si tu l'écris.
+- **Traverser la matière** (`ADR-124`) : `through: all`, de partout ; ou seulement par des côtés de l'objet, `through: top` ou `through: [top, bottom]`, parmi `top`, `bottom`, `left`, `right`, `front`, `back`. En zoomant encore, on passe la surface, on voyage entre les points de la matière, puis on ressort de l'autre côté ; le panneau dit à combien est la sortie. Les côtés sont ceux de l'objet vu de face, et tournent avec lui ; en biais, c'est le plus proche qui compte. On ressort toujours, et reculer ramène par où l'on est venu.
 - **Dans la page** : un doigt de côté, ou la souris, tourne l'objet ; deux doigts, ou Ctrl et la molette, l'approchent ; de haut en bas, le doigt fait défiler la page. Au clavier, les flèches, + et −.
 - **La photo se montre d'abord**, et reste sans JavaScript ou sans carte graphique.
 - La lumière et la qualité sont l'affaire du moteur : un téléphone modeste reçoit l'objet léger.
 - Quatre objets tournent à la fois ; les autres montrent leur photo en attendant.
 
-La leçon est `145-un-objet-en-3d.holo`.
+Les leçons sont `145-un-objet-en-3d.holo` et `146-un-objet-traverse-de-partout.holo`.
 
 ## 6 quinvicies. Des formulaires qui vérifient
 
@@ -3298,6 +3299,7 @@ Tout ce que le moteur sait faire doit avoir son mot dans le langage. Voici où l
 | Laisser le visiteur dessiner : un croquis, une signature | `Sketch(value:, label:)`, `colors:`, `thickness:`, `export: [svg, png]` | fait (`ADR-115`) |
 | Prévenir quand la page est fermée | `Notification(push: true)`, `News.request`, `News.stop`, `News.send` | fait, avec `holo serve` (`ADR-119`) |
 | Montrer un objet en 3D, qu'on tourne au doigt | `Model(source:, label:)` | fait (`ADR-123`) |
+| Laisser traverser la matière d'un objet, de partout ou par certains côtés | `Model(through: all)`, `through: [top, bottom]` | fait (`ADR-124`) |
 | Chercher, filtrer, trier ; une page d'une liste | `computed: [ Filter(…, offset:, limit:, total:) ]` | fait (`ADR-062`, `ADR-084`) |
 | Un fichier de ses valeurs, exporté puis importé | `Transfer(file:, values:)`, `export`, `import` | fait (`ADR-093`) |
 | L'appareil : la position, le presse-papiers, la caméra, le microphone | `Device(kind:)`, `request`, `write`, `stop` | fait (`ADR-094`) |

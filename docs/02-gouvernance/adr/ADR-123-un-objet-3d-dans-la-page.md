@@ -38,7 +38,7 @@ Model(source: "chair.holo3d", label: "A dark wooden rocking chair")
    - Un mode d'emploi d'une phrase se montre, puis s'efface au premier geste.
 7. **Seulement ce qui sert.** Le moteur et l'objet ne se téléchargent que lorsqu'un `Model` approche de l'écran. Immobile, rien ne se dessine. **Quatre objets tournent à la fois** ; au-delà, un objet sorti de l'écran redevient sa photo et laisse sa place.
 8. **La matière est pleine, et faite de points** (demandé par Yocthan le 2026-12-27) :
-   - **L'œil ne traverse jamais la matière.** Quand on tourne tout près, il recule pour en faire le tour, comme une main posée sur l'objet.
+   - **L'œil ne traverse jamais la matière**, sauf si l'auteur le permet (`through:`, `ADR-124`). Quand on tourne tout près, il recule pour en faire le tour, comme une main posée sur l'objet.
    - **De tout près, la surface se fragmente** : chaque point de ses images devient une bille dès qu'il mesure cinq pixels ; en approchant encore, elle se divise en quatre, et ainsi de suite.
    - **Un petit panneau le dit** : « Dans la matière · un point : 0,3 mm ». Il s'en va quand on recule. Un lecteur d'écran l'annonce une fois.
    - **De loin, l'objet reste entier** tant que l'œil le distingue : les points du lointain (`PLAN-3D.md`, étape 8) ne commencent que sous 26 pixels, la taille d'une icône.

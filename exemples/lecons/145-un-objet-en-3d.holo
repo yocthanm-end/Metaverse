@@ -6,7 +6,7 @@
 //   et par-dessous, et on s'approche en pinçant (ou à la molette) jusqu'à toucher le bois. ✕, Échap ou
 //   le retour du téléphone le remettent dans la page.
 //   De tout près, le bois devient des points, qui se divisent en quatre à mesure qu'on avance ; un petit
-//   panneau dit qu'on est dans la matière. On en fait le tour, on ne la traverse pas.
+//   panneau dit qu'on est dans la matière. On en fait le tour, on ne la traverse pas (leçon 146).
 //   Dans la page aussi, un doigt de côté le tourne ; de haut en bas, le doigt la fait défiler.
 //   Au clavier : les flèches, + et −.
 //   label: est obligatoire : c'est ce qu'entend une personne qui ne voit pas l'objet.
@@ -40,7 +40,7 @@ Page(
     Hr(),
     Row(gap: 16px, align: between, children: [
       A("← Leçon 142 : prévenir quand la page est fermée", to: "142-prevenir-quand-la-page-est-fermee.holo"),
-      A("Leçon 1 : une page →", to: "01-page.holo"),
+      A("Leçon 146 : un objet traversé de partout →", to: "146-un-objet-traverse-de-partout.holo"),
     ]),
   ],
 )
