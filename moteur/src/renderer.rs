@@ -2,6 +2,7 @@
 //! Le même code servira plus tard au navigateur natif (ADR-010).
 
 use crate::navigation::Sprite;
+use crate::solid::{Camera, Mesh, Vertex};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::HtmlCanvasElement;
 
@@ -21,6 +22,35 @@ struct Uniforms {
     reserve: [f32; 2],
 }
 
+/// Ce que `solid.wgsl` lit pour chaque image : la caméra et les lumières.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Frame {
+    view_projection: [[f32; 4]; 4],
+    eye: [f32; 4],
+    sun: [f32; 4],
+    sky: [f32; 4],
+    ground: [f32; 4],
+}
+
+/// L'étape des objets pleins (ADR-049, § 4), fabriquée seulement quand un objet est posé : une page
+/// de points n'en paie rien, et se dessine exactement comme avant.
+struct Solids {
+    pipeline: wgpu::RenderPipeline,
+    frame: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+    /// La profondeur de chaque pixel, à la taille de la zone de dessin.
+    depth: wgpu::TextureView,
+}
+
+/// Présente partout, en WebGPU comme en WebGL 2.
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+/// Le fond derrière un objet d'essai, en linéaire : un gris très sombre, pour voir ses bords noirs.
+const BACKDROP: [f64; 3] = [0.006, 0.007, 0.010];
+
 /// Assez pour une mosaïque : un écran de 4 K découpé en points de 6 pixels.
 const INSTANCES_MAX: u64 = 262_144;
 
@@ -33,6 +63,7 @@ pub struct Renderer {
     instances: wgpu::Buffer,
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    solids: Option<Solids>,
     pub backend: &'static str,
 }
 
@@ -179,7 +210,7 @@ impl Renderer {
             cache: None,
         });
 
-        Ok(Renderer { surface, device, queue, config, pipeline, instances, uniforms, bind_group, backend })
+        Ok(Renderer { surface, device, queue, config, pipeline, instances, uniforms, bind_group, solids: None, backend })
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -187,7 +218,92 @@ impl Renderer {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
+            let depth = self.solids.is_some().then(|| self.depth_buffer());
+            if let (Some(solids), Some(depth)) = (self.solids.as_mut(), depth) {
+                solids.depth = depth;
+            }
         }
+    }
+
+    fn depth_buffer(&self) -> wgpu::TextureView {
+        self.device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("profondeur"),
+                size: wgpu::Extent3d { width: self.config.width, height: self.config.height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    }
+
+    /// Pose un objet plein, à la place du précédent s'il y en avait un.
+    pub fn place_solid(&mut self, mesh: &Mesh) {
+        use wgpu::util::DeviceExt;
+        let device = &self.device;
+        let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+        let vertices = buffer("sommets", bytemuck::cast_slice(&mesh.vertices), wgpu::BufferUsages::VERTEX);
+        let indices = buffer("triangles", bytemuck::cast_slice(&mesh.indices), wgpu::BufferUsages::INDEX);
+        let count = mesh.indices.len() as u32;
+        if let Some(solids) = self.solids.as_mut() {
+            (solids.vertices, solids.indices, solids.count) = (vertices, indices, count);
+            return;
+        }
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("objets pleins"), source: wgpu::ShaderSource::Wgsl(include_str!("solid.wgsl").into()) });
+        let frame = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("caméra et lumières"),
+            size: std::mem::size_of::<Frame>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("caméra et lumières"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            }],
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("caméra et lumières"),
+            layout: &bind_group_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("objets pleins"), bind_group_layouts: &[&bind_group_layout], push_constant_ranges: &[] });
+        const ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("objets pleins"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &ATTRIBUTES }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: self.config.format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            // Les faces tournées vers l'intérieur ne se dessinent pas : la moitié du travail en moins.
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face: wgpu::FrontFace::Ccw, cull_mode: Some(wgpu::Face::Back), ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less, stencil: Default::default(), bias: Default::default() }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+        let depth = self.depth_buffer();
+        self.solids = Some(Solids { pipeline, frame, bind_group, vertices, indices, count, depth });
+    }
+
+    /// Les triangles posés ; zéro sans objet plein.
+    pub fn triangles(&self) -> u32 {
+        self.solids.as_ref().map_or(0, |solids| solids.count / 3)
     }
 
     pub fn aspect(&self) -> f32 {
@@ -195,7 +311,8 @@ impl Renderer {
     }
 
     /// Dessine une image. Retourne le nombre de points dessinés.
-    pub fn draw(&mut self, sprites: &[Sprite], time: f32) -> Result<usize, JsValue> {
+    /// Avec une caméra et un objet posé, l'objet d'abord, puis les points par-dessus.
+    pub fn draw(&mut self, sprites: &[Sprite], camera: Option<&Camera>, time: f32) -> Result<usize, JsValue> {
         let instances: Vec<Instance> = sprites
             .iter()
             .take(INSTANCES_MAX as usize)
@@ -204,6 +321,21 @@ impl Renderer {
         self.queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&Uniforms { aspect: self.aspect(), time, reserve: [0.0; 2] }));
         if !instances.is_empty() {
             self.queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
+        }
+        let solid = camera.zip(self.solids.as_ref());
+        // L'écran attend du sRGB : s'il ne le code pas lui-même, c'est la dernière étape qui le fait.
+        let codes_itself = self.config.format.is_srgb();
+        if let Some((camera, solids)) = solid {
+            let eye = camera.eye();
+            let sun = crate::solid::normalize([0.45, 0.8, 0.55]);
+            let frame = Frame {
+                view_projection: camera.view_projection(self.aspect()),
+                eye: [eye[0], eye[1], eye[2], 1.0],
+                sun: [sun[0], sun[1], sun[2], 0.95],
+                sky: [0.24, 0.28, 0.34, if codes_itself { 0.0 } else { 1.0 }],
+                ground: [0.09, 0.08, 0.07, 0.0],
+            };
+            self.queue.write_buffer(&solids.frame, 0, bytemuck::bytes_of(&frame));
         }
 
         let image = match self.surface.get_current_texture() {
@@ -216,13 +348,33 @@ impl Renderer {
         };
         let view = image.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        {
+        if let Some((_, solids)) = solid {
+            let [r, g, b] = BACKDROP.map(|c| if codes_itself { c } else { f64::from(crate::solid::encoded([c as f32; 3])[0]) });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("objets pleins"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }), store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &solids.depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&solids.pipeline);
+            pass.set_bind_group(0, &solids.bind_group, &[]);
+            pass.set_vertex_buffer(0, solids.vertices.slice(..));
+            pass.set_index_buffer(solids.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..solids.count, 0, 0..1);
+        }
+        // Les points : seuls, comme avant ; par-dessus un objet, sans effacer ce qui est dessiné.
+        if solid.is_none() || !instances.is_empty() {
             let mut passes = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("points"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations { load: if solid.is_some() { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) }, store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,

@@ -61,6 +61,8 @@ pub mod filters;
 pub mod shared;
 // La zone de dessin du visiteur (ADR-115) : ses traits, des données lissées, simplifiées, bornées.
 pub mod sketch;
+/// Les objets pleins (ADR-049) : la caméra, les formes, les couleurs.
+pub mod solid;
 pub mod styles;
 // Travailler un texte (ADR-103) : {code:upper}, {message:length}, {bio:max40}, Split ; et la table
 // des lettres d'Unicode, pour les compter comme une personne.

@@ -3379,6 +3379,69 @@ const tests = [
     const announced = await p.until(`(document.getElementById("announcement")?.textContent ?? "").startsWith("Vue points")`, 5000);
     return [inPoints && heading && !heading.ignored && announced, `vue points : ${inPoints} ; titre lisible : ${Boolean(heading && !heading.ignored)} ; « Vue points » annoncé : ${announced}`];
   }],
+  ["un objet plein en trois dimensions : l'avant cache l'arrière, il tourne sous le doigt, on s'en approche, il se repose ; WebGL 2 compris (3D)", async (p, b) => {
+    // PLAN-3D, étapes 1 à 3. Une boule dorée devant un cube vert, dessinée la première : sans tampon de
+    // profondeur, le cube la recouvrirait. On lit les couleurs de l'écran, à des endroits calculés
+    // d'après la caméra (solid.rs) : 1000 × 700, la scène de face, 239 pixels par mètre sur le cube.
+    const faults = [];
+    const seen = [];
+    const colours = async (places) => {
+      const shot = (await b.send("Page.captureScreenshot", { format: "png" })).result.data;
+      return p.value(`(async () => {
+        const bytes = Uint8Array.from(atob("${shot}"), (c) => c.charCodeAt(0));
+        const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+        const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+        const pen = canvas.getContext("2d"); pen.drawImage(image, 0, 0);
+        const by = image.width / innerWidth;
+        return ${JSON.stringify(places)}.map(([x, y]) => { const [r, g, l] = pen.getImageData(Math.round(x * by), Math.round(y * by), 1, 1).data;
+          return r + g + l < 90 ? "fond" : r > g && g > l * 1.3 ? "doré" : g > r * 1.3 ? "vert" : \`\${r},\${g},\${l}\`; });
+      })()`);
+    };
+    const drag = async (dx, dy) => {
+      const [x, y] = [500 - dx / 2, 350 - dy / 2];
+      await b.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+      for (let i = 1; i <= 10; i++) await b.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + (dx * i) / 10, y: y + (dy * i) / 10, button: "left", buttons: 1 });
+      await b.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x + dx, y: y + dy, button: "left", clickCount: 1 });
+      await pause(400);
+    };
+    const same = (name, found, wanted) => { if (found.join() !== wanted.join()) faults.push(`${name} : ${found} au lieu de ${wanted}`); };
+    // La fenêtre sans écran n'a pas exactement la hauteur demandée : on la fixe, pour viser juste.
+    if (!phone) await b.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    try {
+    for (const query of ["solid=both", "solid=both&webgl"]) {
+      await p.open(`/mondes/big-bang.holo?${query}`, 300);
+      if (!(await p.until("window.__holo?.triangles > 0", 20000))) { faults.push(`${query} : rien n'est dessiné ; ${await p.value(`document.getElementById("error")?.textContent ?? "aucune erreur"`)}`); continue; }
+      const backend = await p.value("window.__holo.backend");
+      if (query.includes("webgl") && backend !== "WebGL 2") faults.push(`?webgl : ${backend}`);
+      // De face : la caméra part un peu de côté (0,5 radian) et d'un peu haut (0,35).
+      await drag((0.5 * 700) / Math.PI, (-0.35 * 700) / Math.PI);
+      const front = await colours([[500, 350], [610, 350], [645, 350]]);
+      same(`${query}, de face`, front, ["doré", "vert", "fond"]);
+      // Un demi-tour : le cube passe devant, et cache toute la boule.
+      await drag(700, 0);
+      const back = await colours([[500, 350], [560, 350], [500, 290]]);
+      same(`${query}, de dos`, back, ["vert", "vert", "vert"]);
+      // S'approcher : le cube grandit, là où il n'y avait que le fond.
+      await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 500, y: 350, deltaX: 0, deltaY: -300 });
+      await pause(400);
+      const near = await colours([[645, 350]]);
+      same(`${query}, de près`, near, ["vert"]);
+      // Plus rien ne bouge : plus rien n'est dessiné.
+      const frames = () => p.value(`import("/pkg/holo_engine.js").then((m) => m.frames_drawn())`);
+      const before = await frames();
+      await pause(600);
+      if ((await frames()) !== before) faults.push(`${query} : le moteur dessine encore, immobile`);
+      seen.push(`${backend} : de face ${front.join(", ")} ; de dos ${back.join(", ")} ; de près ${near}`);
+    }
+    if (b.errors.length) faults.push(b.errors.join(" | "));
+    await p.open("/mondes/big-bang.holo?solid=chaise", 300);
+    const refused = await p.until(`document.getElementById("error")?.textContent.includes("forme d'essai inconnue")`, 10000);
+    if (!refused) faults.push("une forme inconnue n'est pas refusée");
+    } finally {
+      if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
+    }
+    return [faults.length === 0, faults.length ? faults.join(" ; ") : seen.join(" · ")];
+  }],
   ["sans JavaScript, holo serve fait marcher les boutons (serve)", async (_, b) => {
     const served = await startHoloServe(["14-prix.holo", "68-liste-qui-change.holo"]);
     const q = page(b, served.base);

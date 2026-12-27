@@ -20,7 +20,9 @@ struct State {
     nav: Navigation,
     /// Quand elle est là, c'est elle qu'on affiche et qu'on manipule, à la place du monde.
     mosaic: Option<Mosaic>,
-    /// La vue de la mosaïque à la dernière image, et depuis combien d'images elle n'a pas
+    /// Un objet plein d'essai (PLAN-3D, étape 3) : la caméra qui tourne autour de lui.
+    solid: Option<crate::solid::Camera>,
+    /// La vue de la mosaïque ou de l'objet à la dernière image, et depuis combien d'images elle n'a pas
     /// bougé : une vue immobile n'est pas redessinée.
     last_view: Option<[f64; 7]>,
     still_ones: u8,
@@ -43,7 +45,21 @@ struct State {
 pub async fn start_engine(canvas: HtmlCanvasElement, source: &str, zoom_initial: f32) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     let decl = crate::check(source).map_err(|e| JsValue::from_str(&format!("fichier .holo refusé : {e}")))?;
-    launch(canvas, navigation(decl, zoom_initial), None).await
+    launch(canvas, navigation(decl, zoom_initial), None, None).await
+}
+
+/// Un objet plein d'essai, à la place du monde (PLAN-3D, étape 3) : `cube`, `sphere` ou `both`.
+/// Ouvert par l'adresse `?solid=cube` ; aucun mot du langage n'en dépend.
+#[wasm_bindgen]
+pub async fn start_solid(canvas: HtmlCanvasElement, shape: &str) -> Result<(), JsValue> {
+    console_error_panic_hook::set_once();
+    let mesh = crate::solid::trial(shape).ok_or_else(|| JsValue::from_str("forme d'essai inconnue : cube, sphere ou both"))?;
+    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(mesh)).await
+}
+
+/// Le monde n'est pas affiché sous une mosaïque ou un objet plein ; il lui faut pourtant un point.
+fn hidden_point(name: &str) -> crate::universe::PointDecl {
+    crate::universe::PointDecl { name: name.into(), seed: 1, light: 0.0, shatter: 1, color: None, palette: Vec::new() }
 }
 
 /// Affiche une image comme une mosaïque de points, un point par pixel (voir `mosaique.rs`).
@@ -53,9 +69,7 @@ pub async fn start_mosaic(canvas: HtmlCanvasElement, colors: Vec<u8>, width: u32
     console_error_panic_hook::set_once();
     let (view_w, view_h) = view_size(&canvas);
     let mosaic = Mosaic::new(width, height, colors, 1, view_w, view_h, remaining_settings(source, already_enlarged)?).ok_or_else(|| JsValue::from_str("image mal décrite : il faut largeur × hauteur × 4 octets"))?;
-    // Le monde n'est pas affiché tant que la mosaïque est là ; il faut pourtant un point.
-    let decl = crate::universe::PointDecl { name: "Mosaic".into(), seed: 1, light: 0.0, shatter: 1, color: None, palette: Vec::new() };
-    launch(canvas, Navigation::new(decl), Some(mosaic)).await
+    launch(canvas, Navigation::new(hidden_point("Mosaic")), Some(mosaic), None).await
 }
 
 /// Où est la mosaïque : centre (x, y, en pixels de l'image), pixels d'écran par pixel
@@ -169,12 +183,18 @@ fn view_size(canvas: &HtmlCanvasElement) -> (f64, f64) {
     (f64::from(canvas.client_width()).max(1.0), f64::from(canvas.client_height()).max(1.0))
 }
 
-async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosaic>) -> Result<(), JsValue> {
+async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosaic>, solid: Option<crate::solid::Mesh>) -> Result<(), JsValue> {
     adjust_size(&canvas);
-    let (renderer, canvas) = Renderer::new_one(canvas).await?;
+    let (mut renderer, canvas) = Renderer::new_one(canvas).await?;
+    let solid = solid.map(|mesh| {
+        renderer.place_solid(&mesh);
+        let (center, radius) = mesh.sphere();
+        crate::solid::Camera::around(center, radius)
+    });
     let state = Rc::new(RefCell::new(State {
         nav,
         mosaic,
+        solid,
         last_view: None,
         still_ones: 0,
         renderer,
@@ -278,14 +298,20 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
                 let d_after = ((new_one.0 - other.0).powi(2) + (new_one.1 - other.1).powi(2)).sqrt().max(1.0);
                 let (view_w, view_h) = view_size(&state.canvas);
                 let state = &mut *state;
-                match state.mosaic.as_mut() {
+                if let Some(camera) = state.solid.as_mut() {
+                    camera.approach(d_after / d_before);
+                } else { match state.mosaic.as_mut() {
                     // Le milieu des deux doigts reste sur le même point de l'image.
                     Some(m) => m.zoom_in(f64::from(d_after / d_before), f64::from(new_one.0 + other.0) / 2.0, f64::from(new_one.1 + other.1) / 2.0, view_w, view_h),
                     None => state.nav.zoom_in((d_after / d_before).log2() * 1.1),
-                }
+                } }
             } else {
                 let state = &mut *state;
-                match state.mosaic.as_mut() {
+                if let Some(camera) = state.solid.as_mut() {
+                    // L'objet suit le doigt : la hauteur de l'écran lui fait faire un demi-tour.
+                    let half_turn = std::f32::consts::PI / height;
+                    camera.turn(-(new_one.0 - old.0) * half_turn, (new_one.1 - old.1) * half_turn);
+                } else { match state.mosaic.as_mut() {
                     // Glisser avec le bouton droit, avec Maj, ou en mode « tourner » : la page
                     // tourne, on la voit de biais. Sinon, glisser la déplace.
                     Some(m) if m.rotate || ev.shift_key() || ev.buttons() & 2 != 0 => {
@@ -298,7 +324,7 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
                         let dy = (new_one.1 - old.1) / height;
                         state.nav.rotate(-dx * 2.4, -dy * 2.4);
                     }
-                }
+                } }
             }
             state.pointers.insert(id, new_one);
         }),
@@ -317,7 +343,7 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
                 // Un toucher : un seul doigt, relevé à moins de 10 pixels de là où il s'est posé.
                 if let Some((x0, y0)) = start_value {
                     let (x, y) = (ev.client_x() as f32, ev.client_y() as f32);
-                    if state.mosaic.is_none() && single && name == "pointerup" && (x - x0).hypot(y - y0) < 10.0 {
+                    if state.mosaic.is_none() && state.solid.is_none() && single && name == "pointerup" && (x - x0).hypot(y - y0) < 10.0 {
                         let width = f64::from(state.canvas.client_width()).max(1.0) as f32;
                         let height = f64::from(state.canvas.client_height()).max(1.0) as f32;
                         let aspect = state.renderer.aspect();
@@ -336,6 +362,10 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
         let mut state = e.borrow_mut();
         let (view_w, view_h) = view_size(&state.canvas);
         let state = &mut *state;
+        if let Some(camera) = state.solid.as_mut() {
+            camera.approach(2f32.powf(-(ev.delta_y() as f32) * 0.0018));
+            return;
+        }
         match state.mosaic.as_mut() {
             Some(m) => {
                 // Un pincement arrive comme une molette avec Ctrl, par petits pas : on les grossit.
@@ -473,10 +503,13 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     }
     // Une mosaïque ne bouge que si on la touche : immobile depuis quelques images, on ne la
     // redessine plus. (Un monde, lui, vit : ses points pulsent.)
-    let view = e.mosaic.as_ref().map(|m| {
-        let (view_w, view_h) = view_size(&e.canvas);
-        [m.cx, m.cy, m.scale, m.yaw, m.pitch, view_w, view_h]
-    });
+    // Un objet plein non plus : sa lumière ne bouge pas.
+    let (view_w, view_h) = view_size(&e.canvas);
+    let view = match (&e.solid, &e.mosaic) {
+        (Some(c), _) => Some([f64::from(c.yaw), f64::from(c.pitch), f64::from(c.distance), 0.0, 0.0, view_w, view_h]),
+        (None, Some(m)) => Some([m.cx, m.cy, m.scale, m.yaw, m.pitch, view_w, view_h]),
+        (None, None) => None,
+    };
     if view.is_some() && view == e.last_view && !resized {
         e.still_ones = e.still_ones.saturating_add(1);
         if e.still_ones > 3 {
@@ -489,21 +522,22 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     IMAGES.with(|i| i.set(i.get().wrapping_add(1)));
     e.nav.advance_time(dt);
     let aspect = e.renderer.aspect();
-    let sprites = match &e.mosaic {
-        Some(m) => {
-            let (view_w, view_h) = view_size(&e.canvas);
-            m.sprites(view_w, view_h)
-        }
-        None => e.nav.sprites(aspect),
+    let sprites = match (&e.solid, &e.mosaic) {
+        (Some(_), _) => Vec::new(),
+        (None, Some(m)) => m.sprites(view_w, view_h),
+        (None, None) => e.nav.sprites(aspect),
     };
-    e.nb_points = e.renderer.draw(&sprites, (t / 1000.0) as f32)?;
+    let camera = e.solid;
+    e.nb_points = e.renderer.draw(&sprites, camera.as_ref(), (t / 1000.0) as f32)?;
 
-    if e.first_frame_ms.is_none() {
+    // La première image s'annonce tout de suite : une vue immobile se repose aussitôt après.
+    let first = e.first_frame_ms.is_none();
+    if first {
         e.first_frame_ms = Some(t);
     }
     e.images += 1;
     e.worst_ms = e.worst_ms.max(frame_duration);
-    if t - e.last_report >= 500.0 {
+    if first || t - e.last_report >= 500.0 {
         let seconds = ((t - e.last_report) / 1000.0).max(0.001);
         let fps = f64::from(e.images) / seconds;
         publish(&e, fps)?;
@@ -527,6 +561,7 @@ fn publish(e: &State, fps: f64) -> Result<(), JsValue> {
     place("path", JsValue::from_str(&e.nav.path()))?;
     place("seed", JsValue::from_str(&e.nav.current_seed().to_string()))?;
     place("drawn_points", JsValue::from_f64(e.nb_points as f64))?;
+    place("triangles", JsValue::from_f64(f64::from(e.renderer.triangles())))?;
     place("zoom", JsValue::from_f64((f64::from(e.nav.zoom) * 100.0).round() / 100.0))?;
     place("width", JsValue::from_f64(f64::from(e.canvas.width())))?;
     place("height", JsValue::from_f64(f64::from(e.canvas.height())))?;
