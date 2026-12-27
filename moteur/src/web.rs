@@ -452,7 +452,7 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
     let listen = |name: &str, f: Box<dyn FnMut(PointerEvent)>| -> Result<(), JsValue> {
         let c = Closure::wrap(f);
         canvas.add_event_listener_with_callback(name, c.as_ref().unchecked_ref())?;
-        c.forget();
+        keep(c);
         Ok(())
     };
 
@@ -552,7 +552,9 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
         let (view_w, view_h) = view_size(&state.canvas);
         let state = &mut *state;
         if let Some(View { camera, .. }) = state.solid.as_mut() {
-            camera.approach(2f32.powf(-(ev.delta_y() as f32) * 0.0018));
+            // Un pincement sur un pavé tactile arrive avec Ctrl, par petits pas : on les grossit.
+            let step = if ev.ctrl_key() && ev.delta_y().abs() < 50.0 { ev.delta_y() * 6.0 } else { ev.delta_y() };
+            camera.approach(2f32.powf(-(step as f32) * 0.0018));
             return;
         }
         match state.mosaic.as_mut() {
@@ -570,7 +572,7 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
     let options = web_sys::AddEventListenerOptions::new();
     options.set_passive(false);
     canvas.add_event_listener_with_callback_and_add_event_listener_options("wheel", wheel.as_ref().unchecked_ref(), &options)?;
-    wheel.forget();
+    keep(wheel);
 
     // Tout geste sur la zone de dessin relance la boucle si elle s'était arrêtée.
     for name in ["pointerdown", "pointermove", "pointerup", "wheel"] {
@@ -581,12 +583,18 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
             }
         });
         canvas.add_event_listener_with_callback(name, wakeup.as_ref().unchecked_ref())?;
-        wakeup.forget();
+        keep(wakeup);
     }
     Ok(())
 }
 
+/// Garde un écouteur tant que la zone de dessin sert (`stop`).
+fn keep<T: ?Sized + 'static>(listener: Closure<T>) {
+    LISTENERS.with(|l| l.borrow_mut().push(Box::new(listener)));
+}
+
 thread_local! {
+    static LISTENERS: RefCell<Vec<Box<dyn std::any::Any>>> = const { RefCell::new(Vec::new()) };
     /// La boucle d'affichage, gardée ici pour pouvoir la relancer après une pause.
     static LOOP: RefCell<Option<Closure<dyn FnMut(f64)>>> = const { RefCell::new(None) };
     /// La page, prévenue quand le garde des paliers change un réglage.
@@ -623,12 +631,41 @@ pub fn pause(active: bool) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Rend ce que le dessin occupe, mémoire et carte graphique : un `Model` sorti de l'écran laisse la
+/// place à un autre, et ce moteur peut repartir sur une autre zone de dessin. La page retire d'abord
+/// l'ancienne, et attend deux images : la boucle d'avant s'est alors arrêtée.
+#[wasm_bindgen]
+pub fn stop() {
+    SETTINGS.with(|s| s.borrow_mut().take());
+    LISTENERS.with(|l| l.borrow_mut().clear());
+    if let Some(state) = STATE.with(|e| e.borrow_mut().take()) {
+        state.borrow().renderer.release();
+    }
+}
+
+/// Tourne l'objet au clavier : en radians, comme un doigt qui glisse vers la droite et vers le bas.
+#[wasm_bindgen]
+pub fn turn_solid(right: f32, down: f32) -> Result<(), JsValue> {
+    with_view(|view, _, _| { view.camera.turn(-right, down); Ok(()) })?;
+    wake()
+}
+
+/// S'approche de l'objet (`factor` au-dessus de 1), ou s'en éloigne.
+#[wasm_bindgen]
+pub fn approach_solid(factor: f32) -> Result<(), JsValue> {
+    with_view(|view, _, _| { view.camera.approach(factor); Ok(()) })?;
+    wake()
+}
+
 fn cycle(state: Rc<RefCell<State>>) -> Result<(), JsValue> {
-    STATE.with(|e| *e.borrow_mut() = Some(state.clone()));
+    STATE.with(|e| *e.borrow_mut() = Some(state));
+    AT_REST.with(|r| r.set(false));
     let closing = Closure::new(move |t: f64| {
         if PAUSED.with(|p| p.get()) {
             return;
         }
+        // Le dessin a pu être rendu (`stop`) depuis l'image d'avant.
+        let Some(state) = STATE.with(|e| e.borrow().clone()) else { return };
         match image(&state, t) {
             Err(e) => {
                 web_sys::console::error_1(&e);

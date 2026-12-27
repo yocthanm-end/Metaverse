@@ -15,7 +15,8 @@ nav a:focus-visible{outline:2px solid #fff;outline-offset:2px}</style>
 <nav aria-label="Ailleurs"><a href="/exemples/lecons/01-page.holo">Les leçons</a><a href="/stack">La pile</a></nav>
 <main><h1 class="hidden">Un monde fait de points</h1><canvas id="world" role="img" aria-label="Un monde fait de points lumineux : touche un point pour y entrer"></canvas></main>
 <script type="module">
-  import init, { start_engine, start_solid, pause } from "/pkg/holo_engine.js";
+  import init, * as engine from "/pkg/holo_engine.js";
+  const { start_engine, start_solid, pause } = engine;
   window.__holoPause = pause;
   const params = new URLSearchParams(location.search);
   window.__holoWithoutWebGPU = params.has("webgl"); // ?webgl : mesurer le mode de secours, WebGL 2
@@ -46,7 +47,7 @@ nav a:focus-visible{outline:2px solid #fff;outline-offset:2px}</style>
       if (params.get("solid") === "chair") {
         const choice = (name) => params.get(name) ?? undefined;
         await (await import("/model.js")).show(document.getElementById("world"), {
-          address: "/mondes/chaise.holo3d", light: "/mondes/chaise-legere.holo3d",
+          engine, address: "/mondes/chaise.holo3d", light: "/mondes/chaise.light.holo3d",
           tier: choice("tier"), level: choice("level") && Number(choice("level")), images: choice("images"),
         });
       } else await start_solid(document.getElementById("world"), params.get("solid"), params.get("tier") ?? undefined);

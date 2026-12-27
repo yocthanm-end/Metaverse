@@ -561,7 +561,7 @@ mod tests {
         assert!((5_000..=7_000).contains(&triangles[1]) && triangles.iter().any(|t| (1_400..=2_000).contains(t)), "{triangles:?}");
         assert!((0.9..1.2).contains(&chair.frame.side), "une chaise fait un mètre : {}", chair.frame.side);
         // Le même objet pour un appareil modeste : le palier léger, sur la même forme et dans le même cube.
-        let bytes = include_bytes!("../mondes/chaise-legere.holo3d");
+        let bytes = include_bytes!("../mondes/chaise.light.holo3d");
         assert!(bytes.len() < 300 * 1024);
         let light = Model::read(bytes).unwrap();
         let last = chair.levels.last().unwrap();

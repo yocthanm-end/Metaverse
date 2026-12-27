@@ -598,6 +598,10 @@ impl Renderer {
         screen * 2 + INSTANCES_MAX * std::mem::size_of::<Instance>() as u64 + solids
     }
 
+    /// Rend tout à la carte graphique : plus rien ne se dessinera ici.
+    pub fn release(&self) {
+        self.device.destroy();
+    }
     pub fn aspect(&self) -> f32 {
         self.config.width as f32 / self.config.height as f32
     }

@@ -3577,18 +3577,148 @@ const tests = [
       await p.until("window.__holoImages", 20000);
       await pause(300);
       const first = await p.value("window.__holo");
-      if (first.tier !== "light" || first.triangles > 2000 || first.images_side !== 512 || (await files()) !== "chaise-legere.holo3d") faults.push(`au départ : ${JSON.stringify(first)}, ${await files()}`);
+      if (first.tier !== "light" || first.triangles > 2000 || first.images_side !== 512 || (await files()) !== "chaise.light.holo3d") faults.push(`au départ : ${JSON.stringify(first)}, ${await files()}`);
       await start(16.7);
       // Vingt secondes fluides de suite : un réglage de mieux, et le fichier complet.
       if (!(await p.until("window.__holo.tier_step < 6 && window.__holo.triangles > 2500", 60000))) faults.push(`il ne monte pas : ${JSON.stringify(await p.value("window.__holo"))}`);
       const richer = await p.value("window.__holo");
-      if ((await files()) !== "chaise-legere.holo3d,chaise.holo3d") faults.push(`fichiers : ${await files()}`);
+      if ((await files()) !== "chaise.light.holo3d,chaise.holo3d") faults.push(`fichiers : ${await files()}`);
       await p.value("window.__ms = 45");
       if (!(await p.until("window.__holo.tier_step === 6 && window.__holo.triangles < 2000 && window.__holo.images_side === 512", 40000))) faults.push(`il ne redescend pas : ${JSON.stringify(await p.value("window.__holo"))}`);
       if (b.errors.length) faults.push(b.errors.join(" | "));
       return [faults.length === 0, faults.length ? faults.join(" ; ") : `léger, ${first.triangles} triangles ; fluide, marche ${richer.tier_step}, ${richer.triangles} triangles ; lent, de nouveau léger ; ${await p.value("window.__holo.memory_mb")} Mo comptés`];
     } finally {
       await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
+    }
+  }],
+  ["un objet 3D dans une page (Model) : sa photo d'abord, puis l'objet au même endroit ; tourné et approché au doigt, à la souris et au clavier ; la page défile ; quatre objets à la fois ; sans JavaScript ou sans carte graphique, la photo (serve)", async (_, b) => {
+    // ADR-122, leçon 145, servie par holo serve.
+    const lesson = "145-un-objet-en-3d.holo";
+    const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.jpg"]);
+    writeFileSync(join(served.folder, "six.holo"), `Page(children: [ ${Array.from({ length: 6 }, (_, i) => `Model(source: "145-chaise.holo3d", label: "Une chaise, la numéro ${i + 1}")`).join(", ")} ])\nModel { margin: 0 0 900px 0; }\n`);
+    const q = page(b, served.base);
+    const faults = [];
+    const said = [];
+    let script;
+    const box = () => q.value(`(() => { const r = document.querySelector(".holo-Model").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, scroll: scrollY }; })()`);
+    // Ce qu'on voit dans le cadre, en 80 × 60 points ; ou l'écart moyen avec une autre image.
+    const look = async () => {
+      const { x, y, width, height, scroll } = await box();
+      return (await b.send("Page.captureScreenshot", { format: "png", clip: { x, y: y + scroll, width, height, scale: 1 } })).result.data;
+    };
+    const apart = (one, other) => q.value(`(async () => {
+      const read = async (from) => { const image = await createImageBitmap(await (await fetch(from)).blob()); const pen = new OffscreenCanvas(80, 60).getContext("2d"); pen.imageSmoothingQuality = "high"; pen.drawImage(image, 0, 0, 80, 60); return pen.getImageData(0, 0, 80, 60).data; };
+      const [one, other] = [await read(${JSON.stringify(one)}), await read(${JSON.stringify(other)})];
+      let sum = 0; for (let y = 6; y < 54; y++) for (let x = 6; x < 74; x++) for (let c = 0; c < 3; c++) sum += Math.abs(one[(y * 80 + x) * 4 + c] - other[(y * 80 + x) * 4 + c]);
+      return sum / (48 * 68 * 3);
+    })()`);
+    const png = (data) => `data:image/png;base64,${data}`;
+    let before;
+    // Le geste a-t-il changé la vue de l'objet ? Compare avec la vue d'avant.
+    const changed = async (name, wanted) => {
+      await pause(500);
+      const now = await look();
+      const by = await apart(png(before), png(now));
+      before = now;
+      if (by > 1 !== wanted) faults.push(`${name} : l'objet ${wanted ? "ne bouge pas" : "a bougé"} (${by.toFixed(2)})`);
+    };
+    const finger = async (from, to, second) => {
+      const at = (i) => [from, ...(second ? [second[0]] : [])].map(([x, y], id) => { const [ex, ey] = id ? second[1] : to; return { x: x + ((ex - x) * i) / 12, y: y + ((ey - y) * i) / 12, id }; });
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+      for (let i = 1; i <= 12; i++) { await b.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i) }); await pause(16); }
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    const photo = `(() => { const i = document.querySelector(".holo-model-photo"); return i.naturalWidth === 1200 && getComputedStyle(i).visibility === "visible" && i.alt.length > 10; })()`;
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 420, deviceScaleFactor: 1, mobile: true });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      // 1. Sans JavaScript : la photo, avec sa description ; aucune zone de dessin.
+      await b.send("Emulation.setScriptExecutionDisabled", { value: true });
+      await q.open(`/${lesson}`, 800);
+      if (!(await q.value(photo)) || (await q.value(`document.querySelectorAll("canvas.holo-model-view").length`))) faults.push("sans JavaScript, pas de photo");
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      // 2. L'objet prend la place de sa photo sans que rien ne saute : même vue, mêmes couleurs.
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until(`document.querySelector(".holo-Model[data-shown]")`))) throw new Error("l'objet n'arrive pas");
+      if (await q.value(`document.querySelector(".holo-model-how").hidden`)) faults.push("le mode d'emploi ne se montre pas");
+      await q.value(`void document.querySelector(".holo-model-how").style.setProperty("visibility", "hidden")`);
+      before = await look();
+      const jump = await apart(png(before), "/145-chaise.jpg");
+      if (jump > 9) faults.push(`entre la photo et l'objet, ça saute (${jump.toFixed(1)})`);
+      said.push(`écart avec la photo ${jump.toFixed(1)}`);
+      const { y: top } = await box();
+      // 3. Au doigt : de côté, l'objet tourne et la page reste ; de haut en bas, la page défile.
+      await finger([120, top + 100], [270, top + 110]);
+      if (await q.value("scrollY")) faults.push("tourner l'objet fait défiler la page");
+      await changed("un doigt de côté", true);
+      if (!(await q.value(`document.querySelector(".holo-model-how").hidden`))) faults.push("le mode d'emploi reste après un geste");
+      await finger([200, top + 200], [200, top + 80]);
+      await pause(300);
+      if ((await q.value("scrollY")) < 40) faults.push(`la page ne défile pas sous le doigt (${await q.value("scrollY")})`);
+      await q.value("void scrollTo(0, 0)");
+      await changed("un doigt de haut en bas", false);
+      await finger([180, top + 130], [100, top + 130], [[210, top + 130], [290, top + 130]]);
+      await changed("pincer", true);
+      if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer l'objet grossit la page");
+      // 4. À la souris : glisser tourne ; la molette fait défiler la page ; avec Ctrl, elle approche.
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      const mouse = (type, x, y, more = {}) => b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, ...more });
+      await mouse("mousePressed", 200, top + 100);
+      for (let i = 1; i <= 10; i++) await mouse("mouseMoved", 200 - i * 8, top + 100, { buttons: 1 });
+      await mouse("mouseReleased", 120, top + 100);
+      await changed("glisser à la souris", true);
+      await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 200, y: top + 100, deltaX: 0, deltaY: 100, modifiers: 2 });
+      await changed("Ctrl et la molette", true);
+      await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 200, y: top + 100, deltaX: 0, deltaY: 60 });
+      await pause(400);
+      if (!(await q.value("scrollY"))) faults.push("la molette ne fait pas défiler la page");
+      await q.value("void scrollTo(0, 0)");
+      await changed("la molette seule", false);
+      // 5. Au clavier : les flèches et +, puis Tab s'en va.
+      const key = async (name, code, text) => { await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, windowsVirtualKeyCode: code, text }); await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, windowsVirtualKeyCode: code }); };
+      await q.value(`void document.querySelector(".holo-model-view").focus({ preventScroll: true })`);
+      await pause(300);
+      before = await look();
+      for (let i = 0; i < 4; i++) await key("ArrowRight", 39);
+      await changed("la flèche droite", true);
+      for (let i = 0; i < 3; i++) await key("+", 187, "+");
+      await changed("la touche +", true);
+      if (await q.value("scrollY")) faults.push("une touche fait défiler la page");
+      await key("Tab", 9);
+      if (await q.value(`document.activeElement.matches(".holo-model-view")`)) faults.push("Tab reste dans l'objet");
+      // 6. Immobile, plus rien ne se dessine ; et rien à redire pour un lecteur d'écran.
+      const frames = () => q.value(`import("/pkg/holo_engine.js?model=1").then((m) => m.frames_drawn())`);
+      const drawn = await frames();
+      await pause(600);
+      if (!drawn || (await frames()) !== drawn) faults.push(`immobile, il dessine encore (${drawn})`);
+      await q.value(`${readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8")}\n;window.axe.version`);
+      const axe = await q.value(`window.axe.run(document.querySelector(".holo-Model"), { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id).join())`);
+      if (axe) faults.push(`axe : ${axe}`);
+      // 7. Six objets : quatre tournent au plus ; en descendant, le dernier arrive, le premier redevient sa photo.
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+      await q.open("/six.holo", 0);
+      for (let i = 0; i < 6; i++) {
+        await q.value(`void document.querySelectorAll(".holo-Model")[${i}].scrollIntoView({ block: "center" })`);
+        if (!(await q.until(`document.querySelectorAll(".holo-Model")[${i}].hasAttribute("data-shown")`))) faults.push(`l'objet ${i + 1} sur six n'arrive pas`);
+        const count = await q.value(`document.querySelectorAll("canvas.holo-model-view").length`);
+        if (count > 4) faults.push(`${count} objets à la fois`);
+      }
+      if (await q.value(`document.querySelector(".holo-Model").matches("[data-shown]") || !${photo}`)) faults.push("le premier des six n'est pas redevenu sa photo");
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      // 8. Sans carte graphique : la photo reste, sans mode d'emploi, et la page n'a pas d'erreur.
+      script = (await b.send("Page.addScriptToEvaluateOnNewDocument", { source: `Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined }); HTMLCanvasElement.prototype.getContext = () => { window.__asked = true; return null; };` })).result.identifier;
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until("window.__asked", 20000))) faults.push("sans carte graphique, l'essai n'a rien essayé");
+      await pause(500);
+      if (!(await q.value(`${photo} && !document.querySelector("canvas.holo-model-view") && document.querySelector(".holo-model-how").hidden`))) faults.push("sans carte graphique, la photo ne reste pas");
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `${said.join(", ")} ; doigt, souris, clavier, défilement ; six objets, quatre à la fois ; sans JavaScript et sans carte graphique, la photo`];
+    } finally {
+      if (script) await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
+      await b.send("Emulation.clearDeviceMetricsOverride");
+      served.stop();
     }
   }],
   ["sans JavaScript, holo serve fait marcher les boutons (serve)", async (_, b) => {

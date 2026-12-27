@@ -29,6 +29,14 @@ const FEWEST: usize = 100;
 /// L'écart le plus grand permis au niveau le plus simple, en part de la taille de l'objet.
 const WORST: f32 = 0.02;
 
+/// Le même objet pour un appareil modeste (`web/model.js` compte pareil), et le nom de son fichier.
+const LIGHT: &str = "light.holo3d";
+const LIGHT_PIXELS: u32 = 512;
+const LIGHT_TRIANGLES: usize = 2000;
+/// La photo de l'objet, aux proportions de `Model` dans la page.
+const PHOTO: &str = "jpg";
+const PHOTO_SIZE: (u32, u32) = (1200, 900);
+
 /// Ce que pèse le côté d'une surface face à sa place, quand on simplifie. Sans lui, la forme reste
 /// juste mais des barreaux virent au noir : vu sur la chaise à 1 500 triangles.
 const WEIGHT: f32 = 0.5;
@@ -93,23 +101,68 @@ impl Matter {
         let [r, g, b, roughness, metal] = self.sum.map(|n| ((n / self.area) as f32).clamp(0.0, 1.0));
         Material { color: [r, g, b], roughness, metal }
     }
+
+    /// La matière en un point de ses images, pour la photo.
+    fn spot(&self, on: [f32; 2]) -> crate::photo::Spot {
+        let mut material = self.base;
+        if let Some(image) = &self.color {
+            let seen = linear(point(image, on));
+            material.color = [0, 1, 2].map(|c| seen[c] * self.base.color[c]);
+        }
+        let share = |c: u8| f32::from(c) / 255.0;
+        if let Some(image) = &self.surface {
+            let [_, roughness, metal] = point(image, on).map(share);
+            (material.roughness, material.metal) = (roughness * self.base.roughness, metal * self.base.metal);
+        }
+        let relief = self.relief.as_ref().map_or([0.0; 2], |(image, force)| {
+            let [right, up, _] = point(image, on).map(|c| ((f32::from(c) / 127.5 - 1.0) * force).clamp(-1.0, 1.0));
+            [right, up]
+        });
+        let open = self.hollows.as_ref().map_or(1.0, |(image, force)| 1.0 + force * (share(point(image, on)[0]) - 1.0));
+        crate::photo::Spot { material, relief, open }
+    }
 }
 
 /// Le modèle préparé, et ce qu'il faut dire à l'auteur (ce qui n'a pas été gardé).
 /// `pixels` : le côté des images, au plus.
 pub fn prepare(file: &Path, rights: Option<&str>, pixels: u32) -> Result<(Model, Vec<String>), String> {
-    let source = Source::open(file)?;
-    let rights = rights.or_else(|| source.json["asset"]["copyright"].as_str()).map(str::trim).filter(|r| !r.is_empty());
-    let rights = rights.ok_or("ce modèle ne dit pas ses droits : ajoute --rights \"Auteur, source, licence\"")?;
-    if rights.len() > MAX_RIGHTS {
-        return Err(format!("les droits : {MAX_RIGHTS} octets au plus"));
+    let raw = Raw::read(file, rights)?;
+    Ok((raw.packed(pixels)?, raw.notes))
+}
+
+/// Le modèle, lu et vérifié : ses triangles, ses matières, ses droits, et ce qu'il faut en dire.
+struct Raw {
+    corners: Corners,
+    matters: Vec<Matter>,
+    rights: String,
+    notes: Vec<String>,
+}
+
+impl Raw {
+    fn read(file: &Path, rights: Option<&str>) -> Result<Raw, String> {
+        let source = Source::open(file)?;
+        let rights = rights.or_else(|| source.json["asset"]["copyright"].as_str()).map(str::trim).filter(|r| !r.is_empty());
+        let rights = rights.ok_or("ce modèle ne dit pas ses droits : ajoute --rights \"Auteur, source, licence\"")?;
+        if rights.len() > MAX_RIGHTS {
+            return Err(format!("les droits : {MAX_RIGHTS} octets au plus"));
+        }
+        let (corners, matters, notes) = source.triangles()?;
+        Ok(Raw { corners, matters, rights: rights.into(), notes })
     }
-    let (corners, matters, notes) = source.triangles()?;
-    let (mut model, corner, size, places) = build(&corners, matters.iter().map(Matter::finished).collect(), rights)?;
-    if let Some((side, files, worn)) = pictures(&matters, pixels)? {
-        model.images = Some(Images { side, files, corner, size, worn, places });
+
+    fn packed(&self, pixels: u32) -> Result<Model, String> {
+        let (mut model, corner, size, places) = build(&self.corners, self.matters.iter().map(Matter::finished).collect(), &self.rights)?;
+        if let Some((side, files, worn)) = pictures(&self.matters, pixels)? {
+            model.images = Some(Images { side, files, corner, size, worn, places });
+        }
+        Ok(model)
     }
-    Ok((model, notes))
+
+    /// Sa photo (ADR-122) : l'objet tel que le moteur le montre d'abord.
+    fn photo(&self, width: u32, height: u32) -> image::RgbImage {
+        let triangles: Vec<_> = self.corners.chunks_exact(3).map(|t| ([0, 1, 2].map(|i| crate::photo::Corner { place: t[i].place, side: t[i].side, on: t[i].on }), t[0].matter)).collect();
+        crate::photo::photograph(&triangles, |matter, on| self.matters[usize::from(matter)].spot(on), width, height)
+    }
 }
 
 /// Le côté, les images de chaque sorte, et celles de chaque matière.
@@ -216,15 +269,19 @@ pub fn command(arguments: &[String]) -> Result<String, String> {
     if output.extension().is_none_or(|e| e != "holo3d") {
         return Err(format!("{} : le fichier écrit finit par .holo3d", output.display()));
     }
-    let (model, notes) = prepare(file, rights, pixels)?;
-    let model = model.lighter(triangles);
-    let bytes = model.write();
-    // Ce qui est écrit se relit, par la lecture du moteur : jamais un fichier qu'il refuserait.
-    if Model::read(&bytes)? != model {
-        return Err("le fichier préparé ne se relit pas à l'identique : défaut de l'outil".into());
-    }
-    std::fs::write(&output, &bytes).map_err(|e| format!("{} : impossible d'écrire ({e})", output.display()))?;
-    let mut said = vec![format!("{} : {}, droits : {}", output.display(), weight(bytes.len()), model.rights)];
+    let raw = Raw::read(file, rights)?;
+    let written = |output: &Path, bytes: &[u8]| std::fs::write(output, bytes).map_err(|e| format!("{} : impossible d'écrire ({e})", output.display()));
+    let save = |model: &Model, output: &Path| {
+        let bytes = model.write();
+        // Ce qui est écrit se relit, par la lecture du moteur : jamais un fichier qu'il refuserait.
+        if Model::read(&bytes)? != *model {
+            return Err("le fichier préparé ne se relit pas à l'identique : défaut de l'outil".to_string());
+        }
+        written(output, &bytes)?;
+        Ok(bytes.len())
+    };
+    let model = raw.packed(pixels)?.lighter(triangles);
+    let mut said = vec![format!("{} : {}, droits : {}", output.display(), weight(save(&model, &output)?), model.rights)];
     for (i, level) in model.levels.iter().enumerate() {
         said.push(format!("  niveau {i} : {} triangles, {} sommets, écart {:.2} mm", level.indices.len() / 3, level.vertices, level.error * 1000.0));
     }
@@ -236,7 +293,16 @@ pub fn command(arguments: &[String]) -> Result<String, String> {
         let weigh = |kind: usize| weight(images.files[kind].iter().map(Vec::len).sum());
         said.push(format!("  images de {} points de côté : couleur {}, relief {}, surface {}", images.side, weigh(0), weigh(1), weigh(2)));
     }
-    said.extend(notes.into_iter().map(|note| format!("  à savoir : {note}")));
+    // Ce que `Model` cherche à côté du fichier (ADR-122) : le même objet pour un appareil modeste, et sa photo.
+    let light = output.with_extension(LIGHT);
+    let bytes = save(&raw.packed(pixels.min(LIGHT_PIXELS))?.lighter(triangles.min(LIGHT_TRIANGLES)), &light)?;
+    said.push(format!("{} : {}, pour un appareil modeste", light.display(), weight(bytes)));
+    let photo = output.with_extension(PHOTO);
+    let mut jpeg = Vec::new();
+    raw.photo(PHOTO_SIZE.0, PHOTO_SIZE.1).write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)).map_err(|e| e.to_string())?;
+    written(&photo, &jpeg)?;
+    said.push(format!("{} : {}, la photo qui le remplace sans 3D", photo.display(), weight(jpeg.len())));
+    said.extend(raw.notes.into_iter().map(|note| format!("  à savoir : {note}")));
     Ok(said.join("\n"))
 }
 
@@ -1108,6 +1174,11 @@ mod tests {
         assert!(said.contains("niveau 0 : 960 triangles") && said.contains("Moi, CC0") && said.contains("animations"), "{said}");
         let model = Model::read(&std::fs::read(folder.0.join("boule.holo3d")).unwrap()).unwrap();
         assert_eq!(model.rights, "Moi, CC0");
+        // Ce que `Model` cherche à côté : le même objet en léger, et sa photo (ADR-122).
+        let light = Model::read(&std::fs::read(folder.0.join("boule.light.holo3d")).unwrap()).unwrap();
+        assert!(light.frame == model.frame && light.levels[0].indices.len() <= LIGHT_TRIANGLES * 3);
+        let photo = image::open(folder.0.join("boule.jpg")).unwrap();
+        assert_eq!((photo.width(), photo.height()), PHOTO_SIZE);
         assert!(command(&[file.clone(), file]).unwrap_err().contains(".holo3d"), "jamais par-dessus le modèle");
         assert!(command(&[]).unwrap_err().contains("usage"));
     }
