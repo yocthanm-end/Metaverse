@@ -6,6 +6,27 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — Le PC reprend la main : la 3D sur une vraie carte graphique, la phase d'essais s'ouvre
+
+![La chaise en WebGPU sur le PC de Yocthan : les veines du bois, l'usure de l'assise, les bagues claires](images/2026-12-27-chaise-webgpu-pc.png)
+
+- Contexte : « On commence la 3D et les tests sur PC » (Yocthan). La branche de la nuit devient la PR 8.
+- **`Model` devient `ADR-123`** : `ADR-122` désignait déjà la licence MIT, sur la branche de la candidature.
+- Vérifié sur le PC (Windows 11, Intel UHD, Chrome 159) :
+
+  | | |
+  |---|---|
+  | Construction sous Windows, C++ compris | `holo.exe` en 2 min 53, le moteur en 1 min 15, le léger en 22 s |
+  | `holo prepare` sur l'original de Poly Haven | 9 s ; `chaise.holo3d` identique à celui du nuage, à l'octet près |
+  | La chaise qui tourne, WebGPU (palier normal, 5 933 triangles) | 60 images par seconde, la pire en 17,6 ms ; 36 Mo comptés |
+  | La même, WebGL 2 (palier léger, 1 482 triangles) | 59,7 images par seconde, la pire en 34 ms ; 20 Mo comptés |
+  | Première image, moteur déjà venu | 0,09 s ; environ 2,4 s la toute première fois en WebGPU |
+
+- Les quatre essais Chrome de la 3D passent ici, en vrai WebGPU.
+- Limite : le fichier léger et la photo diffèrent de quelques octets entre Windows et Linux (l'arrondi du redimensionnement des images). Rien de visible.
+
+---
+
 ## 2026-12-27 — `Model` : une chaise dans une page, en une ligne (étape 11 du plan 3D)
 
 ![La leçon 145 dans Chrome, à la taille d'un téléphone : la chaise, puis tournée, puis de près](images/2026-12-27-model-chaise-en-une-ligne.png)

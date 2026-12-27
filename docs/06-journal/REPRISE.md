@@ -2,7 +2,7 @@
 
 Pour la session qui prend la suite (le PC de Yocthan peut s'éteindre, faute de courant). Cette note est tenue à jour sur la dernière branche de la chaîne. Le détail est dans le [journal](JOURNAL.md).
 
-**Au 2026-12-26, au soir : le PC est éteint, la session du nuage (téléphone de Yocthan) a repris la 3D. Le PC, à son retour, ne reprend pas la 3D sans que Yocthan la lui rende** — dépôt `yocthanm-end/Metaverse`.
+**Au 2026-12-27, au matin : le PC a repris la main, avec l'accord de Yocthan (« On commence la 3D et les tests sur PC »). La phase d'essais est ouverte.** — dépôt `yocthanm-end/Metaverse`.
 
 ## Où on en est
 
@@ -17,7 +17,7 @@ Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusion
 | 5 | `langage/zone-de-dessin` | `ADR-115`, leçon 138 | fini |
 | 6 | `langage/notifications` | `ADR-119`, leçon 142 | fini |
 | 7 | `trois-d/premier-objet-plein` | la 3D, étapes 1 à 3 | fini |
-| pas encore ouverte | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 9 et 11 : `Model` (`ADR-123`, leçon 145), `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images ; le lointain en points et les paliers | fini |
+| 8 | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 9 et 11 : `Model` (`ADR-123`, leçon 145), `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images ; le lointain en points et les paliers | fini |
 
 Les PR 2 à 6 sont vertes. La PR 7 est rouge pour un seul essai, « comptes : QR local relu », sans lien avec la 3D et réussi cinq fois sur cinq dans le nuage : **à relancer**.
 
@@ -31,7 +31,7 @@ Les PR 2 à 6 sont vertes. La PR 7 est rouge pour un seul essai, « comptes : QR
 - À mesurer aussi : le calcul du ciel (0,11 s en natif dans le nuage), le décodage des images, la mémoire de l'onglet par le câble.
 - WebGPU se vérifie dans le nuage : les réglages de Chrome sont dans le journal, à l'étape 7.
 - Refaire la chaise : télécharger le glTF de Poly Haven avec ses images, puis `holo prepare Rockingchair_01_1k.gltf chaise.holo3d --rights "…"` ; la légère et la photo s'écrivent avec elle. Les images du modèle vont dans `textures/`, à côté.
-- Au retour du PC : vérifier que `cargo build` passe sous Windows (`meshopt` et `basis-universal` compilent du C++).
+- Fait au retour du PC : tout se construit sous Windows, et les quatre essais Chrome de la 3D y passent en vrai WebGPU (Intel UHD), à 60 images par seconde. Le détail est dans le journal.
 
 Ensuite : le paiement (#252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo`).
 
