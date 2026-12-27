@@ -53,7 +53,7 @@ Page(
     Hr(),
     Row(gap: 16px, align: between, children: [
       A("← Leçon 140 : une page dans la page", to: "140-une-page-dans-la-page.holo"),
-      A("Leçon 1 : une page →", to: "01-page.holo"),
+      A("Leçon 142 : prévenir quand la page est fermée →", to: "142-prevenir-quand-la-page-est-fermee.holo"),
     ]),
   ],
   rules: [

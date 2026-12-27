@@ -2600,6 +2600,39 @@ Page(
 
 La leçon est `141-un-module-venu-d-ailleurs.holo`.
 
+## 6 sexagies. Prévenir quand la page est fermée : `push: true`
+
+Une notification qui arrive même quand la page est fermée, envoyée par ton serveur, sans prestataire (`ADR-119`).
+
+```holo
+Page(
+  title: "The club board",
+  shared: Shared(posts: 0),
+  children: [
+    P("Pinned messages: {posts}"),
+    Button(name: Post, text: "Pin a message"),
+    Notification(name: News, label: "Be told, even when this page is closed",
+                 title: "The club board", body: "A new message is pinned.", push: true),
+    Button(name: Follow, text: "Tell me"),
+    Button(name: Unfollow, text: "Stop telling me"),
+  ],
+  rules: [
+    On(Post.tap, effect: [posts.add(1), News.send]),
+    On(Follow.tap, effect: News.request),
+    On(Unfollow.tap, effect: News.stop),
+  ],
+)
+```
+
+- **`push: true`** fait d'une `Notification` une notification qui traverse la page fermée. `News.request` abonne le visiteur (son navigateur lui demande la permission, seulement sur ce toucher) ; `News.stop` le désabonne, toujours ; `News.send` prévient les abonnés.
+- **`News.send` s'écrit dans la règle d'un bouton qui change une valeur partagée** : c'est ton serveur qui l'envoie. Celui qui touche n'est pas prévenu. Une minute au moins entre deux envois.
+- **`holo serve` fait tout** : il fabrique ses propres clés, une fois, sans compte chez Google, Apple ou Mozilla, et chiffre chaque message pour le navigateur de l'abonné. Le service du navigateur le porte sans pouvoir le lire.
+- **Sur un téléphone**, il faut l'adresse publique HTTPS de ton site (`HOLO_ORIGIN`) ; sur iPhone et iPad (iOS 16.4 et plus), que la page soit ajoutée à l'écran d'accueil.
+- Refusés, avec la raison : `News.send` dans une horloge ou sans changement partagé, `News.show` sur une notification push, `after:` avec `push: true`.
+- Le serveur d'essai (`node outils/server.mjs`) n'envoie pas de notification : il demande `holo serve`.
+
+La leçon est `142-prevenir-quand-la-page-est-fermee.holo`.
+
 ## 6 quinvicies. Des formulaires qui vérifient
 
 ```holo
@@ -3083,6 +3116,7 @@ Toutes les limites, telles que le moteur les applique (chacune refusée avec un 
 | Un fichier envoyé par un formulaire | 10 Mo au plus (`max:` de 1 KB à 10 MB) |
 | Un mot de passe (`ADR-114`) | un par formulaire ; un nouveau de 12 à 128 caractères, celui du compte 128 au plus, comptés lettre à lettre, jamais coupés ; cinq essais ratés, puis une attente qui double (une heure au plus) ; trente envois par minute et par adresse, comme les comptes |
 | Un dessin du visiteur (`ADR-115`) | 200 traits, 500 points par trait, 12 000 octets ; 4 zones par page ; une feuille de 100 à 2000 unités de côté ; 12 couleurs et 5 épaisseurs proposées au plus |
+| Prévenir page fermée (`ADR-119`) | un envoi par minute et par notification ; 16 abonnements par visiteur, 1 000 par notification, 10 000 en tout ; un titre de 100 caractères, un texte de 200 |
 | La vue points | 200 000 points à l'écran |
 
 ## 9. Les unités
@@ -3236,6 +3270,7 @@ Tout ce que le moteur sait faire doit avoir son mot dans le langage. Voici où l
 | Une clé d'accès, un QR, des codes de secours, effacer son compte | rien à écrire : les pages de compte de `holo serve` | fait (`ADR-082`, `ADR-083`) |
 | Un mot de passe que la page ne lit jamais : confirmer avec celui de son compte, ou en choisir un | `Input(type: password, label:)`, `new: true`, dans un `Form` | fait, avec `holo serve` (`ADR-114`) |
 | Laisser le visiteur dessiner : un croquis, une signature | `Sketch(value:, label:)`, `colors:`, `thickness:`, `export: [svg, png]` | fait (`ADR-115`) |
+| Prévenir quand la page est fermée | `Notification(push: true)`, `News.request`, `News.stop`, `News.send` | fait, avec `holo serve` (`ADR-119`) |
 | Chercher, filtrer, trier ; une page d'une liste | `computed: [ Filter(…, offset:, limit:, total:) ]` | fait (`ADR-062`, `ADR-084`) |
 | Un fichier de ses valeurs, exporté puis importé | `Transfer(file:, values:)`, `export`, `import` | fait (`ADR-093`) |
 | L'appareil : la position, le presse-papiers, la caméra, le microphone | `Device(kind:)`, `request`, `write`, `stop` | fait (`ADR-094`) |
@@ -3273,6 +3308,7 @@ L'exemple le plus complet : [`exemples/boutique-comparee/boutique.holo`](../../e
 - Pour les comptes (`ADR-081` à `ADR-083`) : changer son mot de passe ; un compte créé par une clé d'accès seule ; de nouveaux codes de secours sans retirer le code à 6 chiffres ; la clé d'accès essayée sur un vrai téléphone, en HTTPS.
 - Pour le champ mot de passe (`ADR-114`) : la liste des mots de passe courants ou volés ; le bouton « Montrer » sur les pages de compte ; vérifier plus tard un mot de passe choisi (`new: true`) ; un mot de passe qui se vérifie sans `holo serve`.
 - Pour la zone de dessin (`ADR-115`) : des calques, une gomme, un remplissage, une image de fond, la pression du stylet ; dessiner à plusieurs sur la même feuille, trait par trait.
+- Pour les notifications page fermée (`ADR-119`) : un texte par abonné, une valeur `{…}` dans le texte ; l'essai avec un vrai service et sur un vrai téléphone.
 - Pour les capacités du navigateur (`ADR-093` à `ADR-096`) : la caméra ne prend pas de photo, le microphone ne donne pas de son ; pas de rappel après la fermeture de la page (il faudrait un serveur de « push ») ; pas d'import en CSV ni par glisser-déposer ; pas de copie hors-ligne d'une page qui a un compte, un formulaire ou des valeurs partagées, ni d'envoi mis en attente.
 - Pour les listes de définitions (`ADR-097`) : pas de liste de termes qui change pendant la visite (`Repeat(over:)`), ni de définition faite de plusieurs paragraphes.
 - Pour les nombres négatifs (`ADR-102`) : une glissière, une valeur partagée, l'adresse et un fichier exporté ne prennent pas encore de nombre négatif.
