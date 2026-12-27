@@ -342,9 +342,11 @@ function viewOf(box, engine, signal) {
     const { matter: close, point, inside, exit, beyond } = box.dataset;
     const written = (value, digits, options) => value.toLocaleString(box.closest("[lang]")?.lang || undefined, { maximumSignificantDigits: digits, ...options });
     const [scale, unit] = metres < 0.1 ? [1000, "millimeter"] : metres < 1 ? [100, "centimeter"] : [1, "meter"];
+    // Sur un écran étroit, la ligne se coupe après le « · », jamais au milieu de la mesure.
+    const whole = (measure) => `\u00a0· ${measure.replaceAll(" ", "\u00a0")}`;
     size.textContent = {
-      close: () => ` · ${point.replace("{}", written(metres * 1000, 1))}`,
-      inside: () => ` · ${exit.replace("{}", written(metres * scale, 2, { style: "unit", unit }))}`,
+      close: () => whole(point.replace("{}", written(metres * 1000, 1))),
+      inside: () => whole(exit.replace("{}", written(metres * scale, 2, { style: "unit", unit }))),
       beyond: () => "",
     }[where]();
     const words = { close, inside, beyond }[where];

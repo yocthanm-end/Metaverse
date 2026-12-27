@@ -19,7 +19,7 @@ Une seule chaîne de PR, chacune posée sur la précédente. **Rien n'est fusion
 | 7 | `trois-d/premier-objet-plein` | la 3D, étapes 1 à 3 | fini |
 | 8 | `claude/laughing-davinci-6f1ly8` | la 3D, étapes 4 à 9 et 11 : `Model` (`ADR-123`, leçon 145), `holo prepare`, la chaise en `.holo3d`, posée dans le moteur (`?solid=chair`), en bois sous un ciel, avec ses images ; le lointain en points et les paliers ; en grand au toucher, bords lisses, images fines de près, la matière en points et le panneau « Dans la matière » ; traverser la matière, `through: all` ou certains côtés (`ADR-124`, leçon 146) | mesuré sur le Flip 5 ; en attente de l'avis de Yocthan |
 
-Les PR 2 à 7 sont vertes. La 8 est verte jusqu'au commit `1c300f3` ; lire le résultat des envois suivants (la leçon 146). Sur le PC, les sept essais Chrome de la 3D passent.
+Les PR 2 à 7 sont vertes. La 8 est verte jusqu'au commit `872f17a` (la leçon 146) ; lire le résultat de l'envoi suivant (le panneau sur un écran étroit). Sur le PC, les sept essais Chrome de la 3D passent.
 
 ## La prochaine étape
 
@@ -28,8 +28,8 @@ Les PR 2 à 7 sont vertes. La 8 est verte jusqu'au commit `1c300f3` ; lire le r�
 - À essayer aussi, sur le téléphone : la leçon 145 (tourner, pincer, défiler par-dessus la chaise).
 - Fait sur le Flip 5, par le câble : 59,7 images par seconde partout, tableau dans `moteur/README.md`. Compter avec `frames_drawn`, jamais les images de la page, et sans toucher l'écran.
 - Fait aussi : 15 minutes débranché, aucune image en retard, 4 % de batterie, pas de chauffe.
-- Fait aussi : de tout près, avec les bords lisses et les points, 59,7 images par seconde jusqu'au bout, et pendant 15 minutes débranché. Pas refait depuis : WebGL 2.
-- **Pas encore mesuré sur un téléphone : traverser la matière** (leçon 146). Dedans, le moteur dessine jusqu'à 110 000 points par image (`BEADS`, dans `src/detail.rs`).
+- Fait aussi : de tout près, avec les bords lisses et les points, 59,7 images par seconde jusqu'au bout, et pendant 15 minutes débranché.
+- Fait aussi : traverser la matière (leçon 146), 59,5 à 59,7 images par seconde en WebGPU, 58,8 à 59,7 en WebGL 2, avec jusqu'à 110 000 points par image (`BEADS`, dans `src/detail.rs`).
 - À mesurer encore : le Flip 3 ; un téléphone modeste. `/mondes/big-bang.holo?solid=chair&measures=1`, puis avec `&webgl` ; `&tier=high`, `normal` ou `light` fixe le palier.
 - À régler d'après ces mesures : les seuils du garde (`WINDOW`, `CALM`, dans `src/detail.rs`), qui sont des paris. `outils/mesures/duree.js` fait zoomer sans arrêt : il convient aussi à la chaise.
 - À mesurer aussi : le calcul du ciel (0,11 s en natif dans le nuage), le décodage des images, la mémoire de l'onglet par le câble.

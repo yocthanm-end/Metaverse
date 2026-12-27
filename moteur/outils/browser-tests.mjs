@@ -3882,7 +3882,7 @@ const tests = [
       await pause(700);
       const deep = await engineSays();
       if (sizes.length < 4 || sizes.some((size, i) => i > 1 && size > sizes[i - 1] * 1.01)) faults.push(`les points ne se divisent pas : ${sizes.map((size) => size.toFixed(3))}`);
-      if (!/^Dans la matière · un point : 0,0\d+ mm$/.test(await panel())) faults.push(`le panneau dit « ${await panel()} »`);
+      if (!/^Dans la matière\u00a0· un\u00a0point\u00a0:\u00a00,0\d+\u00a0mm$/.test(await panel())) faults.push(`le panneau dit « ${await panel()} »`);
       const inside = await grain();
       if (inside < 6) faults.push(`de tout près, du flou (${inside.toFixed(1)})`);
       if (deep.tier !== "light" && !(await q.until("window.__holo.images_side === 2048", 8000))) faults.push(`les images fines n'arrivent pas : ${JSON.stringify(await engineSays())}`);
@@ -3953,7 +3953,7 @@ const tests = [
         if (where !== trip.at(-1)) trip.push(where);
       }
       if (trip[0] !== "outside" || trip[1] !== "inside" || trip[2] === undefined) faults.push(`le voyage : ${trip}`);
-      if (!/^Tu traverses la matière · sortie : [\d,]+\s(mm|cm)$/.test(said)) faults.push(`dedans, le panneau dit « ${said} »`);
+      if (!/^Tu traverses la matière\u00a0· sortie\u00a0:\u00a0[\d,]+\s(mm|cm)$/.test(said)) faults.push(`dedans, le panneau dit « ${said} »`);
       if (!(points > 3)) faults.push(`dedans, pas de points : ${points} % de pixels clairs`);
       if (trip.at(-1) === "beyond" && (await panel()) !== "Te voilà de l'autre côté") faults.push(`de l'autre côté, le panneau dit « ${await panel()} »`);
       // 2. Reculer ramène à l'objet entier, sans rester pris dans le bois.

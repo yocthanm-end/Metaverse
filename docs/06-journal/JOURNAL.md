@@ -17,13 +17,19 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
   - **Dedans, des milliers de points** à la couleur de l'endroit où l'on est entré, chacun à sa place, et la paroi de sortie qui approche.
   - **Le panneau** dit « Tu traverses la matière · sortie : 12 mm », puis « Te voilà de l'autre côté ».
 - Vérifié sur le PC : les tests Rust ; les sept essais Chrome de la 3D, dont un nouveau, qui traverse l'assise, revient, et trouve porte close sur un côté non permis ; le voyage entier filmé avec WebGPU et avec WebGL 2, sans image lente en régime (17 à 24 ms au pire, une seule de 40 à 54 ms quand les images fines arrivent).
-- Pas encore mesuré sur un téléphone.
+- Mesuré sur le Flip 5 de Yocthan, par le câble, à sa demande : 59,5 à 59,7 images par seconde dehors, dans le bois et de l'autre côté, deux fois de suite en WebGPU ; 58,8 à 59,7 en WebGL 2, au palier léger. Au plus une image en retard par passage. Le téléphone, déjà à 41 °C, n'a pas chauffé. En tournant dans le bois, le moteur a même monté sa qualité d'une marche, de 85 000 à 110 000 points par image.
+
+![Sur le Flip 5 : la chaise, l'assise de près, puis deux vues dans le bois ; la dernière date d'avant la correction du panneau](images/2026-12-27-traverser-la-matiere-flip5.jpg)
+
+- Corrigé d'après ces captures : sur cet écran étroit, le panneau se coupait au milieu de la mesure (« sortie : », puis « 47 mm » dessous). La mesure reste maintenant entière.
 - Erreurs commises :
   - Mes premières billes étaient trop grosses et trop peu nombreuses : une boîte de billes, pas de la matière. Elles sont maintenant cinq fois plus nombreuses et deux fois plus petites, et chacune ne demande plus qu'un triangle au lieu de deux.
   - Une bande vide à la hauteur des yeux : les points évitaient les bords de leur case. Corrigé.
   - Au ras de la sortie, l'ancienne règle « reculer hors de la matière » renvoyait l'œil de l'autre côté du bloc, d'un coup. Trouvé par le test des six côtés, avant l'écran.
   - J'ai oublié que la page est lue par le moteur léger, et reconstruit seulement le grand : la leçon était refusée. Reconstruire les trois : le grand moteur, le léger, `holo`.
   - Mon premier essai Chrome comptait les couleurs à l'écran pour prouver les points : tout est brun, il échouait devant une image juste. Il compte maintenant les pixels plus clairs que le fond, là où le bois est épais : 0 % sans les points, 33 % avec.
+  - J'ai effacé un instant la description de la PR 8 : la lecture avait échoué sur une coupure du réseau, et la commande suivante a envoyé le fichier vide. Rétablie aussitôt. Arrêter la suite dès qu'une étape échoue avant d'écrire en ligne.
+  - Mon premier passage sur le téléphone est resté muet cent secondes : Chrome n'était pas ouvert, et rien ne le disait. Vérifier que Chrome répond avant de lancer une mesure.
 
 ---
 
