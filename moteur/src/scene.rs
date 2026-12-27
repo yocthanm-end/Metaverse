@@ -6,6 +6,7 @@
 
 use std::f32::consts::TAU;
 
+use crate::detail::{self, Shape};
 use crate::solid::{cross, dot, multiply, normalize, Mat4, Material, Mesh, Paint, Vec3, Vertex, NO_IMAGE};
 
 /// La lumière du ciel arrive de ces directions : chacune a son image des ombres, faite une fois.
@@ -37,6 +38,57 @@ impl Place {
     pub fn moved(&self, mesh: &Mesh) -> Mesh {
         Mesh { vertices: mesh.vertices.iter().map(|v| Vertex { position: self.put(v.position), normal: self.lean(v.normal), ..*v }).collect(), indices: mesh.indices.clone() }
     }
+}
+
+/// Un objet de la scène, et ce qu'on en montre.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub place: Place,
+    /// La boule qui le contient, là où il est posé.
+    pub center: Vec3,
+    pub radius: f32,
+    pub shapes: Vec<Shape>,
+    pub level: usize,
+    /// Le niveau qui s'en va, et où en est le passage, de 0 à 1.
+    pub leaving: Option<(usize, f32)>,
+}
+
+impl Piece {
+    pub fn new(place: Place, mesh: &Mesh, shapes: Vec<Shape>) -> Piece {
+        let (center, radius) = mesh.sphere();
+        // En arrivant, le plus simple : `advance` prend le bon dès l'image suivante.
+        Piece { place, center: place.put(center), radius, level: shapes.len().saturating_sub(1), shapes, leaving: None }
+    }
+    /// Fait avancer le passage en cours, ou commence celui vers `wanted`.
+    pub fn advance(&mut self, wanted: usize, part: f32) {
+        if let Some((from, progress)) = self.leaving {
+            self.leaving = Some((from, progress + part)).filter(|(_, progress)| *progress < 1.0);
+        } else if wanted != self.level {
+            self.leaving = Some((std::mem::replace(&mut self.level, wanted), 0.0));
+        }
+    }
+    /// Le niveau qui fait ses ombres : le plus simple à moins de `error` mètres de l'objet complet. Il ne
+    /// change pas quand on s'approche : les ombres se dessinent une fois pour toutes.
+    pub fn shading(shapes: &[Shape], error: f32) -> usize {
+        shapes.iter().rposition(|shape| shape.error <= error).unwrap_or(0)
+    }
+}
+
+/// Le niveau de chaque objet : celui qui se voit d'ici (`pixels` : ce que mesure un mètre à l'écran, là où
+/// est cet objet), puis, si la scène entière dépasse ce que l'appareil peut dessiner, on simplifie d'abord
+/// là où cela se voit le moins.
+pub fn levels(pieces: &[Piece], pixels: impl Fn(&Piece) -> f32, triangles: usize) -> Vec<usize> {
+    let sizes: Vec<f32> = pieces.iter().map(&pixels).collect();
+    let mut levels: Vec<usize> = pieces.iter().zip(&sizes).map(|(piece, pixels)| detail::level(&piece.shapes, *pixels, usize::MAX, Some(piece.level))).collect();
+    let drawn = |levels: &[usize]| pieces.iter().zip(levels).filter_map(|(piece, level)| piece.shapes.get(*level)).map(|shape| shape.triangles).sum::<usize>();
+    while drawn(&levels) > triangles {
+        // Rester où l'on est coûte un peu moins que changer : deux objets semblables n'échangent pas
+        // leurs niveaux à chaque pas.
+        let seen = |i: usize| pieces[i].shapes.get(levels[i] + 1).map(|next| next.error * sizes[i] * if levels[i] < pieces[i].level { 0.75 } else { 1.0 });
+        let Some((least, _)) = (0..pieces.len()).filter_map(|i| Some((i, seen(i)?))).min_by(|a, b| a.1.total_cmp(&b.1)) else { break };
+        levels[least] += 1;
+    }
+    levels
 }
 
 /// Une pièce rectangulaire, en mètres : sa largeur (X), sa profondeur (Z), sa hauteur.
@@ -189,6 +241,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_scene_too_heavy_is_simplified_first_where_nobody_sees_it() {
+        let shapes = vec![Shape { triangles: 10_000, error: 0.0 }, Shape { triangles: 5_000, error: 0.002 }, Shape { triangles: 1_000, error: 0.01 }];
+        let piece = |x: f32| {
+            let mut piece = Piece::new(Place { at: [x, 0.0, 0.0], turn: 0.0 }, &crate::solid::cube(1.0, Material::paint([0.5; 3])), shapes.clone());
+            piece.level = 0;
+            piece
+        };
+        let mut pieces = vec![piece(1.0), piece(2.0), piece(8.0)];
+        let pixels = |piece: &Piece| 2000.0 / piece.center[0];
+        assert_eq!(levels(&pieces, pixels, usize::MAX), [0, 0, 1], "au loin, le plus simple suffit");
+        assert_eq!(levels(&pieces, pixels, 20_000), [0, 1, 1]);
+        assert_eq!(levels(&pieces, pixels, 10), [2, 2, 2], "au bout, tout est au plus simple");
+        assert!(levels(&[], pixels, 0).is_empty());
+        // Deux objets presque à la même distance : celui qui est déjà simplifié le reste.
+        pieces.truncate(2);
+        (pieces[0].center[0], pieces[1].center[0], pieces[0].level) = (1.0, 1.05, 1);
+        assert_eq!(levels(&pieces, pixels, 15_000), [1, 0]);
+        // Un passage va au bout avant qu'un autre commence.
+        pieces[1].advance(2, 0.5);
+        assert_eq!((pieces[1].level, pieces[1].leaving), (2, Some((0, 0.0))));
+        pieces[1].advance(0, 0.6);
+        pieces[1].advance(0, 0.6);
+        assert_eq!((pieces[1].level, pieces[1].leaving), (2, None));
+        assert_eq!([0.0, 0.002, 1.0].map(|error| Piece::shading(&shapes, error)), [0, 1, 2]);
+    }
+
     /// On tourne autour de la pièce, on entre, on s'approche d'un meuble, on ressort : l'œil ne se perd pas
     /// et n'entre jamais dans le meuble.
     #[test]
@@ -196,8 +275,9 @@ mod tests {
         let place = Place { at: [0.8, 0.25, -0.6], turn: 0.4 };
         let block = place.moved(&crate::solid::cube(0.5, Material::paint([0.5; 3])));
         let shell = room(None).mesh(100.0);
-        let ((center, radius), all) = (shell.sphere(), shell.with(block.clone(), [0.0; 3]));
-        let surface = Surface::of(&all, &[all.triangles()]);
+        let (center, radius) = shell.sphere();
+        let mut surface = Surface::of(&shell, &[shell.triangles()]).hollow();
+        surface.join(Surface::of(&block, &[block.triangles()]));
         let furniture = Surface::of(&block, &[block.triangles()]);
         for start in 0..12 {
             let mut camera = Camera::around(center, radius);
@@ -218,5 +298,16 @@ mod tests {
             }
             assert!(near(camera.target, center), "on retrouve la pièce entière");
         }
+        // De dessous, le sol ne se voit pas, et ne repousse pas l'œil.
+        let mut camera = Camera::around(center, radius);
+        camera.turn(0.0, -1.6, &surface);
+        assert!(camera.eye()[1] < -1.0, "{:?}", camera.eye());
+        // De dehors, on entre par le mur qu'on ne voit pas, jusqu'au meuble.
+        let mut camera = Camera::around(center, radius);
+        for _ in 0..40 {
+            camera.approach(1.2, [0.1, -0.1], 1.6, &surface);
+        }
+        let eye = camera.eye();
+        assert!(eye[0].abs() < 2.0 && eye[1] > 0.0 && eye[1] < 2.5 && eye[2].abs() < 1.5, "{eye:?}");
     }
 }
