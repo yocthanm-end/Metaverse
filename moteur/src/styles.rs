@@ -811,7 +811,7 @@ mod tests {
         for word in ["embeds:", "Embed(", "image: \"140-carte.svg\""] {
             assert!(source.contains(word), "« {word} » manque dans l'exemple");
         }
-        // Un objet en trois dimensions (ADR-122).
+        // Un objet en trois dimensions (ADR-123).
         for word in ["Model(", "source: \"145-chaise.holo3d\""] {
             assert!(source.contains(word), "« {word} » manque dans l'exemple");
         }

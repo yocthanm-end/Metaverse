@@ -2635,7 +2635,7 @@ La leçon est `142-prevenir-quand-la-page-est-fermee.holo`.
 
 ## 6 unsexagies. Un objet en 3D : `Model`
 
-Un objet qu'on tourne et dont on s'approche, dans la page, en une ligne (`ADR-122`).
+Un objet qu'on tourne et dont on s'approche, dans la page, en une ligne (`ADR-123`).
 
 ```holo
 Page(
@@ -3140,7 +3140,7 @@ Toutes les limites, telles que le moteur les applique (chacune refusée avec un 
 | Un mot de passe (`ADR-114`) | un par formulaire ; un nouveau de 12 à 128 caractères, celui du compte 128 au plus, comptés lettre à lettre, jamais coupés ; cinq essais ratés, puis une attente qui double (une heure au plus) ; trente envois par minute et par adresse, comme les comptes |
 | Un dessin du visiteur (`ADR-115`) | 200 traits, 500 points par trait, 12 000 octets ; 4 zones par page ; une feuille de 100 à 2000 unités de côté ; 12 couleurs et 5 épaisseurs proposées au plus |
 | Prévenir page fermée (`ADR-119`) | un envoi par minute et par notification ; 16 abonnements par visiteur, 1 000 par notification, 10 000 en tout ; un titre de 100 caractères, un texte de 200 |
-| Les objets 3D (`ADR-122`) | quatre tournent à la fois, les autres montrent leur photo ; une description de 200 caractères |
+| Les objets 3D (`ADR-123`) | quatre tournent à la fois, les autres montrent leur photo ; une description de 200 caractères |
 | La vue points | 200 000 points à l'écran |
 
 ## 9. Les unités
@@ -3295,7 +3295,7 @@ Tout ce que le moteur sait faire doit avoir son mot dans le langage. Voici où l
 | Un mot de passe que la page ne lit jamais : confirmer avec celui de son compte, ou en choisir un | `Input(type: password, label:)`, `new: true`, dans un `Form` | fait, avec `holo serve` (`ADR-114`) |
 | Laisser le visiteur dessiner : un croquis, une signature | `Sketch(value:, label:)`, `colors:`, `thickness:`, `export: [svg, png]` | fait (`ADR-115`) |
 | Prévenir quand la page est fermée | `Notification(push: true)`, `News.request`, `News.stop`, `News.send` | fait, avec `holo serve` (`ADR-119`) |
-| Montrer un objet en 3D, qu'on tourne au doigt | `Model(source:, label:)` | fait (`ADR-122`) |
+| Montrer un objet en 3D, qu'on tourne au doigt | `Model(source:, label:)` | fait (`ADR-123`) |
 | Chercher, filtrer, trier ; une page d'une liste | `computed: [ Filter(…, offset:, limit:, total:) ]` | fait (`ADR-062`, `ADR-084`) |
 | Un fichier de ses valeurs, exporté puis importé | `Transfer(file:, values:)`, `export`, `import` | fait (`ADR-093`) |
 | L'appareil : la position, le presse-papiers, la caméra, le microphone | `Device(kind:)`, `request`, `write`, `stop` | fait (`ADR-094`) |
@@ -3334,7 +3334,7 @@ L'exemple le plus complet : [`exemples/boutique-comparee/boutique.holo`](../../e
 - Pour le champ mot de passe (`ADR-114`) : la liste des mots de passe courants ou volés ; le bouton « Montrer » sur les pages de compte ; vérifier plus tard un mot de passe choisi (`new: true`) ; un mot de passe qui se vérifie sans `holo serve`.
 - Pour la zone de dessin (`ADR-115`) : des calques, une gomme, un remplissage, une image de fond, la pression du stylet ; dessiner à plusieurs sur la même feuille, trait par trait.
 - Pour les notifications page fermée (`ADR-119`) : un texte par abonné, une valeur `{…}` dans le texte ; l'essai avec un vrai service et sur un vrai téléphone.
-- Pour les objets 3D (`ADR-122`) : un objet qui tourne tout seul ; plusieurs objets dans une même scène ; l'essai sur un vrai téléphone.
+- Pour les objets 3D (`ADR-123`) : un objet qui tourne tout seul ; plusieurs objets dans une même scène ; l'essai sur un vrai téléphone.
 - Pour les capacités du navigateur (`ADR-093` à `ADR-096`) : la caméra ne prend pas de photo, le microphone ne donne pas de son ; pas de rappel après la fermeture de la page (il faudrait un serveur de « push ») ; pas d'import en CSV ni par glisser-déposer ; pas de copie hors-ligne d'une page qui a un compte, un formulaire ou des valeurs partagées, ni d'envoi mis en attente.
 - Pour les listes de définitions (`ADR-097`) : pas de liste de termes qui change pendant la visite (`Repeat(over:)`), ni de définition faite de plusieurs paragraphes.
 - Pour les nombres négatifs (`ADR-102`) : une glissière, une valeur partagée, l'adresse et un fichier exporté ne prennent pas encore de nombre négatif.

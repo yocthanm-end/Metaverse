@@ -12,7 +12,7 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 (En WebGL 2, au palier léger : c'est l'aspect le plus simple de l'objet.)
 
-- Contexte : « Oui, construis `Model` comme ça » (Yocthan), après « Quelles sont tes propositions en vrai ? ». Même branche. `ADR-122`, leçon 145.
+- Contexte : « Oui, construis `Model` comme ça » (Yocthan), après « Quelles sont tes propositions en vrai ? ». Même branche. `ADR-123`, leçon 145.
 - Fait :
   - **Le mot** : `Model(source: "chaise.holo3d", label: "…")`, refusé sans description ; un `.glb` renvoie à `holo prepare`.
   - **`holo prepare` écrit aussi la photo et le fichier léger** : une seule commande, et rien de plus dans la page. La photo est calculée sans carte graphique (`src/photo.rs`), avec les formules de `solid.wgsl`.

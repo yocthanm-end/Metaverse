@@ -1340,7 +1340,7 @@ fn render(value: &Value, output: &mut String, worlds: &mut String, base: &str, p
             let french = LANGUAGE.with(|l| l.borrow().is_empty() || l.borrow().starts_with("fr"));
             output.push_str(&crate::sketch::html(block, &classes, &name, french)?);
         }
-        // Un objet en trois dimensions (ADR-122) : sa photo d'abord ; `web/model.js` pose l'objet.
+        // Un objet en trois dimensions (ADR-123) : sa photo d'abord ; `web/model.js` pose l'objet.
         "Model" => {
             let french = LANGUAGE.with(|l| l.borrow().is_empty() || l.borrow().starts_with("fr"));
             output.push_str(&crate::model::html(block, &classes, &name, base, french)?);

@@ -1,4 +1,4 @@
-//! Un objet en trois dimensions dans la page (ADR-122) : `Model(source: "chaise.holo3d", label: "…")`.
+//! Un objet en trois dimensions dans la page (ADR-123) : `Model(source: "chaise.holo3d", label: "…")`.
 //!
 //! La page arrive avec la photo de l'objet : c'est ce que garde un navigateur sans JavaScript ou sans
 //! carte graphique. Quand l'objet approche de l'écran, `web/model.js` le télécharge et le pose à la

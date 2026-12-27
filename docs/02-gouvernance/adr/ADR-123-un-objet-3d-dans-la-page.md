@@ -1,4 +1,4 @@
-# ADR-122 — Un objet 3D dans la page : `Model(source:, label:)`
+# ADR-123 — Un objet 3D dans la page : `Model(source:, label:)`
 
 - Statut : ACCEPTÉ (Yocthan a dit « Oui, construis `Model` comme ça » le 2026-12-26 ; l'essai sur un vrai téléphone reste à faire, avec les mesures de l'étape 10)
 - Date : 2026-12-27

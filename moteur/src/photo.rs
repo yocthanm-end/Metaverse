@@ -1,4 +1,4 @@
-//! La photo d'un modèle 3D (ADR-122) : ce que voit un navigateur sans JavaScript ou sans carte
+//! La photo d'un modèle 3D (ADR-123) : ce que voit un navigateur sans JavaScript ou sans carte
 //! graphique, et tout le monde avant que l'objet arrive. `holo prepare` la prend lui-même, avec la
 //! caméra, le soleil et le ciel du moteur : quand la 3D la remplace, rien ne saute.
 //!

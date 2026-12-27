@@ -3592,7 +3592,7 @@ const tests = [
     }
   }],
   ["un objet 3D dans une page (Model) : sa photo d'abord, puis l'objet au même endroit ; tourné et approché au doigt, à la souris et au clavier ; la page défile ; quatre objets à la fois ; sans JavaScript ou sans carte graphique, la photo (serve)", async (_, b) => {
-    // ADR-122, leçon 145, servie par holo serve.
+    // ADR-123, leçon 145, servie par holo serve.
     const lesson = "145-un-objet-en-3d.holo";
     const served = await startHoloServe([lesson, "145-chaise.holo3d", "145-chaise.light.holo3d", "145-chaise.jpg"]);
     writeFileSync(join(served.folder, "six.holo"), `Page(children: [ ${Array.from({ length: 6 }, (_, i) => `Model(source: "145-chaise.holo3d", label: "Une chaise, la numéro ${i + 1}")`).join(", ")} ])\nModel { margin: 0 0 900px 0; }\n`);

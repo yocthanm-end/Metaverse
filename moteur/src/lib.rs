@@ -61,7 +61,7 @@ pub mod filters;
 pub mod shared;
 // La zone de dessin du visiteur (ADR-115) : ses traits, des données lissées, simplifiées, bornées.
 pub mod sketch;
-/// Un objet en trois dimensions dans la page (ADR-122).
+/// Un objet en trois dimensions dans la page (ADR-123).
 pub mod model;
 /// Les objets pleins (ADR-049) : la caméra, les formes, les couleurs.
 pub mod solid;

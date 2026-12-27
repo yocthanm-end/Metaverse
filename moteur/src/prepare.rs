@@ -158,7 +158,7 @@ impl Raw {
         Ok(model)
     }
 
-    /// Sa photo (ADR-122) : l'objet tel que le moteur le montre d'abord.
+    /// Sa photo (ADR-123) : l'objet tel que le moteur le montre d'abord.
     fn photo(&self, width: u32, height: u32) -> image::RgbImage {
         let triangles: Vec<_> = self.corners.chunks_exact(3).map(|t| ([0, 1, 2].map(|i| crate::photo::Corner { place: t[i].place, side: t[i].side, on: t[i].on }), t[0].matter)).collect();
         crate::photo::photograph(&triangles, |matter, on| self.matters[usize::from(matter)].spot(on), width, height)
@@ -293,7 +293,7 @@ pub fn command(arguments: &[String]) -> Result<String, String> {
         let weigh = |kind: usize| weight(images.files[kind].iter().map(Vec::len).sum());
         said.push(format!("  images de {} points de côté : couleur {}, relief {}, surface {}", images.side, weigh(0), weigh(1), weigh(2)));
     }
-    // Ce que `Model` cherche à côté du fichier (ADR-122) : le même objet pour un appareil modeste, et sa photo.
+    // Ce que `Model` cherche à côté du fichier (ADR-123) : le même objet pour un appareil modeste, et sa photo.
     let light = output.with_extension(LIGHT);
     let bytes = save(&raw.packed(pixels.min(LIGHT_PIXELS))?.lighter(triangles.min(LIGHT_TRIANGLES)), &light)?;
     said.push(format!("{} : {}, pour un appareil modeste", light.display(), weight(bytes)));
@@ -1174,7 +1174,7 @@ mod tests {
         assert!(said.contains("niveau 0 : 960 triangles") && said.contains("Moi, CC0") && said.contains("animations"), "{said}");
         let model = Model::read(&std::fs::read(folder.0.join("boule.holo3d")).unwrap()).unwrap();
         assert_eq!(model.rights, "Moi, CC0");
-        // Ce que `Model` cherche à côté : le même objet en léger, et sa photo (ADR-122).
+        // Ce que `Model` cherche à côté : le même objet en léger, et sa photo (ADR-123).
         let light = Model::read(&std::fs::read(folder.0.join("boule.light.holo3d")).unwrap()).unwrap();
         assert!(light.frame == model.frame && light.levels[0].indices.len() <= LIGHT_TRIANGLES * 3);
         let photo = image::open(folder.0.join("boule.jpg")).unwrap();

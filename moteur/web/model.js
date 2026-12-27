@@ -1,6 +1,6 @@
 // Un objet 3D dans la page : le télécharger, l'habiller de ses images, puis suivre le garde des
 // paliers (`src/detail.rs`), qui règle la qualité selon l'appareil (PLAN-3D, étapes 5 à 9). Et le bloc
-// `Model` (ADR-122) : `watch` pose l'objet à la place de sa photo quand il approche de l'écran.
+// `Model` (ADR-123) : `watch` pose l'objet à la place de sa photo quand il approche de l'écran.
 
 // Ce que contient le fichier léger d'un objet (`holo prepare` en écrit un à côté du complet).
 const LIGHT = { images: 512, triangles: 2000 };
