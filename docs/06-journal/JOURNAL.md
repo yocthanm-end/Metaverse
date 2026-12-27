@@ -10,6 +10,8 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ![La leçon 145 au format d'un téléphone, sur le PC : la chaise entière, l'assise, puis le bois en points de 0,3 mm et de 0,02 mm, avec le panneau « Dans la matière »](images/2026-12-27-chaise-dans-la-matiere.png)
 
+![Sur le Flip 5 de Yocthan : la chaise entière, un pied approché, puis le bois en points de 0,04 mm et de 0,02 mm](images/2026-12-27-chaise-dans-la-matiere-flip5.jpg)
+
 - Contexte : une vidéo de Yocthan sur son téléphone. « Fais les bords lisses et les images plus fines » ; « pourquoi la fragmentation commence si tôt ? » ; « créer un élément pour notifier que nous sommes à l'intérieur d'un autre élément » ; les zooms traversent le bois, « comme si on pouvait le transpercer par la main » ; de près, « ça ne se transforme pas en millions de pixels que nous avons imaginé ».
 - Fait (`ADR-123`, règles 3, 5 et 8 ; même leçon) :
   - **Bords lisses** : quatre mesures par pixel.
@@ -18,11 +20,14 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
   - **L'œil ne traverse plus la matière** : il s'arrête à moins d'un millimètre du bois, et en fait le tour. Si l'on vise un vide, il va vers le bois le plus proche.
   - **De tout près, la surface devient des points**, qui se divisent en quatre à mesure qu'on avance, de 0,3 à 0,02 mm.
   - **Un panneau** dit « Dans la matière », avec la taille d'un point ; le lecteur d'écran l'annonce une fois.
-- Vérifié sur le PC : 401 tests Rust ; les six essais Chrome de la 3D, dont un nouveau. Le téléphone reste à mesurer : les bords lisses et les points coûtent à sa carte graphique.
+- Vérifié sur le PC : les tests Rust ; les six essais Chrome de la 3D, dont un nouveau.
+- **Mesuré sur le Flip 5**, avec l'accord de Yocthan (« Oui, prends la main sur mon téléphone et mesure ») : 59,7 images par seconde, de la chaise entière jusqu'à 0,8 mm du bois, bords lisses et points compris ; 61 Mo comptés ; pas de chauffe (38,2 puis 38,6 °C). Le tableau est dans `moteur/README.md`.
+- Trouvé en mesurant : **l'approche s'arrêtait parfois en chemin**, surtout quand on pinçait dans le vide. Passer à moins de quatre centimètres d'une autre partie de la chaise ramenait l'œil en arrière à chaque pas. Un test Rust rejoue maintenant 120 approches au hasard : toutes arrivent au bois (avant, 32 sur 200 s'arrêtaient).
 - Erreurs commises :
   - **Écran noir en WebGPU** : un nom de variable (`from`) est réservé dans la langue des programmes de dessin. Nos tests l'acceptaient, Chrome le refusait. Un test Rust le vérifie maintenant.
   - **J'ai accusé la carte graphique à tort.** Le premier affichage prenait vingt secondes : je l'ai mis sur le compte d'une boucle du dessin, et je l'ai réécrite pour rien. C'était mon serveur d'essai, qui compressait le moteur à fond au premier chargement (dix-sept secondes). Il met une demi-seconde maintenant. Mesurer d'abord où passe le temps.
-  - Un essai qui rate recopiait tout le programme envoyé à la page au lieu de dire l'erreur. Corrigé ; l'essai « en grand » avait raté une fois sur GitHub sans qu'on sache pourquoi.
+  - Ma première mesure sur le téléphone n'allait pas au bout : mon geste simulé tournait la chaise, puis pinçait à côté. C'est ce qui a montré le défaut ci-dessus.
+  - Un essai qui rate recopiait tout le programme envoyé à la page au lieu de dire l'erreur. Corrigé : sur GitHub, l'essai « en grand » rate parce que la vue s'y est fermée ; le message dira pourquoi. L'essai des paliers, lui, manquait de temps sans carte graphique : petite fenêtre, et deux minutes au lieu d'une.
 
 ---
 

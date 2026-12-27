@@ -153,6 +153,17 @@ Samsung Galaxy Z Flip 5 (SM-F731N), Android 17, Chrome 159, le 2026-12-27, commi
 - **La qualité monte toute seule** : un cran après 19,8 puis 20,5 secondes de mouvement (deux essais), comme prévu (`CALM`). Les arrêts ne comptent pas : une chaise qu'on touche par à-coups met plus longtemps.
 - Le processus de l'onglet : environ 110 Mo (budget : 220). La batterie est restée entre 38,4 et 38,9 °C pendant toute la séance, sur le câble, donc en charge.
 - **Quinze minutes de suite, débranché**, la chaise tournant sans arrêt (`outils/mesures/duree-chaise.js`) : 59,7 images par seconde chaque minute, **aucune image en retard** (la plus lente : 17,1 ms), au palier `high` du début à la fin (11 866 triangles, densité 2, 30 Mo). Batterie de 64 à 60 %, soit environ 16 % par heure, écran allumé compris. Chaleur de la batterie : entre 38,5 et 39,3 °C, sans monter.
+- **De tout près**, le même jour, commit `9d75439` : bords lisses (quatre mesures par pixel), images fines et bois en points. Leçon 145 ouverte en grand, WebGPU, palier `normal`, densité 1,5, sept secondes de mouvement à chaque fois :
+
+  | | Images par seconde | La plus lente | Triangles, images | Mémoire comptée |
+  |---|---|---|---|---|
+  | La chaise entière | 59,7 | 25,2 ms | 5 933 ; 1 024 | 40 Mo |
+  | À 5 cm du bois | 59,7 | 20,8 ms | 5 933 ; 2 048 | 61 Mo |
+  | À 1,8 mm, des points de 0,04 mm | 59,7 | 25,3 ms | 11 866 ; 2 048 | 61 Mo |
+  | À 0,8 mm, des points de 0,02 mm | 59,7 | 19,1 ms | 11 866 ; 2 048 | 61 Mo |
+  | Pincer dans le vide, trois fois, de loin jusqu'au bois | 59,5 à 59,7 | 30,1 ms | | |
+
+  Batterie de 38,2 à 38,6 °C, sur le câble. Pas refaits avec ces ajouts : WebGL 2, le palier `high` fixé, et les quinze minutes débranché.
 - Pas mesuré : le Flip 3 ; un téléphone modeste ; un iPhone. Ce téléphone n'a jamais ralenti : **la descente de qualité reste à voir sur un vrai appareil**.
 
 Ce que ces mesures ne disent pas : la consommation de batterie, l'échauffement dans la durée, le comportement sans WebGPU (WebGL 2), et celui d'un téléphone plus modeste. Une seule série a été faite.

@@ -29,7 +29,7 @@ Model(source: "chair.holo3d", label: "A dark wooden rocking chair")
 5. **Un toucher l'ouvre en grand** (demandé par Yocthan le 2026-12-27) :
    - un toucher, un clic, Entrée ou le bouton du coin : l'objet grandit depuis sa place et remplit l'écran ; tous les gestes sont alors pour lui ;
    - il tourne dans tous les sens, par-dessus et par-dessous, sans jamais se bloquer ;
-   - deux doigts, ou la molette, approchent **ce qu'ils montrent**, qui reste sous eux, jusqu'à deux millièmes du rayon de l'objet : un peu plus d'un millimètre pour la chaise ;
+   - deux doigts, ou la molette, approchent **ce qu'ils montrent**, qui reste sous eux, jusqu'à deux millièmes du rayon de l'objet : un peu plus d'un millimètre pour la chaise ; dans le vide, ils approchent la matière visible la plus proche d'eux ;
    - ✕, Échap ou le retour du téléphone le remettent dans la page, vu en entier.
 6. **Dans la page, les gestes la laissent défiler** :
    - un doigt de côté tourne l'objet ; de haut en bas, il fait défiler la page ; deux doigts approchent l'objet, pas la page ;
@@ -71,6 +71,7 @@ Model(source: "chair.holo3d", label: "A dark wooden rocking chair")
 | Les refus, chacun avec sa raison (un `.glb` renvoie à `holo prepare`) | `model::tests::a_model_refuses_with_its_reason` |
 | La photo suit les règles du moteur : la profondeur, les faces, le relief | `photo::tests` |
 | L'œil reste hors de la chaise : 24 départs, 80 pas chacun, à plus d'un demi-millimètre ; l'écart et la sortie de la matière | `solid::tests::the_eye_goes_round_the_matter_and_never_through_it`, `the_matter_is_measured_from_outside_and_from_inside` |
+| L'approche arrive toujours à la matière : 120 départs au hasard, dans le vide compris | `solid::tests::approaching_never_stops_half_way` |
 | Un point devient quatre ; le lointain commence sous 26 pixels | `detail::tests` |
 | Les points, le panneau, le tour de tout près, les images fines seulement de près | dans Chrome : « dans la matière (Model) » |
 | Le tour complet sans arrêt ni saut ; ce qui est sous les doigts y reste jusqu'à la surface ; le retour à l'objet entier | `solid::tests` |
