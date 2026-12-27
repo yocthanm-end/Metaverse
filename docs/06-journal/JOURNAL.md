@@ -6,6 +6,24 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-27 — Les huit PR dans `main`, et la suite décidée
+
+- Contexte : Yocthan, après la leçon 146. « Le travail d'aujourd'hui est bien fait. Donc, tu fusionnes. » « Fusionne les 8. » Pour la suite : « tu fais d'abord ce que j'ai validé, et après, le point 3, 4 et 5, qu'on le fasse petit à petit ».
+- Fait :
+  - **Les huit PR sont fusionnées**, dans l'ordre, tests verts à chaque fois. La 2 d'abord dans la 1, qui restait rouge sans sa correction ; puis la 1 et les suivantes dans `main`. `main` a exactement le contenu de la PR 8.
+  - **Le grand tableau du web** à jour, dans le dépôt et en ligne : 518 mots, tous décidés ; 123 éléments du web sur 135 à « oui ». Passés à « oui » : le mot de passe et les notifications. La 3D reste « en partie » : pas encore de scène à plusieurs objets, ni d'ombres.
+  - **Quatre pages ouvertes sur le Flip 5**, essayées et validées par Yocthan (« J'ai déjà tout essayé. […] tous les essais, j'ai testé ») : la zone de dessin, le mot de passe, garder, prévenir page fermée.
+- Décidé par Yocthan :
+  - le panier suit le visiteur dans son compte ;
+  - le paiement est « comme un vrai paiement », avec une phase d'essai et une phase en ligne ;
+  - la première scène en 3D est une pièce meublée ;
+  - plus d'essais sur d'autres téléphones que le sien, « c'est un peu compliqué ».
+- Erreurs commises :
+  - J'allais fusionner par GitHub, qui aurait signé avec l'e-mail personnel du compte, dans un dépôt public. Le refus de l'adresse anonyme par GitHub l'a montré avant la première fusion. `outils/fusionner.sh` écrit maintenant la fusion lui-même, avec les mêmes contrôles, plus un : la branche fusionnée est bien celle dont les tests sont verts.
+  - Les pages ouvertes une première fois sur le téléphone ne chargeaient peut-être rien : la liaison par câble avait sauté sans prévenir. Vérifier `adb reverse --list` juste avant d'ouvrir.
+
+---
+
 ## 2026-12-27 — Traverser la matière, de partout ou par certains côtés (leçon 146)
 
 ![La leçon 146 au format d'un téléphone, sur le PC : la chaise, l'assise de près, trois étapes dans le bois au milieu de ses points, puis la sortie sous la chaise](images/2026-12-27-traverser-la-matiere.jpg)

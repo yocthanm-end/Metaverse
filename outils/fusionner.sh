@@ -16,8 +16,11 @@ gh pr view "$numero" --json number,headRefName,author,title -q '"PR " + (.number
 # cours (lu « en cours » à la première, « terminé » à la troisième).
 nombre=0
 etats=""
+commit=""
 for essai in $(seq 1 80); do
-  lecture=$(gh pr view "$numero" --json statusCheckRollup -q '[.statusCheckRollup[] | if (.status // "COMPLETED") != "COMPLETED" then "EN_COURS" else (.conclusion // .state // "") end | if . == "" then "EN_COURS" else . end] | join(" ")')
+  lecture=$(gh pr view "$numero" --json headRefOid,statusCheckRollup -q '.headRefOid + " " + ([.statusCheckRollup[] | if (.status // "COMPLETED") != "COMPLETED" then "EN_COURS" else (.conclusion // .state // "") end | if . == "" then "EN_COURS" else . end] | join(" "))')
+  commit=${lecture%% *}
+  lecture=${lecture#* }
   nombre=$(echo $lecture | wc -w)
   etats="$lecture"
   case " $lecture " in *" EN_COURS "*|*" PENDING "*|*" EXPECTED "*) ;; *) [ "$nombre" -gt 0 ] && break ;; esac
@@ -35,4 +38,23 @@ for etat in $etats; do
   fi
 done
 echo "Tests : $nombre terminés, tous verts ($etats)."
-gh pr merge "$numero" --merge
+
+# La fusion est écrite ici, par Git, et non par `gh pr merge` : GitHub signerait avec l'e-mail
+# personnel du compte, et le dépôt est public (2026-12-27). GitHub marque lui-même la pull request
+# « fusionnée » quand son dernier commit entre dans la branche visée. Le dossier de travail ne bouge pas.
+arrivee=$(gh pr view "$numero" --json baseRefName -q .baseRefName) || exit 1
+branche=$(gh pr view "$numero" --json headRefName -q .headRefName) || exit 1
+teste=$(gh pr view "$numero" --json headRefOid -q .headRefOid) || exit 1
+titre=$(gh pr view "$numero" --json title -q .title) || exit 1
+qui=$(gh api user -q .login) || exit 1
+adresse=$(gh api user -q '"\(.id)+\(.login)@users.noreply.github.com"') || exit 1
+git fetch -q origin "$arrivee" "$branche" || exit 1
+if [ "$teste" != "$commit" ] || [ "$(git rev-parse "origin/$branche")" != "$teste" ]; then
+  echo "REFUS : la branche a changé pendant l'attente. Relancer le script. Rien n'est fusionné."
+  exit 1
+fi
+contenu=$(git merge-tree --write-tree "origin/$arrivee" "$teste") || { echo "REFUS : conflit avec $arrivee. Rien n'est fusionné."; exit 1; }
+fusion=$(GIT_AUTHOR_NAME="$qui" GIT_AUTHOR_EMAIL="$adresse" GIT_COMMITTER_NAME="$qui" GIT_COMMITTER_EMAIL="$adresse" \
+  git commit-tree "$contenu" -p "origin/$arrivee" -p "$teste" -m "Fusion de la PR $numero ($branche)" -m "$titre") || exit 1
+git push -q origin "$fusion:refs/heads/$arrivee" || { echo "REFUS : $arrivee a changé entre-temps. Rien n'est fusionné."; exit 1; }
+echo "Fusionnée dans $arrivee : $(git log -1 --format='%h, signée %ae' "$fusion")"
