@@ -74,6 +74,11 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 # Seulement pour le PC ; dans le navigateur, le décodeur officiel (web/basis/), chargé pour la 3D.
 basis-universal = "=0.3.1"
 
+# Relire les dessins (`.wgsl`) pendant les essais, comme le fera wgpu dans le navigateur : la même
+# bibliothèque, à la même version. Seulement pour les essais.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+naga = { version = "=24.0.0", features = ["wgsl-in", "glsl-out"] }
+
 # Sans optimisation, compresser une image prend des minutes, même pour un essai.
 [profile.dev.package.basis-universal-sys]
 opt-level = 2

@@ -712,6 +712,7 @@ dependencies = [
  "image",
  "js-sys",
  "meshopt",
+ "naga",
  "p256",
  "qrcode",
  "ring",

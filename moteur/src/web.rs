@@ -13,6 +13,7 @@ use crate::detail::{self, Guard, Shape};
 use crate::mosaic::Mosaic;
 use crate::navigation::Navigation;
 use crate::renderer::{Inside, Look, Renderer};
+use crate::scene::{self, Piece, Room};
 use crate::solid::{Paint, Sides, Surface, Vec3};
 
 /// Au-delà, les pixels coûtent cher sur un téléphone pour un gain invisible.
@@ -47,6 +48,10 @@ struct View {
     place: Place,
     /// La matière traversée : sa couleur, et sa place sur les images, à l'endroit où l'on est entré.
     skin: Option<(Vec3, Paint)>,
+    /// Les objets posés dans la pièce, quand c'en est une, et les images que chacun attend.
+    pieces: Vec<Piece>,
+    pictures: Vec<Option<Pictures>>,
+    room: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -90,7 +95,15 @@ impl View {
         if self.going_home {
             self.going_home = !self.camera.go_home(1.0 - (-dt / HOMEWARD).exp(), &self.surface);
         }
-        if let Some((from, progress)) = self.leaving {
+        if self.room {
+            let eye = self.camera.eye();
+            let away = |piece: &Piece| { let from = crate::solid::sub(piece.center, eye); crate::solid::dot(from, from).sqrt() - piece.radius };
+            let pixels = |piece: &Piece| crate::solid::Camera::metre_at(away(piece).max(self.camera.gap), aspect) * height / 2.0;
+            let wanted = scene::levels(&self.pieces, pixels, self.guard.settings().triangles * detail::SCENE);
+            for (piece, wanted) in self.pieces.iter_mut().zip(wanted) {
+                piece.advance(wanted, dt / PASSAGE);
+            }
+        } else if let Some((from, progress)) = self.leaving {
             self.leaving = Some((from, progress + dt / PASSAGE)).filter(|(_, progress)| *progress < 1.0);
         } else {
             let wanted = self.wanted(aspect, height, Some(self.level));
@@ -238,6 +251,84 @@ pub fn place_model(bytes: &[u8]) -> Result<JsValue, JsValue> {
     Ok(wanted)
 }
 
+/// Une pièce vide (PLAN-3D, « Après la chaise ») : ses murs, son sol, et la lumière qui y entre. En mètres.
+/// `floor` : un `.holo3d` dont les images couvrent le sol, répétées. Rend ce qu'il faut au décodeur pour
+/// elles. Ouvert par l'adresse `?solid=room` ; aucun mot du langage n'en dépend.
+#[wasm_bindgen]
+pub async fn start_room(canvas: HtmlCanvasElement, width: f32, depth: f32, height: f32, walls: &str, floor: &[u8], tier: Option<String>) -> Result<JsValue, JsValue> {
+    console_error_panic_hook::set_once();
+    if ![width, depth, height].iter().all(|side| (1.0..=50.0).contains(side)) {
+        return Err(JsValue::from_str("une pièce mesure de 1 à 50 mètres de côté"));
+    }
+    let paint = |hex: &str| {
+        let value = u32::from_str_radix(hex.trim_start_matches('#'), 16).ok().filter(|_| hex.len() == 7)?;
+        Some(crate::solid::linear([16, 8, 0].map(|shift| (value >> shift) as u8)))
+    };
+    let walls = crate::solid::Material::paint(paint(walls).ok_or_else(|| JsValue::from_str("la couleur des murs s'écrit #RRGGBB"))?);
+    let model = crate::holo3d::Model::read(floor).map_err(|e| JsValue::from_str(&e))?;
+    let tile = model.mesh(0).map(|mesh| mesh.vertices.iter().fold([f32::MAX, f32::MIN], |[low, high], v| [low.min(v.position[0]), high.max(v.position[0])])).map(|[low, high]| high - low).filter(|side| *side > 0.01 && model.images.is_some());
+    let room = Room { size: [width, depth, height], walls, floor: model.materials.first().copied().unwrap_or(walls), tile };
+    // L'ombre d'un pied de table doit se voir : un coin tous les six centimètres, moins dans une grande pièce.
+    let mesh = room.mesh((width * depth).sqrt() / 60.0);
+    let shapes = vec![Shape { triangles: mesh.triangles(), error: 0.0 }];
+    let free = tier.is_none();
+    launch(canvas, Navigation::new(hidden_point("Solid")), None, Some(Solid { shapes, mesh, tier, level: None, free, through: Sides::default() })).await?;
+    with_view(|view, renderer, _| {
+        view.room = true;
+        view.surface = std::mem::take(&mut view.surface).hollow();
+        renderer.open_stage((view.camera.center, view.camera.radius), view.guard.settings().shadows);
+        let (center, radius) = room.ball();
+        view.camera = crate::solid::Camera::around(center, radius);
+        expect_images(view, renderer, model.images, None, None)
+    })
+}
+
+/// Pose un objet dans la pièce, à une ou plusieurs places. Quatre nombres pour chacune : son pied en x, y et
+/// z, en mètres depuis le milieu du sol, puis de combien de degrés il tourne vers la gauche. Rend son numéro,
+/// et ce qu'il faut au décodeur pour ses images.
+#[wasm_bindgen]
+pub fn add_piece(bytes: &[u8], places: &[f32]) -> Result<JsValue, JsValue> {
+    let model = crate::holo3d::Model::read(bytes).map_err(|e| JsValue::from_str(&e))?;
+    let (mesh, shapes) = model.shapes();
+    let good = !places.is_empty() && places.len() % 4 == 0 && places.iter().all(|n| n.abs() <= 1000.0);
+    let places: Vec<scene::Place> = places.chunks_exact(4).map(|p| scene::Place { at: [p[0], p[1], p[2]], turn: p[3].to_radians() }).collect();
+    let added = with_view(|view, renderer, _| {
+        if !view.room || !good {
+            return Err(JsValue::from_str("pas de pièce, ou de place, où poser cet objet"));
+        }
+        let number = renderer.add_piece(&mesh, &shapes, &places).ok_or_else(|| JsValue::from_str("pas de pièce où poser cet objet"))?;
+        for place in places {
+            view.surface.join(Surface::of(&place.moved(&mesh), &[shapes.first().map_or(0, |shape| shape.triangles)]));
+            view.pieces.push(Piece::new(place, &mesh, shapes.clone()));
+        }
+        view.camera.clear(&view.surface);
+        let (pictures, images) = model.images.map(|images| decoding(renderer, &images, view.skip(images.side), None)).transpose()?.unzip();
+        view.pictures.push(pictures);
+        let added = js_sys::Object::new();
+        js_sys::Reflect::set(&added, &JsValue::from_str("piece"), &JsValue::from(number as u32))?;
+        js_sys::Reflect::set(&added, &JsValue::from_str("images"), &images.unwrap_or(JsValue::NULL))?;
+        Ok(added.into())
+    })?;
+    redraw()?;
+    Ok(added)
+}
+
+/// Les images d'un objet de la pièce, décodées pour cette carte graphique.
+#[wasm_bindgen]
+pub fn dress_piece(piece: usize, color: &[u8], relief: &[u8], surface: &[u8]) -> Result<(), JsValue> {
+    with_view(|view, renderer, _| {
+        let Pictures { format, side, counts, skip } = view.pictures.get(piece).copied().flatten().ok_or_else(|| JsValue::from_str("aucune image n'est attendue"))?;
+        renderer.place_images(Some(piece), format, side >> skip, [(counts[0], color), (counts[1], relief), (counts[2], surface)]).map_err(|e| JsValue::from_str(&e))
+    })?;
+    redraw()
+}
+
+/// Une vue immobile se redessine : ce qu'elle montre vient de changer.
+fn redraw() -> Result<(), JsValue> {
+    with_state(|state| { state.last_view = None; Ok(()) })?;
+    wake()
+}
+
 fn surface_of(mesh: &crate::solid::Mesh, shapes: &[Shape]) -> Surface {
     Surface::of(mesh, &shapes.iter().map(|shape| shape.triangles).collect::<Vec<_>>())
 }
@@ -250,9 +341,14 @@ fn expect_images(view: &mut View, renderer: &Renderer, images: Option<crate::hol
         view.images = None;
         return Ok(JsValue::NULL);
     };
+    let (pictures, wanted) = decoding(renderer, &images, view.skip(images.side), format)?;
+    view.images = Some(pictures);
+    Ok(wanted)
+}
+
+/// Ce qu'on attend du décodeur, et ce qu'il faut lui donner.
+fn decoding(renderer: &Renderer, images: &crate::holo3d::Images, skip: u32, format: Option<String>) -> Result<(Pictures, JsValue), JsValue> {
     let format = renderer.image_format(format.as_deref());
-    let skip = view.skip(images.side);
-    view.images = Some(Pictures { format, side: images.side, counts: [0, 1, 2].map(|kind| images.files[kind].len() as u32), skip });
     let wanted = js_sys::Object::new();
     let set = |key: &str, value: JsValue| js_sys::Reflect::set(&wanted, &JsValue::from_str(key), &value);
     set("format", JsValue::from_str(format))?;
@@ -260,7 +356,7 @@ fn expect_images(view: &mut View, renderer: &Renderer, images: Option<crate::hol
     set("skip", JsValue::from(skip))?;
     let kinds = images.files.iter().map(|files| files.iter().map(|file| js_sys::Uint8Array::from(&file[..])).collect::<js_sys::Array>()).collect::<js_sys::Array>();
     set("kinds", kinds.into())?;
-    Ok(wanted.into())
+    Ok((Pictures { format, side: images.side, counts: [0, 1, 2].map(|kind| images.files[kind].len() as u32), skip }, wanted.into()))
 }
 
 /// Les images que l'objet attend de nouveau, après un changement de palier : combien des plus grandes
@@ -286,7 +382,7 @@ pub fn place_images(color: &[u8], relief: &[u8], surface: &[u8]) -> Result<f64, 
         let height = state.canvas.height() as f32;
         let view = state.solid.as_mut().ok_or_else(|| JsValue::from_str("pas d'objet à couvrir"))?;
         let Pictures { format, side, counts, skip } = view.images.ok_or_else(|| JsValue::from_str("aucune image n'est attendue"))?;
-        state.renderer.place_images(format, side >> skip, [(counts[0], color), (counts[1], relief), (counts[2], surface)]).map_err(|e| JsValue::from_str(&e))?;
+        state.renderer.place_images(None, format, side >> skip, [(counts[0], color), (counts[1], relief), (counts[2], surface)]).map_err(|e| JsValue::from_str(&e))?;
         view.exchange(state.renderer.aspect(), height);
         // L'objet immobile se redessine, avec ses images.
         state.last_view = None;
@@ -467,7 +563,7 @@ async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosai
         let guard = Guard::new(&tier).ok_or_else(|| JsValue::from_str("palier inconnu : high, normal ou light"))?;
         renderer.place_solid(&mesh, &shapes, through.any());
         let (center, radius) = mesh.sphere();
-        let mut view = View { camera: crate::solid::Camera { through, ..crate::solid::Camera::around(center, radius) }, surface: surface_of(&mesh, &shapes), turned_over: false, going_home: false, shapes, level: 0, leaving: None, fixed: level, guard, free, next: None, images: None, fine: None, close: false, place: Place::Away, skin: None };
+        let mut view = View { camera: crate::solid::Camera { through, ..crate::solid::Camera::around(center, radius) }, surface: surface_of(&mesh, &shapes), turned_over: false, going_home: false, shapes, level: 0, leaving: None, fixed: level, guard, free, next: None, images: None, fine: None, close: false, place: Place::Away, skin: None, pieces: Vec::new(), pictures: Vec::new(), room: false };
         view.harden();
         view.level = view.wanted(renderer.aspect(), canvas.height() as f32, None);
         Ok::<View, JsValue>(view)
@@ -867,9 +963,12 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
         view.advance(dt, aspect, height);
         news = view.look_closer(aspect, view_h as f32 / 2.0, height / view_h as f32);
     }
+    // La lumière d'une scène se calcule en quelques images.
+    let unlit = e.renderer.unlit();
     let view = match (&e.solid, &e.mosaic) {
-        (Some(View { camera: c, level, leaving, .. }), _) => {
-            let passage = leaving.map_or(1.0, |(_, progress)| f64::from(progress));
+        (Some(View { camera: c, level, leaving, pieces, .. }), _) => {
+            // Un passage en cours, celui de l'objet ou d'un objet de la pièce, demande une image de plus.
+            let passage = leaving.iter().chain(pieces.iter().filter_map(|piece| piece.leaving.as_ref())).map(|(_, progress)| 2.0 - f64::from(*progress)).sum::<f64>() + 1000.0 * unlit as f64;
             let [x, y, z] = c.eye().map(f64::from);
             Some([f64::from(c.yaw), f64::from(c.pitch), x, y, z, *level as f64, passage, view_w, view_h])
         }
@@ -898,7 +997,7 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     let state = &mut *e;
     let look = state.solid.as_ref().map(|view| {
         let size = view.camera.cone(aspect).1 * view_h as f32;
-        (&view.camera, Look { level: view.level, leaving: view.leaving, far: detail::far(size), half_height: view_h as f32 / 2.0, inside: view.skin.map(|skin| Inside { skin, apart: view.camera.radius * APART, beads: view.guard.settings().beads }) })
+        (&view.camera, Look { level: view.level, leaving: view.leaving, far: detail::far(if view.room { f32::MAX } else { size }), half_height: view_h as f32 / 2.0, inside: view.skin.map(|skin| Inside { skin, apart: view.camera.radius * APART, beads: view.guard.settings().beads }), scene: view.room.then(|| (view.pieces.clone(), view.guard.settings().shadows)) })
     });
     state.nb_points = state.renderer.draw(&sprites, look.as_ref().map(|(camera, look)| (*camera, look)), (t / 1000.0) as f32)?;
     // Le garde des paliers juge les images qui se suivent, pendant un mouvement.
@@ -971,7 +1070,8 @@ fn publish(e: &State, fps: f64) -> Result<(), JsValue> {
     place("seed", JsValue::from_str(&e.nav.current_seed().to_string()))?;
     place("drawn_points", JsValue::from_f64(e.nb_points as f64))?;
     let view = e.solid.as_ref();
-    place("triangles", JsValue::from_f64(view.map_or(0, |view| view.shapes[view.level].triangles) as f64))?;
+    let triangles = |view: &View| view.shapes[view.level].triangles + view.pieces.iter().map(|piece| piece.shapes[piece.level].triangles).sum::<usize>();
+    place("triangles", JsValue::from_f64(view.map_or(0, triangles) as f64))?;
     if let Some(view) = view {
         // Le niveau de détail, et le palier : ce que le moteur a réglé pour cet appareil.
         place("level", JsValue::from_f64(view.level as f64))?;

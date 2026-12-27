@@ -50,6 +50,11 @@ nav a:focus-visible{outline:2px solid #fff;outline-offset:2px}</style>
           engine, address: "/mondes/chaise.holo3d", light: "/mondes/chaise.light.holo3d", fine: "/mondes/chaise.fine.holo3d",
           tier: choice("tier"), level: choice("level") && Number(choice("level")), images: choice("images"),
         });
+      } else if (params.get("solid") === "room") {
+        document.querySelector("main h1").textContent = "Une pièce meublée";
+        document.getElementById("world").setAttribute("aria-label", "Une pièce meublée : glisse pour la tourner, pince ou utilise la molette pour t'approcher d'un meuble");
+        await (await import("/room.js")).showRoom(document.getElementById("world"), { engine, tier: params.get("tier") ?? undefined });
+        window.__holoReady = true;
       } else await start_solid(document.getElementById("world"), params.get("solid"), params.get("tier") ?? undefined);
     } else await start_engine(document.getElementById("world"), await (await fetch(file, { headers: { accept: "text/plain" } })).text(), Number(params.get("zoom") ?? 0));
   } catch (e) {

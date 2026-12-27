@@ -9,8 +9,8 @@ use std::f32::consts::TAU;
 use crate::detail::{self, Shape};
 use crate::solid::{cross, dot, multiply, normalize, Mat4, Material, Mesh, Paint, Vec3, Vertex, NO_IMAGE};
 
-/// La lumière du ciel arrive de ces directions : chacune a son image des ombres, faite une fois.
-pub const SKIES: usize = 16;
+/// La lumière du ciel arrive de ces directions : chacune se calcule une fois.
+pub const SKIES: usize = 96;
 
 /// Où un objet est posé : son pied, en mètres, et de combien il tourne vers la gauche, en radians.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -102,9 +102,15 @@ pub struct Room {
 }
 
 /// Une plinthe : sa hauteur et son épaisseur, en mètres.
-const SKIRTING: [f32; 2] = [0.09, 0.015];
+const SKIRTING: [f32; 2] = [0.09, 0.006];
 
 impl Room {
+    /// La boule que l'œil regarde. Les coins du plafond n'ont rien à montrer : ils sortent de l'écran, et la
+    /// pièce le remplit mieux.
+    pub fn ball(&self) -> (Vec3, f32) {
+        let [width, depth, height] = self.size;
+        ([0.0, height * 0.42, 0.0], (width * width + depth * depth + height * height).sqrt() * 0.4)
+    }
     /// Ses murs, son sol et ses plinthes, tournés vers l'intérieur. `cell` : le côté des carreaux, en
     /// mètres. La lumière du ciel se calcule à chaque coin : il en faut assez pour que l'ombre d'un pied
     /// de table se voie.
@@ -120,10 +126,9 @@ impl Room {
         for (corner, side) in [([-w, 0.0, -d], [width, 0.0, 0.0]), ([w, 0.0, d], [-width, 0.0, 0.0]), ([-w, 0.0, d], [0.0, 0.0, -depth]), ([w, 0.0, -d], [0.0, 0.0, depth])] as [(Vec3, Vec3); 4] {
             let up = [0.0, height, 0.0];
             grid(&mut mesh, corner, side, up, cell * 2.0, self.walls, plain);
+            // Sans dessus : tourné vers le haut, il se verrait encore quand le mur s'efface.
             let out = normalize(cross(side, up)).map(|c| c * SKIRTING[1]);
-            let front = [0, 1, 2].map(|i| corner[i] + out[i]);
-            grid(&mut mesh, front, side, [0.0, SKIRTING[0], 0.0], cell * 2.0, skirting, plain);
-            grid(&mut mesh, [front[0], SKIRTING[0], front[2]], side, out.map(|c| -c), cell * 2.0, skirting, plain);
+            grid(&mut mesh, [0, 1, 2].map(|i| corner[i] + out[i]), side, [0.0, SKIRTING[0], 0.0], cell * 2.0, skirting, plain);
         }
         mesh
     }
@@ -212,7 +217,6 @@ mod tests {
                 let face = cross(sub(b, a), sub(c, a));
                 assert!(dot(face, face) > 0.0, "un triangle plat");
                 assert!(dot(face, mesh.vertices[corners[0] as usize].normal) > 0.0, "la face et sa lumière ne regardent pas du même côté");
-                // Le dessus d'une plinthe regarde vers le haut, comme le sol.
                 assert!(dot(face, sub(middle, a)) > 0.0, "{a:?}");
             }
             let (low, high) = mesh.vertices.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(low, high), v| ([0, 1, 2].map(|i| low[i].min(v.position[i])), [0, 1, 2].map(|i| high[i].max(v.position[i]))));

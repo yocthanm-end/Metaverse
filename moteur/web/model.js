@@ -5,7 +5,7 @@
 // Ce que contient le fichier léger d'un objet (`holo prepare` en écrit un à côté du complet).
 const LIGHT = { images: 512, triangles: 2000 };
 
-async function download(address, signal) {
+export async function download(address, signal) {
   const answer = await fetch(address, { signal });
   if (!answer.ok) throw new Error(`l'objet ne se télécharge pas (${answer.status})`);
   return new Uint8Array(await answer.arrayBuffer());
