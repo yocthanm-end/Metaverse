@@ -3757,13 +3757,16 @@ const tests = [
       served.stop();
     }
   }],
-  ["entrer dans une pièce (Visitor) : on touche le sol, le pouce, la souris, le clavier et la liste « Aller vers » ; jamais dans un mur ni dans un meuble ; de dos ou par ses yeux ; un avatar au choix ; Échap rend la page (serve)", async (p, b) => {
+  ["entrer dans une pièce (Visitor) : on touche le sol, le pouce, la souris, le clavier et la liste « Aller vers » ; jamais dans un mur ni dans un meuble ; de dos ou par ses yeux ; un avatar au choix ; Échap rend la page (serve)", async (p, browser) => {
     // ADR-127, leçon 148, servie par holo serve : au doigt sur un téléphone, puis à la souris et au clavier.
     const lesson = "148-entrer-dans-la-piece.holo";
     const things = ["canape", "table", "etagere", "plante", "tableau", "vase", "succulente"].map((name) => `147-${name}`).concat("145-chaise");
     const served = await startHoloServe([lesson, ...[...things, "147-parquet"].flatMap((name) => [`${name}.holo3d`, `${name}.light.holo3d`]), ...things.map((name) => `${name}.jpg`)]);
     // Un seul avatar, une seule vue : aucun bouton. La table est au milieu.
     writeFileSync(join(served.folder, "seul.holo"), `Page(children: [ Room(label: "Une petite pièce", width: 3m, depth: 3m, floor: "white", children: [ Visitor(at: [0m, 1.2m], avatar: "147-succulente.holo3d"), Model(source: "147-table.holo3d", label: "Une table basse"), Model(source: "147-vase.holo3d", label: "Un vase", at: [1.1m, -1.1m]) ]) ])\nRoom { width: 400px; }\n`);
+    // Un onglet à lui : après deux doigts simulés, Chrome ne transmet plus aucun doigt simulé à la page suivante du
+    // même onglet, même vide (vérifié le 2026-12-28).
+    const b = await browser.tab();
     const q = page(b, served.base);
     const faults = [];
     const said = [];
@@ -3791,10 +3794,12 @@ const tests = [
     };
     // La vue a-t-elle changé ? En 40 × 30 points, contre la vue d'avant.
     let before = null;
-    const changed = async (name) => {
+    const changed = async (name, tries = 10) => {
       const shot = (await b.send("Page.captureScreenshot", { format: "png" })).result.data;
       const now = await q.value(`(async () => { const image = await createImageBitmap(await (await fetch("data:image/png;base64,${shot}")).blob()); const pen = new OffscreenCanvas(40, 30).getContext("2d"); pen.drawImage(image, 0, 0, 40, 30); return [...pen.getImageData(0, 0, 40, 30).data]; })()`);
       const by = before ? now.reduce((sum, c, i) => sum + Math.abs(c - before[i]), 0) / now.length : 0;
+      // Sans carte graphique, une image met parfois plus d'une seconde à venir.
+      if (name && by < 0.5 && tries) { await pause(500); return changed(name, tries - 1); }
       before = now;
       if (name && by < 0.5) faults.push(`${name} : la vue ne change pas (${by.toFixed(2)})`);
     };
@@ -3831,6 +3836,14 @@ const tests = [
       walls(now, [4.4, 3.4], "au toucher");
       if (!(await q.value(`${how}.hidden`))) faults.push("le mode d'emploi reste");
       said.push(`${apart(now.visitor, was.visitor).toFixed(1)} m d'un toucher`);
+      // Deux doigts qui s'écartent : on s'approche de lui, et la page ne grossit pas.
+      await changed();
+      await touch("touchStart", [240, 300], [280, 300]);
+      for (let i = 1; i <= 8; i++) await touch("touchMove", [240 - i * 5, 300], [280 + i * 10, 300]);
+      await touch("touchEnd");
+      await rest();
+      await changed("deux doigts");
+      if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer grossit la page");
       // 3. Le pouce, à gauche : on marche tant qu'il est écarté ; l'anneau le montre.
       was = now;
       await touch("touchStart", [80, 600]);
@@ -3841,7 +3854,7 @@ const tests = [
       now = await rest();
       walls(now, [4.4, 3.4], "au pouce");
       if (await q.value(`Boolean(document.querySelector(".holo-visit-ring"))`)) faults.push("l'anneau reste");
-      // 4. Glisser à droite : on tourne la tête, sans bouger. Deux doigts qui s'écartent : on s'approche.
+      // 4. Glisser à droite : on tourne la tête, sans bouger.
       was = now;
       await touch("touchStart", [240, 300]);
       for (let i = 1; i <= 8; i++) await touch("touchMove", [240 + i * 12, 300]);
@@ -3849,11 +3862,6 @@ const tests = [
       now = await rest();
       if (Math.abs(now.visitor[3] - was.visitor[3]) < 0.2 || apart(now.visitor, was.visitor) > 0.02) faults.push(`glisser à droite : ${was.visitor} puis ${now.visitor}`);
       await changed();
-      await touch("touchStart", [240, 300], [280, 300]);
-      for (let i = 1; i <= 8; i++) await touch("touchMove", [240 - i * 5, 300], [280 + i * 10, 300]);
-      await touch("touchEnd");
-      await rest();
-      await changed("deux doigts");
       // 5. Le bouton de la vue : par ses yeux ; celui de l'avatar : la petite plante, puis de nouveau soi.
       await tap(...(await middle(tools)));
       if (!(await inside("eyes"))) faults.push("le bouton ne passe pas à ses yeux");
@@ -3929,7 +3937,7 @@ const tests = [
       await key("Tab");
       was = await state();
       await key("Enter");
-      if (!(await q.until(`document.querySelector(".holo-visit-said").textContent === "Te voilà devant : Un vase"`, 15000))) faults.push(`arrivé, il est dit : ${await q.value(`document.querySelector(".holo-visit-said").textContent`)}`);
+      if (!(await q.until(`document.querySelector(".holo-visit-said").textContent === "Te voilà devant : Un vase"`, 60000))) faults.push(`arrivé, il est dit : ${await q.value(`document.querySelector(".holo-visit-said").textContent`)}`);
       now = await rest();
       walls(now, [3, 3], "devant le vase");
       if (apart(now.visitor, [1.1, -1.1]) > 0.6) faults.push(`devant le vase : ${now.visitor}`);
@@ -3943,9 +3951,7 @@ const tests = [
       if (b.errors.length) faults.push(b.errors.join(" | "));
       return [faults.length === 0, faults.length ? faults.join(" ; ") : `${now.backend} ; ${said.join(" ; ")}`];
     } finally {
-      await b.send("Emulation.setEmulatedMedia", { features: [] });
-      await b.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
-      await b.send("Emulation.clearDeviceMetricsOverride");
+      await b.close();
       served.stop();
     }
   }],

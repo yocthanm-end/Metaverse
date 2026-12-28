@@ -377,7 +377,9 @@ impl Visitor {
     /// S'en approche, ou s'en éloigne, quand on le voit de dos.
     pub fn approach(&mut self, factor: f32) {
         let usual = self.usual();
-        self.behind = (self.behind / factor).clamp(usual * 0.45, usual * 2.5);
+        // Un mur la retient déjà plus près : c'est de là qu'elle s'approche.
+        let far = if factor > 1.0 { self.now.min(self.behind) } else { self.behind };
+        self.behind = (far / factor).clamp((usual * 0.45).min(self.behind), usual * 2.5);
     }
     pub fn moving(&self) -> bool {
         !self.path.is_empty() || self.push != [0.0; 2] || self.pace > 0.0 || self.aim.is_some()
@@ -431,14 +433,14 @@ impl Visitor {
             self.at = self.ground.slide([self.at[0] + sin * step, self.at[1] + cos * step], self.body.wide).unwrap_or(self.at);
         }
         if self.pace > 0.0 {
-            self.facing += around(self.facing, self.heading) * ease(0.1);
+            self.facing = around(0.0, self.facing + around(self.facing, self.heading) * ease(0.1));
         } else if let Some(aim) = self.aim.filter(|_| self.path.is_empty()) {
             if apart(aim, self.at) < 0.05 {
                 // Sur un tapis, il est déjà dessus : rien à regarder de plus.
                 return self.aim = None;
             }
             let toward = (aim[0] - self.at[0]).atan2(aim[1] - self.at[1]);
-            self.facing += around(self.facing, toward) * ease(0.15);
+            self.facing = around(0.0, self.facing + around(self.facing, toward) * ease(0.15));
             self.yaw += around(self.yaw, toward + PI) * ease(0.25);
             if around(self.yaw, toward + PI).abs() < 0.01 {
                 self.aim = None;
@@ -675,6 +677,27 @@ mod tests {
             (0..60).for_each(|_| visitor.advance(1.0 / 60.0, &mut camera, home(), &surface));
             let right = [visitor.at[0] - from[0], visitor.at[1] - from[1]];
             assert!(went[0] * right[1] - went[1] * right[0] > 1.0, "{turn} : {right:?}");
+        }
+    }
+
+    #[test]
+    fn a_pinch_brings_the_camera_closer_even_against_a_wall() {
+        // Trois mètres derrière lui, puis soixante-dix centimètres : le mur retient la caméra, et l'on s'approche encore.
+        let room = Room { size: [4.0, 6.0, 2.5], walls: Material::paint([0.5; 3]), floor: Material::paint([0.5; 3]), tile: None };
+        let shell = room.mesh(0.5);
+        let surface = Surface::of(&shell, &[shell.triangles()]).hollow();
+        for (front, wall) in [(0.0, false), (1.4, true)] {
+            let mut visitor = Visitor::new(Ground::of([4.0, 6.0], std::iter::empty(), TALL), [0.0, front]);
+            let mut camera = home();
+            visitor.enter(Sight::Behind, camera, true);
+            let mut settle = |visitor: &mut Visitor| { (0..120).for_each(|_| visitor.advance(1.0 / 60.0, &mut camera, home(), &surface)); camera.distance };
+            let usual = settle(&mut visitor);
+            assert_eq!(usual < visitor.behind - 0.05, wall, "{usual} et {}", visitor.behind);
+            visitor.approach(1.3);
+            let near = settle(&mut visitor);
+            assert!((near - usual / 1.3).abs() < 0.02, "{front} : de {usual} à {near}");
+            visitor.approach(1.0 / 3.0);
+            assert!(settle(&mut visitor) > near + 0.1);
         }
     }
 
