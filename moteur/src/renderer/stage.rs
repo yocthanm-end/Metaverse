@@ -32,14 +32,34 @@ const ROWS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![6 => Float32x4
 struct Lights {
     sun: [[f32; 4]; 4],
     soft: [f32; 4],
+    guest: Guest,
 }
 
-/// Un objet posé : son numéro, sa place, et sa première case dans la table du ciel.
+/// Le visiteur (`Visitor`, ADR-127), tel que `scene.wgsl` le lit : tout à 0 quand il n'y en a pas.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Guest {
+    /// Le milieu de son point lumineux, et la force de sa lumière.
+    pub lamp: [f32; 4],
+    /// Le pied de son avatar, et la moitié de sa largeur.
+    pub foot: [f32; 4],
+    /// Où il va, et 1 tant qu'il y va.
+    pub goal: [f32; 4],
+    /// Ce que mesure son point lumineux.
+    pub body: [f32; 4],
+}
+
+/// Un objet posé : son numéro, sa place, et sa première case dans la table du ciel. Un avatar bouge : il n'en
+/// a pas, et ne cache pas le ciel aux autres. `here` : il est dans la pièce (`Piece`).
 struct Placed {
     object: usize,
     place: Place,
-    first: u32,
+    first: Option<u32>,
+    here: bool,
 }
+
+/// La part du ciel que reçoit un avatar, où qu'il soit.
+const OUTSIDE: f32 = 0.8;
 
 /// La table du ciel : ce qu'elle contient d'objets posés.
 struct Table {
@@ -52,6 +72,7 @@ struct Table {
 pub(super) struct Stage {
     pipeline: wgpu::RenderPipeline,
     passing: wgpu::RenderPipeline,
+    glow: wgpu::RenderPipeline,
     caster: wgpu::RenderPipeline,
     gatherer: wgpu::RenderPipeline,
     /// Le soleil, puis chaque direction du ciel.
@@ -123,7 +144,7 @@ impl Stage {
         let comparing = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison);
         let group = |label, entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries });
         let layout = group("lumière", &[
-            entry(0, ShaderStages::FRAGMENT, uniform(false, std::mem::size_of::<Lights>() as u64)),
+            entry(0, ShaderStages::VERTEX_FRAGMENT, uniform(false, std::mem::size_of::<Lights>() as u64)),
             entry(1, ShaderStages::FRAGMENT, image(wgpu::TextureSampleType::Depth)),
             entry(2, ShaderStages::VERTEX, image(wgpu::TextureSampleType::Float { filterable: false })),
             entry(3, ShaderStages::FRAGMENT, comparing),
@@ -139,23 +160,25 @@ impl Stage {
             wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &ATTRIBUTES },
             wgpu::VertexBufferLayout { array_stride: INSTANCE, step_mode: wgpu::VertexStepMode::Instance, attributes: &ROWS },
         ];
-        let drawing = |label, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, (start, end): (&str, Option<&str>), buffers: &[wgpu::VertexBufferLayout], targets: &[Option<wgpu::ColorTargetState>], primitive, bias: Option<wgpu::DepthBiasState>, multisample| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let drawing = |label, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, (start, end): (&str, Option<&str>), buffers: &[wgpu::VertexBufferLayout], targets: &[Option<wgpu::ColorTargetState>], primitive, depth: Option<(bool, wgpu::DepthBiasState)>, multisample| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(layout),
             vertex: wgpu::VertexState { module, entry_point: Some(start), compilation_options: Default::default(), buffers },
             fragment: end.map(|end| wgpu::FragmentState { module, entry_point: Some(end), compilation_options: Default::default(), targets }),
             primitive,
-            depth_stencil: bias.map(|bias| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less, stencil: Default::default(), bias }),
+            depth_stencil: depth.map(|(depth_write_enabled, bias)| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled, depth_compare: wgpu::CompareFunction::Less, stencil: Default::default(), bias }),
             multisample,
             multiview: None,
             cache: None,
         });
         let scene = pipelines(&[frame, images, &layout]);
         // Un mur vu de dehors ne se dessine pas : on regarde dans la pièce.
-        let objects = |entry| drawing("scène", &scene, &shader, ("vs_scene", Some(entry)), &buffers, &[Some(format.into())], wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() }, Some(Default::default()), SMOOTH);
+        let objects = |entry| drawing("scène", &scene, &shader, ("vs_scene", Some(entry)), &buffers, &[Some(format.into())], wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() }, Some((true, Default::default())), SMOOTH);
+        let glow = wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL };
+        let glow = drawing("visiteur", &scene, &shader, ("vs_glow", Some("fs_glow")), &[], &[Some(glow)], wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() }, Some((false, Default::default())), SMOOTH);
         // Une feuille de plante n'a pas d'épaisseur : elle fait de l'ombre des deux côtés. Et sans cet écart,
         // une surface se ferait de l'ombre à elle-même, en rayures.
-        let caster = drawing("ombres", &pipelines(&[&casting]), &light, ("vs", None), &buffers, &[], Default::default(), Some(wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 }), Default::default());
+        let caster = drawing("ombres", &pipelines(&[&casting]), &light, ("vs", None), &buffers, &[], Default::default(), Some((true, wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 })), Default::default());
         // Chaque direction s'ajoute aux précédentes.
         let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
         let target = wgpu::ColorTargetState { format: TABLE, blend: Some(wgpu::BlendState { color: add, alpha: add }), write_mask: wgpu::ColorWrites::ALL };
@@ -167,6 +190,7 @@ impl Stage {
         let mut stage = Stage {
             pipeline: objects("fs_scene"),
             passing: objects("fs_scene_passing"),
+            glow,
             caster,
             gatherer,
             casters: casters(device, &casting, ball, 1),
@@ -199,17 +223,16 @@ impl Stage {
     }
 
     /// Pose cet objet (`mesh`, sa forme) ici. Posé plusieurs fois, ses triangles et ses images ne prennent
-    /// la mémoire qu'une fois.
-    pub(super) fn put(&mut self, device: &wgpu::Device, object: usize, mesh: &Mesh, place: Place) {
-        self.placed.push(Placed { object, place, first: self.spots.len() as u32 });
-        self.spots.extend(spots(mesh, place));
+    /// la mémoire qu'une fois. `mesh` : rien pour un avatar, qui bouge.
+    pub(super) fn put(&mut self, device: &wgpu::Device, object: usize, mesh: Option<&Mesh>, place: Place) {
+        self.placed.push(Placed { object, place, first: mesh.map(|_| self.spots.len() as u32), here: true });
+        self.spots.extend(mesh.map(|mesh| spots(mesh, place)).unwrap_or_default());
         self.arrange(device);
     }
 
     /// La pièce, puis chaque objet posé.
     fn arrange(&mut self, device: &wgpu::Device) {
-        let fixed = |place: Place, first: u32| Instance { rows: place.rows(), state: [0.0, 0.0, 0.0, first as f32] };
-        let all: Vec<Instance> = std::iter::once(fixed(Place::default(), 0)).chain(self.placed.iter().map(|placed| fixed(placed.place, placed.first))).collect();
+        let all: Vec<Instance> = std::iter::once(Place::default()).chain(self.placed.iter().map(|placed| placed.place)).map(fixed).collect();
         self.fixed = vertices(device, &all);
         self.shown = vertices(device, &all.repeat(2));
         (self.stale, self.back) = (true, None);
@@ -241,14 +264,22 @@ impl Stage {
     /// Calcule la lumière quand des objets viennent d'arriver : l'ombre du soleil tout de suite, le ciel en
     /// quelques images. Les murs n'en cachent rien : elle entre comme dans une maison de poupée.
     pub(super) fn shade(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pieces: &[Piece]) {
-        if !self.stale && self.back.is_none() {
+        // Un avatar qui bouge ne change que l'ombre du soleil.
+        let mut moved = false;
+        for ((placed, piece), slot) in self.placed.iter_mut().zip(pieces).zip(1u64..) {
+            if (placed.place, placed.here) != (piece.place, piece.here) {
+                (placed.place, placed.here, moved) = (piece.place, piece.here, true);
+                queue.write_buffer(&self.fixed, slot * INSTANCE, bytemuck::bytes_of(&fixed(piece.place)));
+            }
+        }
+        if !self.stale && self.back.is_none() && !moved {
             return;
         }
         let mut encoder = device.create_command_encoder(&Default::default());
         if std::mem::take(&mut self.stale) {
             let (center, radius) = self.ball;
             // Le bord d'une ombre s'étale sur un centimètre et demi environ, quelle que soit la finesse.
-            let lights = Lights { sun: from_light(sky::SUN, center, radius), soft: [1.3 / self.side as f32, if self.side > 1024 { 4.0 } else { 3.0 }, 0.0, 0.0] };
+            let lights = Lights { sun: from_light(sky::SUN, center, radius), soft: [1.3 / self.side as f32, if self.side > 1024 { 4.0 } else { 3.0 }, 0.0, 0.0], guest: Guest::default() };
             queue.write_buffer(&self.lights, 0, bytemuck::bytes_of(&lights));
             if self.soft {
                 let rows = (self.spots.len() as u32).div_ceil(ROW).max(1);
@@ -256,6 +287,9 @@ impl Stage {
                 self.back = Some(Table { view: texture(device, TABLE, ROW, rows), placed: self.placed.len(), reading: Some(self.reading(device, queue, rows)) });
                 self.next = 0;
             }
+            moved = true;
+        }
+        if moved {
             self.cast(&mut encoder, &self.sun, 0, SUN_ERROR, pieces);
         }
         if let Some(back) = &self.back {
@@ -331,7 +365,7 @@ impl Stage {
         });
         pass.set_pipeline(&self.caster);
         pass.set_bind_group(0, &self.casters, &[(light * STEP) as u32]);
-        for ((placed, piece), slot) in self.placed.iter().zip(pieces).zip(1..) {
+        for ((placed, piece), slot) in self.placed.iter().zip(pieces).zip(1..).filter(|((placed, piece), _)| if light == 0 { piece.here } else { placed.first.is_some() }) {
             let object = &self.objects[placed.object];
             place(&mut pass, object, &self.fixed, slot);
             for part in &object.levels[Piece::shading(&piece.shapes, error)] {
@@ -341,16 +375,17 @@ impl Stage {
     }
 
     /// Ce qu'on montre de chaque chose à cette image : tout, puis de nouveau tout, pour ce qui s'en va.
-    pub(super) fn write(&self, queue: &wgpu::Queue, room: &Object, pieces: &[Piece]) {
-        let shown = |object: &Object, at: Place, first: Option<u32>, leaving: Option<(usize, f32)>, gone: f32| Instance {
+    pub(super) fn write(&self, queue: &wgpu::Queue, room: &Object, pieces: &[Piece], guest: &Guest) {
+        queue.write_buffer(&self.lights, std::mem::offset_of!(Lights, guest) as u64, bytemuck::bytes_of(guest));
+        let shown = |object: &Object, at: Place, first: f32, leaving: Option<(usize, f32)>, gone: f32| Instance {
             rows: at.rows(),
-            state: [if object.painted { 1.0 } else { 0.0 }, leaving.map_or(1.0, |(_, progress)| progress), gone, first.map_or(-1.0, |first| first as f32)],
+            state: [if object.painted { 1.0 } else { 0.0 }, leaving.map_or(1.0, |(_, progress)| progress), gone, first],
         };
         // Un objet arrivé après la dernière table n'a pas encore de lumière à y lire.
-        let lit = |i: usize, first: u32| Some(first).filter(|_| i < self.front.placed);
+        let lit = |i: usize, first: Option<u32>| first.map_or(-OUTSIDE, |first| if i < self.front.placed { first as f32 } else { -1.0 });
         let all: Vec<Instance> = [0.0, 1.0].into_iter().flat_map(|gone| {
             let ready = self.front.placed > 0;
-            std::iter::once(shown(room, Place::default(), Some(0).filter(|_| ready), None, gone)).chain(self.placed.iter().zip(pieces).enumerate().map(move |(i, (placed, piece))| shown(&self.objects[placed.object], placed.place, lit(i, placed.first), piece.leaving, gone)))
+            std::iter::once(shown(room, Place::default(), if ready { 0.0 } else { -1.0 }, None, gone)).chain(self.placed.iter().zip(pieces).enumerate().map(move |(i, (placed, piece))| shown(&self.objects[placed.object], placed.place, lit(i, placed.first), piece.leaving, gone)))
         }).collect();
         queue.write_buffer(&self.shown, 0, bytemuck::cast_slice(&all));
     }
@@ -359,7 +394,7 @@ impl Stage {
         pass.set_bind_group(0, &lens.bind_group, &[]);
         pass.set_bind_group(2, &self.bind_group, &[]);
         let gone = self.placed.len() as u64 + 1;
-        let all = || self.placed.iter().zip(pieces).zip(1u64..).map(|((placed, piece), slot)| (&self.objects[placed.object], piece, slot));
+        let all = || self.placed.iter().zip(pieces).zip(1u64..).filter(|((_, piece), _)| piece.seen).map(|((placed, piece), slot)| (&self.objects[placed.object], piece, slot));
         // Les meubles d'abord : ce qu'ils cachent du sol et des murs n'est pas calculé.
         pass.set_pipeline(&self.pipeline);
         for (object, piece, slot) in all().filter(|(_, piece, _)| piece.leaving.is_none()) {
@@ -375,6 +410,19 @@ impl Stage {
         }
     }
 
+    /// Le point lumineux du visiteur, et l'endroit où il va : par-dessus tout le reste, ciel compris.
+    pub(super) fn glow(&self, pass: &mut wgpu::RenderPass, room: &Object, guest: &Guest) {
+        let Some(part) = room.levels.first().and_then(|parts| parts.first()) else { return };
+        pass.set_pipeline(&self.glow);
+        pass.set_bind_group(1, &part.images, &[]);
+        pass.set_bind_group(2, &self.bind_group, &[]);
+        for (size, ring) in [guest.body[0], guest.goal[3]].into_iter().zip(0u32..) {
+            if size > 0.0 {
+                pass.draw(0..4, ring..ring + 1);
+            }
+        }
+    }
+
     fn show(&self, pass: &mut wgpu::RenderPass, object: &Object, level: usize, slot: u64) {
         place(pass, object, &self.shown, slot);
         for part in &object.levels[level] {
@@ -382,6 +430,11 @@ impl Stage {
             pass.draw_indexed(part.range.clone(), 0, 0..1);
         }
     }
+}
+
+/// Où est une chose, pour la lumière.
+fn fixed(place: Place) -> Instance {
+    Instance { rows: place.rows(), state: [0.0; 4] }
 }
 
 /// Prépare le dessin d'un objet, là où il est posé.

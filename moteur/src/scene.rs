@@ -57,13 +57,22 @@ pub struct Piece {
     pub level: usize,
     /// Le niveau qui s'en va, et où en est le passage, de 0 à 1.
     pub leaving: Option<(usize, f32)>,
+    /// Il est dans la pièce, et y fait son ombre ; et on le dessine. Un avatar attend qu'on le porte, et
+    /// ne se voit pas quand on regarde par ses yeux (`visitor.rs`).
+    pub here: bool,
+    pub seen: bool,
+    /// Le milieu de l'objet, avant de le poser.
+    middle: Vec3,
 }
 
 impl Piece {
     pub fn new(place: Place, mesh: &Mesh, shapes: Vec<Shape>) -> Piece {
-        let (center, radius) = mesh.sphere();
+        let (middle, radius) = mesh.sphere();
         // En arrivant, le plus simple : `advance` prend le bon dès l'image suivante.
-        Piece { place, center: place.put(center), radius, level: shapes.len().saturating_sub(1), shapes, leaving: None }
+        Piece { place, center: place.put(middle), radius, level: shapes.len().saturating_sub(1), shapes, leaving: None, here: true, seen: true, middle }
+    }
+    pub fn carry(&mut self, place: Place) {
+        (self.place, self.center) = (place, place.put(self.middle));
     }
     /// Fait avancer le passage en cours, ou commence celui vers `wanted`.
     pub fn advance(&mut self, wanted: usize, part: f32) {
@@ -86,7 +95,7 @@ impl Piece {
 pub fn levels(pieces: &[Piece], pixels: impl Fn(&Piece) -> f32, triangles: usize) -> Vec<usize> {
     let sizes: Vec<f32> = pieces.iter().map(&pixels).collect();
     let mut levels: Vec<usize> = pieces.iter().zip(&sizes).map(|(piece, pixels)| detail::level(&piece.shapes, *pixels, usize::MAX, Some(piece.level))).collect();
-    let drawn = |levels: &[usize]| pieces.iter().zip(levels).filter_map(|(piece, level)| piece.shapes.get(*level)).map(|shape| shape.triangles).sum::<usize>();
+    let drawn = |levels: &[usize]| pieces.iter().zip(levels).filter(|(piece, _)| piece.seen).filter_map(|(piece, level)| piece.shapes.get(*level)).map(|shape| shape.triangles).sum::<usize>();
     while drawn(&levels) > triangles {
         // Rester où l'on est coûte un peu moins que changer : deux objets semblables n'échangent pas
         // leurs niveaux à chaque pas.

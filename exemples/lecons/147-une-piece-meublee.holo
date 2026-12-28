@@ -47,7 +47,7 @@ Page(
     Hr(),
     Row(gap: 16px, align: between, children: [
       A("← Leçon 146 : un objet traversé de partout", to: "146-un-objet-traverse-de-partout.holo"),
-      A("Leçon 1 : une page →", to: "01-page.holo"),
+      A("Leçon 148 : entrer dans la pièce →", to: "148-entrer-dans-la-piece.holo"),
     ]),
   ],
 )

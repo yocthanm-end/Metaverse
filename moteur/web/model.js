@@ -135,7 +135,7 @@ async function start(box) {
     held.stage = viewOf(box, engine, end.signal);
     const { model: stem, room, through } = box.dataset;
     const options = { engine, signal: end.signal };
-    if (room) await (await import("/room.js")).showRoom(held.stage.firstChild, { ...options, room: JSON.parse(room) });
+    if (room) held.visit = await (await import("/room.js")).showRoom(held.stage.firstChild, { ...options, room: JSON.parse(room) });
     else await show(held.stage.firstChild, { ...options, through, address: `${stem}.holo3d`, light: `${stem}.light.holo3d`, fine: `${stem}.fine.holo3d` });
     // La première image de l'objet habillé est dessinée : elle prend la place de la photo.
     await nextFrame();
@@ -185,7 +185,11 @@ async function recycle(held) {
   resting.push(engine);
 }
 
-const ICONS = { open: "M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6", close: "M5 5l14 14M19 5L5 19" };
+const ICONS = {
+  open: "M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6", close: "M5 5l14 14M19 5L5 19",
+  eyes: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9.2a2.8 2.8 0 1 0 .01 0z", behind: "M12 3.5a3.5 3.5 0 1 0 .01 0zM5 21c0-5 3-8 7-8s7 3 7 8",
+  avatar: "M9 3L3 6l2 5 3-1v11h8V10l3 1 2-5-6-3c0 4-6 4-6 0z",
+};
 function button(icon, label, act) {
   const made = document.createElement("button");
   made.type = "button";
@@ -196,9 +200,12 @@ function button(icon, label, act) {
   return made;
 }
 
+// Le visiteur ne veut pas voir les choses bouger.
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 // Du cadre de la page à l'écran entier, ou l'inverse : l'objet grandit depuis l'endroit touché.
 function fly(box, big, stage, back) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return { done: Promise.resolve(), land() {} };
+  if (calm()) return { done: Promise.resolve(), land() {} };
   const from = box.getBoundingClientRect();
   const { clientWidth: width, clientHeight: height } = big;
   const timing = { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)", direction: back ? "reverse" : "normal", fill: "both" };
@@ -215,27 +222,30 @@ function fly(box, big, stage, back) {
 function enlarge(box) {
   const held = live.get(box);
   if (!held?.stage || held.big || !box.hasAttribute("data-shown")) return;
-  const { stage, engine } = held;
+  const { stage, engine, visit } = held;
   // Dessous, dans la page, la photo reprend sa place : on la voit autour de l'objet qui grandit.
   const big = document.createElement("dialog");
   held.big = big;
   big.className = "holo-model-big";
   big.setAttribute("aria-label", box.dataset.label);
   let leaving = false;
+  let walk = null;
   const back = () => {
     if (held.big !== big) return;
     held.big = null;
+    walk?.end();
     const here = live.get(box) === held;
     if (here) box.insertBefore(stage, box.querySelector(".holo-model-how"));
     big.remove(); // tant que l'écran entier est là, rien d'autre ne peut recevoir le clavier
     if (!here) return;
     stage.firstChild.focus({ preventScroll: true });
-    engine.rest_solid();
+    engine.rest_solid(calm());
   };
   const leave = async () => {
     if (leaving) return;
     leaving = true;
-    engine.rest_solid();
+    walk?.end();
+    engine.rest_solid(calm());
     const flight = fly(box, big, stage, true);
     await flight.done;
     back();
@@ -251,6 +261,11 @@ function enlarge(box) {
   box.append(big);
   big.showModal();
   engine.wake();
+  // Une pièce qui se visite : en grand, on y marche (`Visitor`, ADR-127).
+  if (visit) {
+    import("/visitor.js").then(({ enter }) => { if (held.big === big && !leaving) walk = enter({ box, big, stage, engine, visit, button }); })
+      .catch((e) => console.warn(`On ne peut pas marcher dans « ${box.dataset.label} » : ${e?.message ?? e}`));
+  }
   const flight = fly(box, big, stage, false);
   flight.done.then(flight.land);
 }
@@ -278,7 +293,7 @@ function viewOf(box, engine, signal) {
     if (how) how.hidden = true;
   };
   const big = () => Boolean(live.get(box)?.big);
-  if (!box.querySelector(":scope > .holo-model-button")) box.append(button("open", box.dataset.open, () => enlarge(box)));
+  if (!box.querySelector(":scope > .holo-model-button")) box.append(button("open", box.dataset.visit ? JSON.parse(box.dataset.visit).enter : box.dataset.open, () => enlarge(box)));
   // Un toucher (ou un clic) sans glisser l'ouvre en grand.
   let pressed = null;
   // Le cadre bleu montre où est le clavier : après un doigt ou la souris, il n'a rien à dire.

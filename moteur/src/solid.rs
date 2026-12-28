@@ -99,7 +99,7 @@ impl Sides {
 }
 
 /// `a + b × by`.
-fn along(a: Vec3, b: Vec3, by: f32) -> Vec3 {
+pub fn along(a: Vec3, b: Vec3, by: f32) -> Vec3 {
     [a[0] + b[0] * by, a[1] + b[1] * by, a[2] + b[2] * by]
 }
 
@@ -121,6 +121,8 @@ pub struct Camera {
     pub gap: f32,
     /// Par où l'œil peut entrer dans la matière ; nulle part, sauf demande de l'auteur.
     pub through: Sides,
+    /// L'angle de vue vertical, au moins : plus ouvert quand on est dans une pièce (`visitor.rs`).
+    pub open: f32,
 }
 
 impl Camera {
@@ -128,7 +130,7 @@ impl Camera {
     pub fn around(target: Vec3, radius: f32) -> Camera {
         let radius = radius.max(1e-3);
         let distance = Camera::home(radius);
-        Camera { target, center: target, radius, distance, yaw: 0.5, pitch: 0.35, gap: distance - radius, through: Sides::default() }
+        Camera { target, center: target, radius, distance, yaw: 0.5, pitch: 0.35, gap: distance - radius, through: Sides::default(), open: 0.0 }
     }
     /// D'où l'on voit l'objet entier.
     fn home(radius: f32) -> f32 {
@@ -159,7 +161,7 @@ impl Camera {
         self.distance += surface.way_out(self.eye(), self.basis()[2], berth);
         self.measure(surface);
     }
-    fn measure(&mut self, surface: &Surface) {
+    pub fn measure(&mut self, surface: &Surface) {
         self.gap = surface.gap(self.eye()).unwrap_or((self.away() - self.radius).max(self.radius * BERTH));
     }
     /// L'objet est vu tête en bas : pour qu'il suive le doigt, il tourne alors dans l'autre sens.
@@ -192,8 +194,7 @@ impl Camera {
         let factor = factor / (self.distance / home).max(1.0);
         self.distance = self.distance.min(home);
         let eye = self.eye();
-        let [forward, right, up] = self.rays(aspect);
-        let under = along(along(forward, right, at[0]), up, at[1]);
+        let (forward, under) = (self.rays(aspect)[0], self.toward(at, aspect));
         if self.through.any() && surface.inside(eye) {
             // Dans la matière, on va droit vers sa sortie, sous les doigts.
             return self.cross(factor, under, surface.wall(eye, under).unwrap_or(0.0), [0.0; 3], surface);
@@ -313,24 +314,30 @@ impl Camera {
         ]
     }
     /// Un écran étroit (un téléphone debout) voit l'objet entier : on élargit l'angle.
-    fn fov(aspect: f32) -> f32 {
-        if aspect < 1.0 { 2.0 * ((FOV / 2.0).tan() / aspect.max(0.2)).atan() } else { FOV }
+    fn fov(&self, aspect: f32) -> f32 {
+        let whole = if aspect < 1.0 { 2.0 * ((FOV / 2.0).tan() / aspect.max(0.2)).atan() } else { FOV };
+        whole.max(self.open)
     }
     /// Où regarde chaque point de l'écran : le milieu, puis ce qu'on ajoute jusqu'au bord droit et
     /// jusqu'au bord haut. Le ciel se dessine avec, derrière l'objet.
     pub fn rays(&self, aspect: f32) -> [Vec3; 3] {
         let [right, up, back] = self.basis();
-        let height = (Camera::fov(aspect) / 2.0).tan();
+        let height = (self.fov(aspect) / 2.0).tan();
         [back.map(|c| -c), right.map(|c| c * height * aspect), up.map(|c| c * height)]
+    }
+    /// Où regarde cet endroit de l'écran, de -1 à 1, x à droite, y en haut.
+    pub fn toward(&self, at: [f32; 2], aspect: f32) -> Vec3 {
+        let [forward, right, up] = self.rays(aspect);
+        along(along(forward, right, at[0]), up, at[1])
     }
     /// Ce que mesure à l'écran le bout de l'objet le plus proche : la part de la demi-hauteur que prend
     /// un mètre.
     pub fn metre(&self, aspect: f32) -> f32 {
-        Camera::metre_at(self.gap, aspect)
+        self.metre_at(self.gap, aspect)
     }
     /// La même mesure, à cette distance de l'œil.
-    pub fn metre_at(depth: f32, aspect: f32) -> f32 {
-        1.0 / (depth.max(1e-6) * (Camera::fov(aspect) / 2.0).tan())
+    pub fn metre_at(&self, depth: f32, aspect: f32) -> f32 {
+        1.0 / (depth.max(1e-6) * (self.fov(aspect) / 2.0).tan())
     }
     /// Au milieu de l'écran : à quelle distance est la matière, et combien de mètres y couvre le côté de
     /// ses images. Rien quand on regarde à côté.
@@ -341,7 +348,7 @@ impl Camera {
     /// couvre son rayon.
     pub fn cone(&self, aspect: f32) -> (f32, f32) {
         let half = (self.radius / self.distance).min(0.99).asin();
-        (half * 2.0, half.tan() / (Camera::fov(aspect) / 2.0).tan())
+        (half * 2.0, half.tan() / (self.fov(aspect) / 2.0).tan())
     }
     /// L'objet seul, dans une image carrée qu'il remplit : ce que montrent les points, de loin.
     pub fn close_up(&self) -> Mat4 {
@@ -356,7 +363,7 @@ impl Camera {
     /// profondeur garde ainsi toute sa finesse là où il est.
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let (near, far) = self.depths();
-        multiply(&perspective(Camera::fov(aspect), aspect, near, far), &self.look())
+        multiply(&perspective(self.fov(aspect), aspect, near, far), &self.look())
     }
 }
 
@@ -498,6 +505,11 @@ impl Surface {
         corners.extend(more.into_iter().map(|i| i + base));
         balls.extend(others);
     }
+    /// Les triangles des objets posés dans une pièce, sans elle.
+    pub fn things(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        let corners = self.levels.get(self.level).map_or(&[][..], |(corners, _)| corners);
+        corners.chunks_exact(3).filter(|corners| corners[0] as usize >= self.hollow).map(|corners| [0, 1, 2].map(|i| self.points[corners[i] as usize]))
+    }
     /// Le niveau le plus fin que l'appareil dessine : c'est lui que l'œil ne traverse pas.
     pub fn use_level(&mut self, level: usize) {
         self.level = level;
@@ -554,7 +566,7 @@ impl Surface {
         })
     }
     /// La première surface dans cette direction, de face ou de dos.
-    fn wall(&self, eye: Vec3, toward: Vec3) -> Option<f32> {
+    pub fn wall(&self, eye: Vec3, toward: Vec3) -> Option<f32> {
         let mut first: Option<f32> = None;
         self.meet(eye, toward, |far, _, _| first = Some(first.map_or(far, |nearest| nearest.min(far))));
         first
@@ -785,7 +797,7 @@ mod tests {
     #[test]
     fn the_axes_are_those_of_gltf_and_one_unit_is_one_metre() {
         // De face, à quatre mètres : X à droite, Y en haut, Z vers l'œil.
-        let camera = Camera { target: [0.0; 3], center: [0.0; 3], radius: 1.0, distance: 4.0, yaw: 0.0, pitch: 0.0, gap: 3.0, through: Sides::default() };
+        let camera = Camera { target: [0.0; 3], center: [0.0; 3], radius: 1.0, distance: 4.0, yaw: 0.0, pitch: 0.0, gap: 3.0, through: Sides::default(), open: 0.0 };
         let eye = camera.eye();
         assert!(near(eye[0], 0.0) && near(eye[1], 0.0) && near(eye[2], 4.0), "{eye:?}");
         let m = camera.view_projection(1.0);

@@ -10,6 +10,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::HtmlCanvasElement;
 
 mod stage;
+pub use stage::Guest;
 use stage::Stage;
 
 #[repr(C)]
@@ -133,10 +134,12 @@ pub struct Look {
     pub far: detail::Far,
     /// La demi-hauteur de l'écran, en pixels de la page.
     pub half_height: f32,
+    /// De tout près, la matière se montre en points (`detail::grain`).
+    pub grain: bool,
     /// L'œil est dans la matière.
     pub inside: Option<Inside>,
-    /// Les objets d'une scène, et le côté de l'image de leurs ombres.
-    pub scene: Option<(Vec<Piece>, u32)>,
+    /// Les objets d'une scène, le côté de l'image de leurs ombres, et celui qui la visite.
+    pub scene: Option<(Vec<Piece>, u32, Guest)>,
 }
 
 /// La matière vue du dedans (ADR-124).
@@ -394,7 +397,8 @@ impl Renderer {
         objects.push(object);
         Some(objects.len() - 1)
     }
-    pub fn put_piece(&mut self, object: usize, mesh: &Mesh, place: Place) {
+    /// `mesh` : la forme de l'objet, pour la lumière qu'il reçoit ; rien pour un avatar, qui bouge.
+    pub fn put_piece(&mut self, object: usize, mesh: Option<&Mesh>, place: Place) {
         if let Some(stage) = self.solids.as_mut().and_then(|solids| solids.stage.as_mut()) {
             stage.put(&self.device, object, mesh, place);
         }
@@ -718,10 +722,10 @@ impl Renderer {
         if let (Some((_, Look { leaving: None, .. })), Some(solids)) = (object, self.solids.as_mut()) {
             solids.old = None;
         }
-        if let (Some((_, Look { scene: Some((pieces, shadows)), .. })), Some(Solids { stage: Some(stage), object: room, .. })) = (object, self.solids.as_mut()) {
+        if let (Some((_, Look { scene: Some((pieces, shadows, guest)), .. })), Some(Solids { stage: Some(stage), object: room, .. })) = (object, self.solids.as_mut()) {
             stage.sharpen(&self.device, *shadows);
             stage.shade(&self.device, &self.queue, pieces);
-            stage.write(&self.queue, room, pieces);
+            stage.write(&self.queue, room, pieces, guest);
         }
         let solid = object.zip(self.solids.as_ref());
         // L'écran attend du sRGB : s'il ne le code pas lui-même, c'est la dernière étape qui le fait.
@@ -734,7 +738,7 @@ impl Renderer {
             let mut rays = camera.rays(self.aspect()).map(|[x, y, z]| [x, y, z, 0.0]);
             rays[0][3] = look.leaving.map_or(1.0, |(_, progress)| progress);
             // Le plus petit point de matière, en pixels de l'écran.
-            rays[2][3] = detail::GRAIN * self.config.height as f32 / (look.half_height * 2.0);
+            rays[2][3] = if look.grain { detail::GRAIN * self.config.height as f32 / (look.half_height * 2.0) } else { 1e9 };
             let frame = Frame {
                 view_projection: camera.view_projection(self.aspect()),
                 eye: [x, y, z, look.far.solid],
@@ -814,7 +818,7 @@ impl Renderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            if let Some((stage, (pieces, _))) = solids.stage.as_ref().zip(look.scene.as_ref()) {
+            if let Some((stage, (pieces, ..))) = solids.stage.as_ref().zip(look.scene.as_ref()) {
                 stage.draw(&mut pass, &solids.object, pieces, &solids.lenses[0]);
             } else if let (Some(Inside { skin: (_, paint), beads, .. }), Some([walls, points])) = (&look.inside, &solids.inside) {
                 pass.set_pipeline(walls);
@@ -835,6 +839,9 @@ impl Renderer {
             pass.set_bind_group(0, &solids.lenses[0].bind_group, &[]);
             pass.set_pipeline(&solids.behind);
             pass.draw(0..3, 0..1);
+            if let Some((stage, (_, _, guest))) = solids.stage.as_ref().zip(look.scene.as_ref()) {
+                stage.glow(&mut pass, &solids.object, guest);
+            }
             if look.far.solid > 0.0 && look.far.solid < 1.0 {
                 pass.set_pipeline(&solids.veil);
                 pass.draw(0..3, 0..1);

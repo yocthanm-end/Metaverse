@@ -149,7 +149,7 @@ fn embossed(o: Output, relief: vec2<f32>) -> vec3<f32> {
 // 2014). Les deux niveaux se partagent les pixels : ni trou, ni transparence à trier.
 @fragment
 fn fs_passing(o: Output) -> @location(0) vec4<f32> {
-    let color = lit(o, 1.0, 1.0);
+    let color = lit(o, 1.0, 1.0, vec4<f32>(0.0));
     if ((turn_of(o.clip) < frame.middle.w) == (frame.right.w > 0.5)) { discard; }
     return color;
 }
@@ -160,7 +160,7 @@ fn turn_of(clip: vec4<f32>) -> f32 {
 
 @fragment
 fn fs(o: Output) -> @location(0) vec4<f32> {
-    return lit(o, 1.0, 1.0);
+    return lit(o, 1.0, 1.0, vec4<f32>(0.0));
 }
 
 // La matière vue de tout près (`detail::grain`) : chaque point de ses images devient une bille à sa
@@ -226,8 +226,9 @@ fn grain(place: vec2<f32>) -> Grain {
     return g;
 }
 
-// `sun_seen`, `sky_seen` : la part de leur lumière que rien ne cache.
-fn lit(o: Output, sun_seen: f32, sky_seen: f32) -> vec4<f32> {
+// `sun_seen`, `sky_seen` : la part de leur lumière que rien ne cache. `lamp` : où est le point lumineux d'un
+// visiteur (`Visitor`, ADR-127), et sa force ; 0 quand il n'y en a pas.
+fn lit(o: Output, sun_seen: f32, sky_seen: f32, lamp: vec4<f32>) -> vec4<f32> {
     // Les parenthèses comptent : sans elles, WebGPU lit « < » comme le début d'un type.
     let has = select(vec3<bool>(false), (o.images.xyz < vec3<u32>(255u)), frame.sun_color.w > 0.5);
     // Lues même quand elles ne servent pas : une image ne se lit pas derrière une condition.
@@ -276,7 +277,11 @@ fn lit(o: Output, sun_seen: f32, sky_seen: f32) -> vec4<f32> {
     // Le ciel n'entre pas dans les creux que l'image de surface met à l'ombre.
     let skylight = surface.x * (matte * (1.0 - share) * sky_layer(n, ROUGH) + share * reflection);
 
-    return shown(sunlight * sun_seen + skylight * sky_seen);
+    let to_lamp = lamp.xyz - o.world;
+    let lamp_far = dot(to_lamp, to_lamp);
+    let lamplight = matte * vec3<f32>(1.0, 0.7, 0.38) * (lamp.w * max(dot(n, to_lamp), 0.0) * inverseSqrt(max(lamp_far, 1e-4)) / (lamp_far + 0.2));
+
+    return shown(sunlight * sun_seen + skylight * sky_seen + lamplight);
 }
 
 // Dans la matière (ADR-124) : l'œil a passé la surface. Autour de lui, des points à la couleur de
