@@ -17,7 +17,7 @@ Décidé par Yocthan le 2026-12-27 : finir ce qui est validé, puis avancer **pe
 1. **Le panier suit le visiteur** : fait (`ADR-125`), dans `main` (PR 10).
 2. **Du simple objet au monde** : **la pièce meublée** est faite. Le moteur et les mots, `Room` et `at:`, `turn:`, `on:` dans ses `Model`, sont dans `main` (`ADR-126`, leçon 147).
    - **On y entre et on y marche** : `Visitor(at:, avatar:, view:)` (« Oui, construis Visitor avec avatar et la leçon 148 », `ADR-127`), branche `langage/le-visiteur`. Le visiteur est un point lumineux, ou porte un objet d'un seul bloc.
-   - À faire : mesurer les deux sur le Flip 5 quand il dit « test ».
+   - Mesurées sur le Flip 5 le 2026-12-28 : 59,5 images par seconde en tournant et en marchant (tableau dans `moteur/README.md`). Yocthan les essaie avec ses doigts ; ses remarques passent avant la suite.
    - Ensuite, à discuter avec lui avant de construire, un point à la fois : un corps humain qui marche (lui montrer des images d'abord ; `holo prepare` refuse encore les squelettes, `src/prepare.rs`) ; les personnages de l'auteur (`Character`, mot gardé) ; des blocs à assembler ; plusieurs visiteurs ensemble.
 3. **L'IA dans le langage** : la piste est dans [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md), « Après la chaise ».
 4. **Le paiement, en dernier** (« on va faire le paiement en dernier » ; #252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo` ; `ADR-120`, leçon 143). « Comme un vrai paiement » : une **phase d'essai** et une **phase en ligne**. Une prise universelle, aucun prestataire imposé, jamais un numéro de carte sur la page ni chez l'auteur. Le montant se calcule sur le serveur, jamais d'après une valeur gardée (`ADR-125`).

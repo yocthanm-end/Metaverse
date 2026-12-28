@@ -3816,7 +3816,8 @@ const tests = [
       return done;
     };
     try {
-      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: true });
+      // De petits écrans : sans carte graphique, chaque pixel compte.
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 480, deviceScaleFactor: 1, mobile: true });
       await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       await q.open(`/${lesson}`, 0);
       if (!(await q.until(`document.querySelector(".holo-Room[data-shown]")`, 60000))) throw new Error(`la pièce n'arrive pas ; ${b.errors.join(" | ")}`);
@@ -3830,7 +3831,7 @@ const tests = [
       const how = `document.querySelector("dialog > .holo-model-how")`;
       if (await q.value(`${how}.hidden || !${how}.textContent.startsWith("Touche le sol")`)) faults.push("le mode d'emploi ne se montre pas");
       // 2. Toucher le sol : il y va, puis s'arrête.
-      await tap(200, 560);
+      await tap(164, 385);
       if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.1))) faults.push("toucher le sol ne le mène nulle part");
       let now = await rest();
       walls(now, [4.4, 3.4], "au toucher");
@@ -3838,16 +3839,16 @@ const tests = [
       said.push(`${apart(now.visitor, was.visitor).toFixed(1)} m d'un toucher`);
       // Deux doigts qui s'écartent : on s'approche de lui, et la page ne grossit pas.
       await changed();
-      await touch("touchStart", [240, 300], [280, 300]);
-      for (let i = 1; i <= 8; i++) await touch("touchMove", [240 - i * 5, 300], [280 + i * 10, 300]);
+      await touch("touchStart", [190, 200], [225, 200]);
+      for (let i = 1; i <= 8; i++) await touch("touchMove", [190 - i * 5, 200], [225 + i * 10, 200]);
       await touch("touchEnd");
       await rest();
       await changed("deux doigts");
       if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer grossit la page");
       // 3. Le pouce, à gauche : on marche tant qu'il est écarté ; l'anneau le montre.
       was = now;
-      await touch("touchStart", [80, 600]);
-      for (const down of [15, 30, 46]) await touch("touchMove", [80, 600 + down]);
+      await touch("touchStart", [70, 400]);
+      for (const down of [15, 30, 46]) await touch("touchMove", [70, 400 + down]);
       if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.25))) faults.push("le pouce ne le fait pas marcher");
       if (!(await q.value(`Boolean(document.querySelector(".holo-visit-ring"))`))) faults.push("pas d'anneau sous le pouce");
       await touch("touchEnd");
@@ -3856,8 +3857,8 @@ const tests = [
       if (await q.value(`Boolean(document.querySelector(".holo-visit-ring"))`)) faults.push("l'anneau reste");
       // 4. Glisser à droite : on tourne la tête, sans bouger.
       was = now;
-      await touch("touchStart", [240, 300]);
-      for (let i = 1; i <= 8; i++) await touch("touchMove", [240 + i * 12, 300]);
+      await touch("touchStart", [190, 200]);
+      for (let i = 1; i <= 8; i++) await touch("touchMove", [190 + i * 12, 200]);
       await touch("touchEnd");
       now = await rest();
       if (Math.abs(now.visitor[3] - was.visitor[3]) < 0.2 || apart(now.visitor, was.visitor) > 0.02) faults.push(`glisser à droite : ${was.visitor} puis ${now.visitor}`);
@@ -3891,7 +3892,7 @@ const tests = [
 
       // 7. À la souris et au clavier, sans mouvement superflu ; un seul avatar, une seule vue : aucun bouton.
       await b.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-      await b.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 600, height: 420, deviceScaleFactor: 1, mobile: false });
       await b.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
       await q.open("/seul.holo", 0);
       if (!(await q.until(`document.querySelector(".holo-Room[data-shown]")`, 60000))) throw new Error(`la petite pièce n'arrive pas ; ${b.errors.join(" | ")}`);
@@ -3914,19 +3915,19 @@ const tests = [
       if (!(await key("ArrowRight", ({ visitor }) => Math.abs(visitor[3] - was.visitor[3]) > 0.4))) faults.push("→ ne tourne pas");
       was = await rest();
       const mouse = (type, x, y, more = {}) => b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...more });
-      await mouse("mousePressed", 700, 300);
-      for (let i = 1; i <= 8; i++) await mouse("mouseMoved", 700 - i * 15, 300);
-      await mouse("mouseReleased", 580, 300);
+      await mouse("mousePressed", 420, 180);
+      for (let i = 1; i <= 8; i++) await mouse("mouseMoved", 420 - i * 9, 180);
+      await mouse("mouseReleased", 348, 180);
       now = await rest();
       if (Math.abs(now.visitor[3] - was.visitor[3]) < 0.2 || apart(now.visitor, was.visitor) > 0.02) faults.push(`la souris : ${was.visitor} puis ${now.visitor}`);
       // Un clic sur le sol : il y va, loin du mur ; la molette l'approche.
       was = now;
-      await mouse("mousePressed", 500, 450);
-      await mouse("mouseReleased", 500, 450);
+      await mouse("mousePressed", 300, 270);
+      await mouse("mouseReleased", 300, 270);
       if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.4))) faults.push(`un clic sur le sol : ${was.visitor} puis ${(await state()).visitor}`);
       await rest();
       await changed();
-      await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 500, y: 350, deltaX: 0, deltaY: -400 });
+      await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 300, y: 210, deltaX: 0, deltaY: -400 });
       await rest();
       await changed("la molette");
       // 8. La liste « Aller vers », cachée jusqu'à ce que Tab y arrive : il va devant le meuble, et c'est dit.

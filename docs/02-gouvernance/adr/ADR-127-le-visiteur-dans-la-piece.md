@@ -59,7 +59,8 @@ Room(label: "My living room", width: 5m, depth: 4m, children: [
 - `own` est le même point lumineux pour tous. Une apparence que le visiteur garde d'un monde à l'autre reste à construire.
 - On est seul dans la pièce : ni personnage (`Character`), ni autres visiteurs.
 - Le sol est plat : on ne monte ni sur une marche, ni sur une table.
-- Pas encore mesuré sur le Flip 5.
+- Mesuré sur le Flip 5 seulement (2026-12-28) : 59,4 à 59,5 images par seconde en marchant.
+- Vu de tout près, à la hauteur d'un très petit avatar, le reflet du soleil sur le parquet montre des petits carrés : ce sont ceux de l'image compressée.
 
 ## Preuves
 

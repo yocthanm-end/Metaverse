@@ -166,6 +166,16 @@ Samsung Galaxy Z Flip 5 (SM-F731N), Android 17, Chrome 159, le 2026-12-27, commi
   Batterie de 38,2 à 38,6 °C, sur le câble. Pas refait avec ces ajouts : WebGL 2.
 - **Quinze minutes débranché, avec ces ajouts** (même script) : chaque minute, la chaise entière 26 secondes, puis tout contre le bois 30 secondes, là où il devient des points de 0,02 mm. 59,7 images par seconde chaque minute ; **trois images en retard en tout**, la plus lente en 50,3 ms ; palier `high` d'un bout à l'autre (densité 2, images de 2 048 points, 84 Mo comptés). Batterie de 100 à 98 %, un chiffre flatteur : une batterie pleine reste affichée à 100 % plusieurs minutes. Chaleur de la batterie : de 39,6 à 41,0 °C, sans monter dans les quatre dernières minutes ; ce matin, sans les ajouts, 38,5 à 39,3 °C.
 - **Traverser la matière** (leçon 146, `ADR-124`), par le câble : le voyage d'un trait, le retour, puis six secondes à tourner dans le bois. WebGPU, deux fois : 59,5 à 59,7 images par seconde, la plus lente en 34 ms, 61 Mo ; le garde est monté de la marche 3 à la 2, soit de 85 000 à 110 000 points par image. WebGL 2, palier `light` : 58,8 à 59,7, la plus lente en 30 ms, 22 à 25 Mo, 17 600 points. Chaleur de la batterie : 41 °C avant comme après.
+- **Une pièce meublée, et y marcher** (leçons 147 et 148, `ADR-126` et `ADR-127`), le 2026-12-28, par le câble, six secondes chaque fois :
+
+  | Situation | Images dessinées par seconde | La plus lente | Triangles | Mémoire comptée |
+  |---|---|---|---|---|
+  | Tourner la pièce, WebGPU / WebGL 2 | 59,6 / 59,5 | 17,8 / 16,9 ms | 28 236 / 24 389 | 77 / 34 Mo |
+  | Marcher en se voyant de dos | 59,4 / 59,5 | 16,9 / 16,9 ms | 37 719 / 21 365 | 94 / 41 Mo |
+  | Marcher par ses yeux | 59,5 en WebGPU | 16,9 ms | 33 954 | 94 Mo |
+  | En petite plante | 59,5 en WebGPU | 16,9 ms | 53 642 | 94 Mo |
+
+  La pièce est là 1,2 à 1,5 seconde après l'ouverture de la page. Au repos, plus rien ne se dessine. En WebGL 2, les vues par ses yeux et en petite plante n'ont pas été mesurées : les doigts simulés ne passaient plus.
 - Pas mesuré : le Flip 3 ; un téléphone modeste ; un iPhone. Ce téléphone n'a jamais ralenti : **la descente de qualité reste à voir sur un vrai appareil**.
 
 Ce que ces mesures ne disent pas : la consommation de batterie, l'échauffement dans la durée, le comportement sans WebGPU (WebGL 2), et celui d'un téléphone plus modeste. Une seule série a été faite.

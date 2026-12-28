@@ -15,15 +15,18 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
   - **On ne traverse ni mur ni meuble**, la caméra non plus. Le chemin contourne les meubles ; un avatar de 15 cm passe sous la table.
   - **`own`** est un point lumineux, qui éclaire autour de lui ; un objet préparé peut le remplacer, au choix du visiteur.
   - La leçon 148, le guide, les noms, le tableau (533 mots) dans le dépôt et en ligne.
-- Mesuré sur le PC : 60 images par seconde en marchant, en WebGPU (32 000 à 47 000 triangles, 115 à 126 Mo comptés) comme en WebGL 2 au palier léger (22 000 triangles, 75 Mo). Pas encore mesuré sur le téléphone.
-- Essais : sept essais Rust du visiteur ; dans Chrome, le nouvel essai `(Visitor)`, un contrôle par geste, et les neuf autres essais de la 3D ; la conformité.
+- Mesuré sur le PC : 60 images par seconde en marchant, en WebGPU (32 000 à 47 000 triangles, 115 à 126 Mo comptés) comme en WebGL 2 au palier léger (22 000 triangles, 75 Mo).
+- Mesuré sur le Flip 5, quand Yocthan a dit que le téléphone était prêt : 59,4 à 59,6 images par seconde en tournant la pièce et en marchant, jusqu'à 53 600 triangles, 94 Mo comptés ; la pièce est là en 1,3 seconde. Capture : [sur le Flip 5](images/2026-12-28-lecon-148-flip5.jpg).
+- Essais : huit essais Rust du visiteur ; dans Chrome, le nouvel essai `(Visitor)`, un contrôle par geste, et les neuf autres essais de la 3D ; la conformité.
 - Captures : [au téléphone](images/2026-12-28-lecon-148-telephone.jpg) (la page, l'entrée, le pouce, par ses yeux, en petite plante), [sur l'ordinateur](images/2026-12-28-lecon-148-ordinateur.jpg) (l'entrée, après un quart de tour, « Aller vers », par ses yeux devant l'étagère).
 - Erreurs commises, toutes corrigées avant la PR :
   - La caméra se glissait dans l'étagère ouverte, entre deux planches : cinq regards ne suffisent pas à voir un montant fin. Elle vérifie maintenant aussi la place autour d'elle.
   - Cette correction la faisait trembler d'un centimètre à chaque image contre un montant. La relecture l'a trouvé, pas les essais : le premier essai écrit pour le montrer passait quand même, parce qu'une table ne crée pas cette situation. Il a fallu refaire une étagère contre un mur.
   - « Te voilà devant » était dit même si on avait repris la marche au pouce en chemin.
   - Au premier jet, « Voir par mes yeux » ne partait pas : la boucle d'affichage se rendormait avant la première image.
-- Reste à faire : un corps humain dont les jambes bougent, les personnages de l'auteur (`Character`), une apparence qu'on garde d'un monde à l'autre ; mesurer les leçons 147 et 148 sur le Flip 5 quand Yocthan dit « test ».
+  - Dos à un mur, pincer ne rapprochait pas la vue : le mur retenait déjà la caméra plus près que ce que le geste demandait. Vu sur le Flip 5.
+  - La première PR était rouge en ligne : l'essai ne laissait pas assez de temps à une machine sans carte graphique, et ses deux doigts simulés cassaient l'essai suivant. C'est un défaut de Chrome piloté, déjà noté plus loin dans `browser-tests.mjs`. L'essai a maintenant son onglet et de petits écrans.
+- Reste à faire : un corps humain dont les jambes bougent, les personnages de l'auteur (`Character`), une apparence qu'on garde d'un monde à l'autre ; le reflet du soleil en petits carrés sur le parquet, vu à hauteur de plante.
 
 ---
 
