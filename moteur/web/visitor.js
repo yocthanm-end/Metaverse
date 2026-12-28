@@ -129,8 +129,10 @@ export function enter({ box, big, stage, engine, visit, button }) {
     finger.slid = true;
     known();
     const looking = [...fingers.values()].filter((other) => !other.walks);
-    if (finger.walks) pull(finger, x, y);
-    else if (looking.length > 1) {
+    if (finger.walks) {
+      trip++; // il n'ira pas jusqu'au meuble demandé
+      pull(finger, x, y);
+    } else if (looking.length > 1) {
       // Deux doigts qui s'écartent : on se rapproche de soi.
       const other = looking.find((one) => one !== finger);
       const apart = (a, b) => Math.max(1, Math.hypot(a - other.x, b - other.y));

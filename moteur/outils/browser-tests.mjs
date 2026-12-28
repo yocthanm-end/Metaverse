@@ -3757,6 +3757,198 @@ const tests = [
       served.stop();
     }
   }],
+  ["entrer dans une pièce (Visitor) : on touche le sol, le pouce, la souris, le clavier et la liste « Aller vers » ; jamais dans un mur ni dans un meuble ; de dos ou par ses yeux ; un avatar au choix ; Échap rend la page (serve)", async (p, b) => {
+    // ADR-127, leçon 148, servie par holo serve : au doigt sur un téléphone, puis à la souris et au clavier.
+    const lesson = "148-entrer-dans-la-piece.holo";
+    const things = ["canape", "table", "etagere", "plante", "tableau", "vase", "succulente"].map((name) => `147-${name}`).concat("145-chaise");
+    const served = await startHoloServe([lesson, ...[...things, "147-parquet"].flatMap((name) => [`${name}.holo3d`, `${name}.light.holo3d`]), ...things.map((name) => `${name}.jpg`)]);
+    // Un seul avatar, une seule vue : aucun bouton. La table est au milieu.
+    writeFileSync(join(served.folder, "seul.holo"), `Page(children: [ Room(label: "Une petite pièce", width: 3m, depth: 3m, floor: "white", children: [ Visitor(at: [0m, 1.2m], avatar: "147-succulente.holo3d"), Model(source: "147-table.holo3d", label: "Une table basse"), Model(source: "147-vase.holo3d", label: "Un vase", at: [1.1m, -1.1m]) ]) ])\nRoom { width: 400px; }\n`);
+    const q = page(b, served.base);
+    const faults = [];
+    const said = [];
+    const state = () => q.value("window.__holo");
+    const apart = (one, other) => Math.hypot(one[0] - other[0], one[1] - other[1]);
+    // Attend que tout soit posé : le visiteur et la caméra ne bougent plus.
+    const rest = async () => {
+      let last = "";
+      for (let same = 0, i = 0; i < 60 && same < 3; i++) {
+        await pause(200);
+        const now = JSON.stringify((await state()).visitor);
+        same = now === last ? same + 1 : 0;
+        last = now;
+      }
+      return state();
+    };
+    // Tient un geste jusqu'à ce que `wanted` soit vrai, 15 secondes au plus.
+    const hold = async (wanted) => {
+      for (let i = 0; i < 150; i++) { await pause(100); if (wanted(await state())) return true; }
+      return false;
+    };
+    const walls = (now, [width, depth], when) => {
+      if (Math.abs(now.visitor[0]) > width / 2 || Math.abs(now.visitor[1]) > depth / 2) faults.push(`${when} : il a traversé un mur, ${now.visitor}`);
+      if (now.gap_mm < 10) faults.push(`${when} : la caméra est à ${now.gap_mm} mm`);
+    };
+    // La vue a-t-elle changé ? En 40 × 30 points, contre la vue d'avant.
+    let before = null;
+    const changed = async (name) => {
+      const shot = (await b.send("Page.captureScreenshot", { format: "png" })).result.data;
+      const now = await q.value(`(async () => { const image = await createImageBitmap(await (await fetch("data:image/png;base64,${shot}")).blob()); const pen = new OffscreenCanvas(40, 30).getContext("2d"); pen.drawImage(image, 0, 0, 40, 30); return [...pen.getImageData(0, 0, 40, 30).data]; })()`);
+      const by = before ? now.reduce((sum, c, i) => sum + Math.abs(c - before[i]), 0) / now.length : 0;
+      before = now;
+      if (name && by < 0.5) faults.push(`${name} : la vue ne change pas (${by.toFixed(2)})`);
+    };
+    const touch = async (type, ...points) => { await b.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) }); await pause(16); };
+    const tap = async (x, y) => { await touch("touchStart", [x, y]); await touch("touchEnd"); };
+    const middle = (what) => q.value(`(() => { const r = document.querySelector(${JSON.stringify(what)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const tools = "dialog .holo-visit-tools button";
+    const inside = (sight) => q.until(`document.querySelector("dialog.holo-model-big[open]") && window.__holo.sight === "${sight}"`, 10000);
+    const outside = () => q.until(`!document.querySelector("dialog.holo-model-big") && document.querySelector(".holo-Room > .holo-model-stage") && window.__holo.sight === undefined`, 10000);
+    const key = async (name, wanted, code = name) => {
+      await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code, windowsVirtualKeyCode: { Enter: 13, Escape: 27, Tab: 9 }[name], ...(name === "Enter" && { text: "\r" }) });
+      const done = wanted ? await hold(wanted) : true;
+      await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code, windowsVirtualKeyCode: { Enter: 13, Escape: 27, Tab: 9 }[name] });
+      return done;
+    };
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: true });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until(`document.querySelector(".holo-Room[data-shown]")`, 60000))) throw new Error(`la pièce n'arrive pas ; ${b.errors.join(" | ")}`);
+      // 1. Dans la page, il attend à sa place ; un toucher sur la pièce, et l'on y est.
+      const first = await rest();
+      if (first.sight !== undefined || apart(first.visitor, [-0.6, 1.1]) > 0.01 || first.avatar !== null) faults.push(`dans la page : ${JSON.stringify([first.visitor, first.sight, first.avatar])}`);
+      if (!(await q.value(`document.querySelector(".holo-Room > .holo-model-how").textContent`)).startsWith("Touche la pièce pour y entrer")) faults.push("rien ne dit qu'on peut entrer");
+      await tap(...(await middle(".holo-Room canvas")));
+      if (!(await inside("behind"))) throw new Error("un toucher n'y fait pas entrer");
+      let was = await rest();
+      const how = `document.querySelector("dialog > .holo-model-how")`;
+      if (await q.value(`${how}.hidden || !${how}.textContent.startsWith("Touche le sol")`)) faults.push("le mode d'emploi ne se montre pas");
+      // 2. Toucher le sol : il y va, puis s'arrête.
+      await tap(200, 560);
+      if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.1))) faults.push("toucher le sol ne le mène nulle part");
+      let now = await rest();
+      walls(now, [4.4, 3.4], "au toucher");
+      if (!(await q.value(`${how}.hidden`))) faults.push("le mode d'emploi reste");
+      said.push(`${apart(now.visitor, was.visitor).toFixed(1)} m d'un toucher`);
+      // 3. Le pouce, à gauche : on marche tant qu'il est écarté ; l'anneau le montre.
+      was = now;
+      await touch("touchStart", [80, 600]);
+      for (const down of [15, 30, 46]) await touch("touchMove", [80, 600 + down]);
+      if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.25))) faults.push("le pouce ne le fait pas marcher");
+      if (!(await q.value(`Boolean(document.querySelector(".holo-visit-ring"))`))) faults.push("pas d'anneau sous le pouce");
+      await touch("touchEnd");
+      now = await rest();
+      walls(now, [4.4, 3.4], "au pouce");
+      if (await q.value(`Boolean(document.querySelector(".holo-visit-ring"))`)) faults.push("l'anneau reste");
+      // 4. Glisser à droite : on tourne la tête, sans bouger. Deux doigts qui s'écartent : on s'approche.
+      was = now;
+      await touch("touchStart", [240, 300]);
+      for (let i = 1; i <= 8; i++) await touch("touchMove", [240 + i * 12, 300]);
+      await touch("touchEnd");
+      now = await rest();
+      if (Math.abs(now.visitor[3] - was.visitor[3]) < 0.2 || apart(now.visitor, was.visitor) > 0.02) faults.push(`glisser à droite : ${was.visitor} puis ${now.visitor}`);
+      await changed();
+      await touch("touchStart", [240, 300], [280, 300]);
+      for (let i = 1; i <= 8; i++) await touch("touchMove", [240 - i * 5, 300], [280 + i * 10, 300]);
+      await touch("touchEnd");
+      await rest();
+      await changed("deux doigts");
+      // 5. Le bouton de la vue : par ses yeux ; celui de l'avatar : la petite plante, puis de nouveau soi.
+      await tap(...(await middle(tools)));
+      if (!(await inside("eyes"))) faults.push("le bouton ne passe pas à ses yeux");
+      await rest();
+      await changed("par ses yeux");
+      await tap(...(await middle(tools)));
+      await inside("behind");
+      await rest();
+      await changed("de nouveau de dos");
+      const other = async () => { await q.value(`document.querySelectorAll("${tools}")[1].click()`); await rest(); return (await state()).avatar; };
+      if ((await other()) !== 0) faults.push(`l'avatar : ${(await state()).avatar}`);
+      await changed("en petite plante");
+      if (!(await q.value(`document.querySelector(".holo-visit-said").textContent`)).includes("2 sur 2")) faults.push("le nouvel avatar n'est pas dit");
+      if ((await other()) !== null) faults.push("il ne redevient pas lui-même");
+      // 6. Rien à redire pour un lecteur d'écran ; au repos, plus rien ne se dessine ; la croix rend la page.
+      await q.value(`${readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8")}\n;window.axe.version`);
+      const axe = await q.value(`window.axe.run(document.querySelector("dialog.holo-model-big"), { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id).join())`);
+      if (axe) faults.push(`axe : ${axe}`);
+      const frames = () => q.value(`import("/pkg/holo_engine.js?model=1").then((m) => m.frames_drawn())`);
+      await pause(500);
+      const drawn = await frames();
+      await pause(700);
+      if ((await frames()) !== drawn) faults.push("elle ne se repose pas");
+      await tap(...(await middle("dialog > .holo-model-button")));
+      if (!(await outside())) faults.push("la croix ne rend pas la page");
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+
+      // 7. À la souris et au clavier, sans mouvement superflu ; un seul avatar, une seule vue : aucun bouton.
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+      await b.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+      await q.open("/seul.holo", 0);
+      if (!(await q.until(`document.querySelector(".holo-Room[data-shown]")`, 60000))) throw new Error(`la petite pièce n'arrive pas ; ${b.errors.join(" | ")}`);
+      await q.value(`document.querySelector(".holo-Room canvas").focus()`);
+      await key("Enter");
+      if (!(await inside("behind"))) throw new Error("Entrée n'y fait pas entrer");
+      const straight = (await state()).visitor;
+      was = await rest();
+      if (`${straight}` !== `${was.visitor}`) faults.push("mouvement réduit : la caméra voyage encore");
+      if (was.avatar !== 0 || (await q.value(`document.querySelectorAll("${tools}").length`))) faults.push(`un seul avatar : ${was.avatar}, ${await q.value(`document.querySelectorAll("${tools}").length`)} boutons`);
+      // En arrière, jusqu'au mur ; la caméra ne le traverse pas non plus.
+      const start = was.visitor;
+      if (!(await key("ArrowDown", ({ visitor }) => apart(visitor, start) > 0.05))) faults.push("↓ ne le fait pas reculer");
+      let still = 0;
+      let last = [9, 9];
+      await key("s", ({ visitor }) => { still = apart(visitor, last) < 1e-4 ? still + 1 : 0; last = visitor; return still > 9; }, "KeyS");
+      now = await rest();
+      walls(now, [3, 3], "contre le mur");
+      was = now;
+      if (!(await key("ArrowRight", ({ visitor }) => Math.abs(visitor[3] - was.visitor[3]) > 0.4))) faults.push("→ ne tourne pas");
+      was = await rest();
+      const mouse = (type, x, y, more = {}) => b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...more });
+      await mouse("mousePressed", 700, 300);
+      for (let i = 1; i <= 8; i++) await mouse("mouseMoved", 700 - i * 15, 300);
+      await mouse("mouseReleased", 580, 300);
+      now = await rest();
+      if (Math.abs(now.visitor[3] - was.visitor[3]) < 0.2 || apart(now.visitor, was.visitor) > 0.02) faults.push(`la souris : ${was.visitor} puis ${now.visitor}`);
+      // Un clic sur le sol : il y va, loin du mur ; la molette l'approche.
+      was = now;
+      await mouse("mousePressed", 500, 450);
+      await mouse("mouseReleased", 500, 450);
+      if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.4))) faults.push(`un clic sur le sol : ${was.visitor} puis ${(await state()).visitor}`);
+      await rest();
+      await changed();
+      await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 500, y: 350, deltaX: 0, deltaY: -400 });
+      await rest();
+      await changed("la molette");
+      // 8. La liste « Aller vers », cachée jusqu'à ce que Tab y arrive : il va devant le meuble, et c'est dit.
+      const list = `document.querySelector(".holo-visit-go")`;
+      if ((await q.value(`${list}.getBoundingClientRect().width`)) > 2) faults.push("la liste se montre sans raison");
+      for (let i = 0; i < 6 && !(await q.value(`${list}.contains(document.activeElement)`)); i++) await key("Tab");
+      if (!(await q.value(`${list}.contains(document.activeElement) && ${list}.getBoundingClientRect().width > 100`))) faults.push("Tab ne mène pas à la liste");
+      await key("Tab");
+      was = await state();
+      await key("Enter");
+      if (!(await q.until(`document.querySelector(".holo-visit-said").textContent === "Te voilà devant : Un vase"`, 15000))) faults.push(`arrivé, il est dit : ${await q.value(`document.querySelector(".holo-visit-said").textContent`)}`);
+      now = await rest();
+      walls(now, [3, 3], "devant le vase");
+      if (apart(now.visitor, [1.1, -1.1]) > 0.6) faults.push(`devant le vase : ${now.visitor}`);
+      said.push(`${apart(now.visitor, was.visitor).toFixed(1)} m jusqu'au vase, la caméra à ${Math.round(now.gap_mm)} mm du plus proche`);
+      // 9. Échap rend la page ; y revenir reprend où l'on était.
+      await key("Escape");
+      if (!(await outside())) faults.push("Échap ne rend pas la page");
+      await q.value(`document.querySelector(".holo-Room canvas").focus()`);
+      await key("Enter");
+      if (!(await inside("behind")) || apart((await rest()).visitor, now.visitor) > 0.01) faults.push("en revenant, il a changé de place");
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `${now.backend} ; ${said.join(" ; ")}`];
+    } finally {
+      await b.send("Emulation.setEmulatedMedia", { features: [] });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
+      await b.send("Emulation.clearDeviceMetricsOverride");
+      served.stop();
+    }
+  }],
   ["un objet 3D dans une page (Model) : sa photo d'abord, puis l'objet au même endroit ; tourné et approché au doigt, à la souris et au clavier ; la page défile ; quatre objets à la fois ; sans JavaScript ou sans carte graphique, la photo (serve)", async (_, b) => {
     // ADR-123, leçon 145, servie par holo serve.
     const lesson = "145-un-objet-en-3d.holo";
