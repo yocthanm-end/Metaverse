@@ -3598,7 +3598,7 @@ const tests = [
     }
   }],
   ["une pièce meublée : huit meubles à leur place, l'ombre du soleil et celle du ciel ; un mur ne se voit que du dedans ; on s'approche sans entrer dans un meuble ; elle se repose ; WebGL 2 compris (3D)", async (p, b) => {
-    // PLAN-3D, « Après la chaise ». Les places sont celles de `web/room.js`, vues d'une fenêtre de 1000 × 700.
+    // ADR-126. Les places sont celles de la leçon 147, vues d'une fenêtre de 1000 × 700.
     const faults = [];
     const seen = [];
     // La clarté autour de ces points, en moyenne sur neuf pixels.
@@ -3641,6 +3641,120 @@ const tests = [
       return [faults.length === 0, faults.length ? faults.join(" ; ") : seen.join(" · ")];
     } finally {
       if (!phone) await b.send("Emulation.clearDeviceMetricsOverride");
+    }
+  }],
+  ["une pièce meublée dans une page (Room) : les photos des meubles d'abord, puis la pièce au même endroit ; tournée au doigt, la page défile ; en grand ; un appareil lent reçoit des images plus légères ; sans JavaScript, sans carte graphique ou avec un meuble qui manque, les photos (serve)", async (_, b) => {
+    // ADR-126, leçon 147, servie par holo serve.
+    const lesson = "147-une-piece-meublee.holo";
+    const things = ["canape", "table", "etagere", "plante", "tableau", "vase", "succulente"].map((name) => `147-${name}`).concat("145-chaise");
+    const served = await startHoloServe([lesson, ...[...things, "147-parquet"].flatMap((name) => [`${name}.holo3d`, `${name}.light.holo3d`]), ...things.map((name) => `${name}.jpg`)]);
+    const vase = `Model(source: "147-vase.holo3d", label: "Un vase")`;
+    const small = (things) => `Room(label: "Une petite pièce", width: 2m, depth: 2m, floor: "white", children: [ ${things} ])`;
+    writeFileSync(join(served.folder, "voisins.holo"), `Page(children: [ ${small(vase)}, ${vase}, ${vase} ])\nRoom { width: 300px; }\nModel { width: 300px; }\n`);
+    writeFileSync(join(served.folder, "manque.holo"), `Page(children: [ ${small(`${vase}, Model(source: "parti.holo3d", label: "Un meuble parti")`)} ])\n`);
+    const q = page(b, served.base);
+    const faults = [];
+    const scripts = [];
+    const photos = (many) => q.value(`(() => { const all = [...document.querySelectorAll(".holo-room-things img")]; const box = document.querySelector(".holo-Room").getBoundingClientRect();
+      return all.length === ${many} && all.every((i) => { const r = i.getBoundingClientRect(); return i.alt.length > 5 && r.width > 20 && r.left >= box.left && r.right <= box.right && r.bottom <= box.bottom; }) && getComputedStyle(document.querySelector(".holo-room-things")).opacity === "1"; })()`);
+    const shown = `document.querySelector(".holo-Room[data-shown]")`;
+    const box = () => q.value(`(() => { const r = document.querySelector(".holo-Room").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, scroll: scrollY }; })()`);
+    // La couleur moyenne de chaque case du cadre, en 40 × 30 points ; puis l'écart avec la vue d'avant.
+    let before = null;
+    const moved = async () => {
+      await pause(500);
+      const { x, y, width, height, scroll } = await box();
+      const shot = (await b.send("Page.captureScreenshot", { format: "png", clip: { x, y: y + scroll, width, height, scale: 1 } })).result.data;
+      const now = await q.value(`(async () => { const image = await createImageBitmap(await (await fetch("data:image/png;base64,${shot}")).blob()); const pen = new OffscreenCanvas(40, 30).getContext("2d"); pen.drawImage(image, 0, 0, 40, 30); return [...pen.getImageData(0, 0, 40, 30).data]; })()`);
+      const by = before ? now.reduce((sum, c, i) => sum + Math.abs(c - before[i]), 0) / now.length : 0;
+      before = now;
+      return by;
+    };
+    const finger = async (from, to) => {
+      const at = (i) => [{ x: from[0] + ((to[0] - from[0]) * i) / 12, y: from[1] + ((to[1] - from[1]) * i) / 12, id: 0 }];
+      await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+      for (let i = 1; i <= 12; i++) { await b.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i) }); await pause(16); }
+      await b.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    try {
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 420, deviceScaleFactor: 1, mobile: true });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      // 1. Sans JavaScript : la photo et le nom de chaque meuble, dans le cadre ; aucune zone de dessin.
+      await b.send("Emulation.setScriptExecutionDisabled", { value: true });
+      await q.open(`/${lesson}`, 800);
+      if (!(await photos(10)) || (await q.value(`document.querySelectorAll("canvas.holo-model-view").length`))) faults.push("sans JavaScript, pas de photos");
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      // 2. La pièce prend la place des photos ; leurs noms restent pour un lecteur d'écran. Le même vase, posé
+      // deux fois, ne se télécharge qu'une.
+      scripts.push((await b.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+        window.__workers = 0; const Plain = window.Worker;
+        window.Worker = class extends Plain { constructor(...all) { super(...all); window.__workers++; } };
+        window.__ms = 0; let now = 1e6;
+        const real = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = (f) => !window.__ms ? real(f) : setTimeout(() => { f(now += window.__ms); }, 0);` })).result.identifier);
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until(shown, 60000))) throw new Error(`la pièce n'arrive pas ; ${b.errors.join(" | ")}`);
+      const names = await q.value(`(() => { const list = document.querySelector(".holo-room-things"); return [getComputedStyle(list).opacity, getComputedStyle(list).visibility, document.querySelector(".holo-model-view").getAttribute("aria-label"), performance.getEntriesByType("resource").filter((r) => /147-vase\\.(light\\.)?holo3d$/.test(r.name)).length].join(); })()`);
+      if (names !== "0,visible,Un petit salon au parquet clair,1") faults.push(`une fois montrée : ${names}`);
+      const workers = await q.value("window.__workers");
+      if (workers !== 9) faults.push(`${workers} décodages au lieu de 9 : le parquet et huit meubles`);
+      await moved();
+      // 3. Un doigt de côté la tourne et la page reste ; de haut en bas, la page défile.
+      const { y: top } = await box();
+      await finger([120, top + 100], [270, top + 110]);
+      if (await q.value("scrollY")) faults.push("tourner la pièce fait défiler la page");
+      if ((await moved()) < 3) faults.push("un doigt de côté ne la tourne pas");
+      await finger([200, top + 200], [200, top + 80]);
+      await pause(300);
+      if ((await q.value("scrollY")) < 40) faults.push("la page ne défile pas sous le doigt");
+      await q.value("void scrollTo(0, 0)");
+      if ((await moved()) > 1) faults.push("faire défiler la page a tourné la pièce");
+      // 4. Un toucher l'ouvre en grand ; Échap la remet dans la page.
+      await finger([200, top + 120], [200, top + 120]);
+      if (!(await q.until(`document.querySelector("dialog.holo-model-big[open] .holo-model-view")?.getBoundingClientRect().height > 400`, 5000))) faults.push("un toucher ne l'ouvre pas en grand");
+      await pause(400);
+      await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", windowsVirtualKeyCode: 27 });
+      await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", windowsVirtualKeyCode: 27 });
+      if (!(await q.until(`!document.querySelector("dialog.holo-model-big") && document.querySelector(".holo-Room > .holo-model-stage")`, 5000))) faults.push("Échap ne la remet pas dans la page");
+      // 5. Rien à redire pour un lecteur d'écran.
+      await q.value(`${readFileSync(join(engine, "node_modules", "axe-core", "axe.min.js"), "utf8")}\n;window.axe.version`);
+      const axe = await q.value(`window.axe.run(document.querySelector(".holo-Room"), { resultTypes: ["violations"] }).then((r) => r.violations.map((v) => v.id).join())`);
+      if (axe) faults.push(`axe : ${axe}`);
+      // 6. L'appareil ralentit : le garde descend, et les images des meubles rapetissent (sauf celles qui sont
+      // déjà petites). Sans WebGPU, la pièce a commencé en léger : il n'y a rien à rapetisser.
+      const { backend, images_side } = await q.value("window.__holo");
+      if (backend === "WebGPU") {
+        await q.value(`void (window.__ms = 45, window.__swing = setInterval(() => document.querySelector(".holo-model-view").dispatchEvent(new WheelEvent("wheel", { deltaY: Date.now() % 2 ? 9 : -9, ctrlKey: true, bubbles: true, cancelable: true })), 5))`);
+        if (!(await q.until(`window.__holo.tier === "light" && window.__holo.images_side === 512 && window.__workers >= 17`, 40000))) faults.push(`en ralentissant : ${await q.value(`window.__workers`)} décodages, ${JSON.stringify(await q.value("window.__holo"))}`);
+        await q.value("void (window.__ms = 0, clearInterval(window.__swing))");
+      }
+      // 7. Une pièce compte pour trois : à côté d'elle, un seul objet tourne ; l'autre garde sa photo.
+      await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 900, deviceScaleFactor: 1, mobile: true });
+      await q.open("/voisins.holo", 0);
+      if (!(await q.until(`document.querySelectorAll("[data-shown]").length === 2`, 40000))) faults.push("la pièce et son voisin n'arrivent pas");
+      await pause(600);
+      const live = await q.value(`[...document.querySelectorAll(".holo-Room,.holo-Model")].map((one) => Number(one.hasAttribute("data-shown"))).join()`);
+      if (live !== "1,1,0") faults.push(`une pièce et deux objets : ${live}`);
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      // 8. Un meuble qui manque : les photos restent, et la page n'a pas d'erreur.
+      await q.open("/manque.holo", 0);
+      await pause(2500);
+      if ((await q.value(`Boolean(${shown} || document.querySelector("canvas.holo-model-view"))`)) || (await q.value(`document.querySelectorAll(".holo-room-things img").length`)) !== 2) faults.push("un meuble manque : la pièce ne garde pas ses photos");
+      b.errors.length = 0; // le fichier absent, que le navigateur note lui-même
+      // 9. Sans carte graphique : les photos.
+      scripts.push((await b.send("Page.addScriptToEvaluateOnNewDocument", { source: `Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined }); const pen = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { if (kind === "2d") return pen.call(this, kind, ...more); window.__asked = true; return null; };` })).result.identifier);
+      await q.open(`/${lesson}`, 0);
+      if (!(await q.until("window.__asked", 20000))) faults.push("sans carte graphique, l'essai n'a rien essayé");
+      await pause(500);
+      if (!(await photos(10)) || !(await q.value(`!document.querySelector("canvas.holo-model-view") && document.querySelector(".holo-model-how").hidden`))) faults.push("sans carte graphique, les photos ne restent pas");
+      if (b.errors.length) faults.push(b.errors.join(" | "));
+      return [faults.length === 0, faults.length ? faults.join(" ; ") : `${backend}, images de ${images_side} ; dix photos ; doigt, défilement, en grand ; ralenti, images de 512 ; une pièce et un objet à la fois`];
+    } finally {
+      for (const identifier of scripts) await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await b.send("Emulation.setScriptExecutionDisabled", { value: false });
+      await b.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
+      await b.send("Emulation.clearDeviceMetricsOverride");
+      served.stop();
     }
   }],
   ["un objet 3D dans une page (Model) : sa photo d'abord, puis l'objet au même endroit ; tourné et approché au doigt, à la souris et au clavier ; la page défile ; quatre objets à la fois ; sans JavaScript ou sans carte graphique, la photo (serve)", async (_, b) => {

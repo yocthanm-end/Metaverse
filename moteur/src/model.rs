@@ -18,30 +18,13 @@ pub fn html(block: &Block, classes: &str, name: &str, base: &str, french: bool) 
     if block.arguments.iter().any(|a| a.name.is_none()) {
         return Err(refused("chaque paramètre de « Model » est nommé : Model(source: \"chaise.holo3d\", label: \"Une chaise en bois\")".into()));
     }
-    let source = match block.argument("source").map(|a| &a.value) {
-        Some(Value::Text(file)) if path_on(file) && !file.ends_with(".light.holo3d") && !file.ends_with(".fine.holo3d") && file.strip_suffix(".holo3d").is_some_and(|stem| !stem.is_empty() && !stem.ends_with('/')) => file,
-        Some(Value::Text(file)) if [".glb", ".gltf", ".fbx", ".obj", ".stl", ".blend"].iter().any(|end| file.to_ascii_lowercase().ends_with(end)) => {
-            return Err(refused(format!("« {file} » n'est pas encore prêt pour une page : prépare-le avec « holo prepare modele.glb chaise.holo3d », puis écris source: \"chaise.holo3d\" (un autre format s'enregistre d'abord en .glb, par exemple avec Blender)")))
-        }
-        _ => return Err(refused("« Model » attend « source » : un objet rangé à côté du fichier, fait par « holo prepare », comme source: \"chaise.holo3d\"".into())),
-    };
-    let label = match block.argument("label").map(|a| &a.value) {
-        Some(Value::Text(label)) if !label.trim().is_empty() => label,
-        _ => return Err(refused("« Model » attend « label » : ce qu'est l'objet, pour qui ne le voit pas, comme label: \"Une chaise à bascule en bois\"".into())),
-    };
-    if label.chars().count() > LABEL_MAX || label.contains('\n') {
-        return Err(refused(format!("« Model(label: …) » est un texte d'une ligne, de {LABEL_MAX} caractères au plus")));
+    if let Some(place) = block.arguments.iter().find(|a| a.name.as_deref().is_some_and(|name| crate::room::PLACE.contains(&name))) {
+        return Err(Error { message: format!("« {}: » pose un objet dans une pièce : mets ce « Model » dans Room(width: 5m, depth: 4m, children: [ … ])", place.name.as_deref().unwrap_or_default()), pos: place.pos });
     }
-    if label.contains('{') {
-        return Err(refused("« Model(label: …) » est un texte fixe : il ne montre pas de valeur « {…} »".into()));
-    }
+    let source = source_of(block).map_err(refused)?;
+    let label = label_of(block).map_err(refused)?;
     let through = through(block).map_err(refused)?;
-    let (how, open, close, matter, point) = if french {
-        ("Touche pour agrandir, glisse pour tourner, pince pour t'approcher. Au clavier : Entrée, les flèches, + et −.", "Agrandir", "Fermer", "Dans la matière", "un point : {} mm")
-    } else {
-        ("Tap to enlarge, drag to turn, pinch to get closer. On a keyboard: Enter, the arrows, + and −.", "Enlarge", "Close", "Inside the matter", "one point: {} mm")
-    };
-    let (base, label) = (escape(base), escape(label));
+    let (base, words, how, label) = (escape(base), words(label, french), how(french), escape(label));
     let stem = escape(source.trim_end_matches(".holo3d"));
     // Sa matière se traverse (ADR-124) : par où, et ce que dit le panneau pendant la traversée.
     let through = through.map_or(String::new(), |sides| {
@@ -49,8 +32,55 @@ pub fn html(block: &Block, classes: &str, name: &str, base: &str, french: bool) 
         format!(" data-through=\"{sides}\" data-inside=\"{inside}\" data-exit=\"{exit}\" data-beyond=\"{beyond}\"")
     });
     Ok(format!(
-        "<div class=\"{classes}\"{name} data-model=\"{base}{stem}\" data-label=\"{label}\" data-open=\"{open}\" data-close=\"{close}\" data-matter=\"{matter}\" data-point=\"{point}\"{through}><img class=\"holo-model-photo\" src=\"{base}{stem}.jpg\" alt=\"{label}\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>{how}</p></div>"
+        "<div class=\"{classes}\"{name} data-model=\"{base}{stem}\"{words}{through}><img class=\"holo-model-photo\" src=\"{base}{stem}.jpg\" alt=\"{label}\" loading=\"lazy\" decoding=\"async\"><p class=\"holo-model-how\" hidden>{how}</p></div>"
     ))
+}
+
+/// Un fichier fait par `holo prepare`, rangé à côté de la page.
+pub fn is_prepared(file: &str) -> bool {
+    path_on(file) && !file.ends_with(".light.holo3d") && !file.ends_with(".fine.holo3d") && file.strip_suffix(".holo3d").is_some_and(|stem| !stem.is_empty() && !stem.ends_with('/'))
+}
+
+pub fn source_of(block: &Block) -> Result<&str, String> {
+    match block.argument("source").map(|a| &a.value) {
+        Some(Value::Text(file)) if is_prepared(file) => Ok(file),
+        Some(Value::Text(file)) if [".glb", ".gltf", ".fbx", ".obj", ".stl", ".blend"].iter().any(|end| file.to_ascii_lowercase().ends_with(end)) => {
+            Err(format!("« {file} » n'est pas encore prêt pour une page : prépare-le avec « holo prepare modele.glb chaise.holo3d », puis écris source: \"chaise.holo3d\" (un autre format s'enregistre d'abord en .glb, par exemple avec Blender)"))
+        }
+        _ => Err("« Model » attend « source » : un objet rangé à côté du fichier, fait par « holo prepare », comme source: \"chaise.holo3d\"".into()),
+    }
+}
+
+/// Ce que montre un `Model` ou une `Room`, pour qui ne le voit pas.
+pub fn label_of(block: &Block) -> Result<&str, String> {
+    let kind = &block.name;
+    let label = match block.argument("label").map(|a| &a.value) {
+        Some(Value::Text(label)) if !label.trim().is_empty() => label,
+        _ if kind == "Room" => return Err("« Room » attend « label » : ce qu'est la pièce, pour qui ne la voit pas, comme label: \"Mon salon\"".into()),
+        _ => return Err("« Model » attend « label » : ce qu'est l'objet, pour qui ne le voit pas, comme label: \"Une chaise à bascule en bois\"".into()),
+    };
+    if label.chars().count() > LABEL_MAX || label.contains('\n') {
+        return Err(format!("« {kind}(label: …) » est un texte d'une ligne, de {LABEL_MAX} caractères au plus"));
+    }
+    if label.contains('{') {
+        return Err(format!("« {kind}(label: …) » est un texte fixe : il ne montre pas de valeur « {{…}} »"));
+    }
+    Ok(label)
+}
+
+/// Ce que `web/model.js` dit au visiteur : le nom de l'objet, ses boutons, et la matière vue de près.
+pub fn words(label: &str, french: bool) -> String {
+    let (open, close, matter, point) = if french { ("Agrandir", "Fermer", "Dans la matière", "un point : {} mm") } else { ("Enlarge", "Close", "Inside the matter", "one point: {} mm") };
+    format!(" data-label=\"{}\" data-open=\"{open}\" data-close=\"{close}\" data-matter=\"{matter}\" data-point=\"{point}\"", escape(label))
+}
+
+/// Le mode d'emploi, montré jusqu'au premier geste.
+pub fn how(french: bool) -> &'static str {
+    if french {
+        "Touche pour agrandir, glisse pour tourner, pince pour t'approcher. Au clavier : Entrée, les flèches, + et −."
+    } else {
+        "Tap to enlarge, drag to turn, pinch to get closer. On a keyboard: Enter, the arrows, + and −."
+    }
 }
 
 /// `through: all`, ou les côtés par où l'on entre dans la matière : `through: top`, `through: [left, right]`.
@@ -112,7 +142,9 @@ mod tests {
             ("Model(source: \"../chaise.holo3d\", label: \"x\")", "attend « source »"),
             ("Model(source: \"https://x.fr/chaise.holo3d\", label: \"x\")", "attend « source »"),
             ("Model(\"chaise.holo3d\", label: \"x\")", "est nommé"),
-            ("Model(source: \"chaise.holo3d\", label: \"x\", turn: true)", "turn"),
+            ("Model(source: \"chaise.holo3d\", label: \"x\", tilt: true)", "tilt"),
+            ("Model(source: \"chaise.holo3d\", label: \"x\", turn: 90deg)", "pose un objet dans une pièce"),
+            ("Model(source: \"chaise.holo3d\", label: \"x\", at: [0m, 0m])", "dans Room("),
         ] {
             let said = refused(model);
             assert!(said.contains(why), "{model} : {said}");

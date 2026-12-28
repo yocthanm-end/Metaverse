@@ -198,17 +198,12 @@ impl Stage {
         self.bind_group = lit(device, &self.layout, &self.lights, &self.sun, &self.front.view);
     }
 
-    /// Un objet de plus, posé à chacune de ces places : ses triangles et ses images ne prennent la mémoire
-    /// qu'une fois. Rend son numéro.
-    pub(super) fn add(&mut self, device: &wgpu::Device, object: Object, mesh: &Mesh, places: &[Place]) -> usize {
-        let number = self.objects.len();
-        for place in places {
-            self.placed.push(Placed { object: number, place: *place, first: self.spots.len() as u32 });
-            self.spots.extend(spots(mesh, *place));
-        }
-        self.objects.push(object);
+    /// Pose cet objet (`mesh`, sa forme) ici. Posé plusieurs fois, ses triangles et ses images ne prennent
+    /// la mémoire qu'une fois.
+    pub(super) fn put(&mut self, device: &wgpu::Device, object: usize, mesh: &Mesh, place: Place) {
+        self.placed.push(Placed { object, place, first: self.spots.len() as u32 });
+        self.spots.extend(spots(mesh, place));
         self.arrange(device);
-        number
     }
 
     /// La pièce, puis chaque objet posé.

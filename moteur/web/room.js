@@ -1,33 +1,75 @@
-// Une pièce meublée, à l'essai (PLAN-3D, « Après la chaise ») : ses murs et son sol, puis chaque meuble à
-// sa place, d'abord dans sa couleur unie, puis habillé de ses images.
-import { download } from "/model.js";
+// Une pièce meublée (`Room`, ADR-126) : la bâtir, poser chaque objet à sa place, puis l'habiller de ses
+// images, et suivre le garde des paliers. `web/model.js` s'occupe du reste, comme pour un objet seul.
+import { download, isModest } from "/model.js";
 
-// Les places d'un meuble : son pied, en mètres depuis le milieu du sol (à droite, en haut, vers nous), et de
-// combien de degrés il tourne vers la gauche. Le même meuble posé deux fois ne se télécharge qu'une.
-const FURNITURE = [
-  ["147-canape", [0.35, 0, -1.19, 0]],
-  ["147-table", [0.35, 0, -0.2, 90]],
-  ["145-chaise", [1.5, 0, 0.6, -122]],
-  ["147-etagere", [-1.88, 0, -0.75, 90]],
-  ["147-plante", [1.8, 0, -1.3, 0]],
-  ["147-tableau", [0.35, 1.55, -1.7, 0]],
-  ["147-vase", [0.75, 0.39, -0.3, 0], [-1.9, 2.063, -1.1, 0]],
-  ["147-succulente", [0, 0.39, -0.1, 40], [-1.86, 1.282, -0.45, 200]],
-];
+// Une couleur de la page, quelle que soit sa forme, en #RRGGBB.
+function hex(color) {
+  const pen = document.createElement("canvas").getContext("2d");
+  pen.fillStyle = color;
+  pen.fillRect(0, 0, 1, 1);
+  return `#${[...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
 
-export async function showRoom(canvas, { engine, tier, folder = "/exemples/lecons/", signal }) {
-  const modest = tier ? tier === "light" : window.__holoWithoutWebGPU || !(await navigator.gpu?.requestAdapter().catch(() => null));
-  // La plante n'a qu'un fichier : ses feuilles ne se simplifient pas davantage.
-  const file = (name) => download(`${folder}${name}${modest && name !== "147-plante" ? ".light" : ""}.holo3d`, signal);
-  const furniture = FURNITURE.map(([name, ...places]) => ({ bytes: file(name), places }));
-  // Trois décodeurs à la fois : l'un ne fait pas attendre les autres, et l'appareil garde de quoi vivre.
+// `room` : ce que `src/room.rs` a écrit dans la page. Un objet : son fichier, sa place (vers la droite, vers
+// nous, sa hauteur), de combien il tourne, et le rang de celui qui le porte, toujours avant lui dans la liste.
+export async function showRoom(canvas, { engine, room, tier, signal }) {
+  const modest = tier ? tier === "light" : await isModest();
+  // Le même objet posé deux fois ne se télécharge qu'une.
+  const files = new Map();
+  const file = (stem) => {
+    if (!files.has(stem)) files.set(stem, download(`${stem}${modest ? ".light" : ""}.holo3d`, signal));
+    files.get(stem).catch(() => { /* celui qui l'attend le dira */ });
+    return files.get(stem);
+  };
+  const { size: [width, depth, height], walls, floor, tiles, things } = room;
+  const tiling = tiles ? file(tiles) : undefined;
+  for (const [stem] of things) file(stem);
   const { dress } = await import("/basis/images.js");
+  // Trois décodeurs à la fois : l'un ne fait pas attendre les autres, et l'appareil garde de quoi vivre.
+  const decoders = [0, 1, 2].map(() => Promise.resolve());
   const clothes = [];
-  const decoder = async () => { for (let job; (job = clothes.shift()) && !signal?.aborted; ) await dress(...job); };
-  clothes.push([await engine.start_room(canvas, 4.4, 3.4, 2.6, "#d8cfc2", await file("147-parquet"), tier), engine.place_images]);
-  for (const { bytes, places } of furniture) {
-    const { piece, images } = engine.add_piece(await bytes, places.flat());
-    if (images) clothes.push([images, (...ready) => engine.dress_piece(piece, ...ready)]);
+  let turn = 0;
+  const wear = ({ images, place }, skip = images.skip) => {
+    const mine = turn++ % decoders.length;
+    decoders[mine] = decoders[mine].then(() => signal?.aborted || dress({ ...images, skip }, (...ready) => { signal?.throwIfAborted(); return place(...ready); }));
+  };
+  const add = (images, place, again) => {
+    if (!images) return;
+    clothes.push({ images, place, again });
+    wear(clothes.at(-1));
+  };
+  add(await engine.start_room(canvas, width, depth, height, hex(walls), hex(floor), await tiling, tier), engine.place_images, engine.await_images);
+  const pieces = new Map();
+  const placed = [];
+  for (const [stem, right, front, up, degrees, on] of things) {
+    if (!pieces.has(stem)) {
+      const bytes = await file(stem);
+      signal?.throwIfAborted();
+      const { piece, images } = engine.add_piece(bytes);
+      pieces.set(stem, piece);
+      files.delete(stem);
+      add(images, (...ready) => engine.dress_piece(piece, ...ready), () => engine.await_piece(piece));
+    }
+    placed.push(engine.put_piece(pieces.get(stem), right, front, up ?? undefined, degrees, on === null ? undefined : placed[on]));
   }
-  await Promise.all([decoder(), decoder(), decoder()]);
+  engine.room_furnished();
+  // Le garde change de palier : les images de chaque objet changent de taille avec lui.
+  let [stale, busy] = [false, true];
+  const follow = async () => {
+    while (stale && !signal?.aborted) {
+      stale = false;
+      for (const one of clothes) {
+        const skip = one.again();
+        if (skip !== undefined) wear(one, skip);
+      }
+      await Promise.all(decoders);
+    }
+    busy = false;
+  };
+  engine.on_settings(() => {
+    stale = true;
+    if (!busy) { busy = true; follow(); }
+  });
+  await Promise.all(decoders);
+  follow();
 }

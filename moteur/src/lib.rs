@@ -63,6 +63,8 @@ pub mod shared;
 pub mod sketch;
 /// Un objet en trois dimensions dans la page (ADR-123).
 pub mod model;
+/// Une pièce meublée dans la page (`Room`, ADR-126).
+pub mod room;
 /// Les objets pleins (ADR-049) : la caméra, les formes, les couleurs.
 pub mod solid;
 /// Une scène : une pièce, des objets posés dedans, et les ombres qu’ils se font (PLAN-3D).

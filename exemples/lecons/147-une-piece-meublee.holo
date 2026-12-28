@@ -1,0 +1,57 @@
+// Leçon 147 — Une pièce meublée
+//
+// Ce qu'on apprend :
+//   Room(label: "…", width: 4.4m, depth: 3.4m, children: [ … ]) : une pièce, en mètres, comme en vrai.
+//   Dedans, des Model, le mot de la leçon 145. Rien d'autre à apprendre pour un meuble.
+//
+//   Où poser un meuble : imagine la pièce vue d'en haut, comme sur un plan.
+//     at: [1m, -1.5m]        à un mètre à droite du milieu, à un mètre et demi vers le fond
+//     at: [0m, -1.7m, 1.3m]  la troisième mesure est la hauteur : pour ce qu'on accroche à un mur
+//     turn: 90deg            le meuble tourne sur place, dans le sens des aiguilles d'une montre
+//   Un meuble ne traverse pas un mur : posé trop loin, il s'arrête contre lui.
+//
+//   on: Table                l'objet est posé sur la table, à la bonne hauteur ; at: part alors du milieu
+//                            de la table, et si elle tourne, il tourne avec elle
+//   on: Shelf, at: [0m, 0m, 1.5m]   sur une étagère : lâché à 1,5 m, il descend jusqu'à la planche dessous
+//
+//   height: est la hauteur des murs (2.5m si on ne dit rien). floor: est un sol fait par holo prepare,
+//   ou une couleur ; walls: est la couleur des murs.
+//   Les ombres se font toutes seules. Sans carte graphique, on voit la photo de chaque meuble.
+//
+// À essayer :
+//   Écris turn: 45deg pour la table : le vase et le petit pot tournent avec elle.
+//   Mets le grand vase par terre : enlève on: Shelf, et choisis sa place avec at:.
+//   Change walls: pour "#7f9c8c", un vert.
+//
+// Les meubles viennent de Poly Haven (licence CC0) ; chaque fichier dit son auteur.
+// (Les styles tout en bas servent à rendre la leçon lisible : voir la leçon 5.)
+
+Page(
+  title: "Leçon 147 : une pièce meublée",
+  children: [
+    H1("Une pièce meublée"),
+    P("Glisse pour tourner, pince pour t'approcher d'un meuble. Touche la pièce pour la voir en grand."),
+    Room(label: "Un petit salon au parquet clair", width: 4.4m, depth: 3.4m, height: 2.6m, floor: "147-parquet.holo3d", walls: "#d8cfc2", children: [
+      Model(source: "147-canape.holo3d", label: "Un canapé en cuir noir", at: [0.35m, -1.7m]),
+      Model(name: Table, source: "147-table.holo3d", label: "Une table basse en bois et en béton", at: [0.35m, -0.2m], turn: 90deg),
+      Model(source: "145-chaise.holo3d", label: "Une chaise à bascule en bois sombre", at: [1.5m, 0.6m], turn: 122deg),
+      Model(name: Shelf, source: "147-etagere.holo3d", label: "Une grande étagère en bois usé", at: [-2.2m, -0.75m], turn: -90deg),
+      Model(source: "147-plante.holo3d", label: "Une plante dans un pot en terre", at: [1.8m, -1.3m]),
+      Model(source: "147-tableau.holo3d", label: "Un tableau de paysage dans un cadre doré", at: [0.35m, -1.7m, 1.3m]),
+      Model(source: "147-vase.holo3d", label: "Un vase blanc sur la table", on: Table, at: [-10cm, -40cm]),
+      Model(source: "147-succulente.holo3d", label: "Une petite plante grasse sur la table", on: Table, at: [10cm, 35cm]),
+      Model(source: "147-vase.holo3d", label: "Le même vase en haut de l'étagère", on: Shelf, at: [35cm, 0m]),
+      Model(source: "147-succulente.holo3d", label: "La même plante grasse sur une planche", on: Shelf, at: [-30cm, 0m, 1.5m], turn: 160deg),
+    ]),
+
+    Hr(),
+    Row(gap: 16px, align: between, children: [
+      A("← Leçon 146 : un objet traversé de partout", to: "146-un-objet-traverse-de-partout.holo"),
+      A("Leçon 1 : une page →", to: "01-page.holo"),
+    ]),
+  ],
+)
+Page { background: #101020; color: white; font-family: Georgia, serif; padding: 24px 16px; }
+H1 { color: #E9B44C; font-size: 28px; }
+A { color: #8fd3ff; }
+Room { aspect-ratio: 4/3; }

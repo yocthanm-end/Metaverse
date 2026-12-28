@@ -53,7 +53,11 @@ nav a:focus-visible{outline:2px solid #fff;outline-offset:2px}</style>
       } else if (params.get("solid") === "room") {
         document.querySelector("main h1").textContent = "Une pièce meublée";
         document.getElementById("world").setAttribute("aria-label", "Une pièce meublée : glisse pour la tourner, pince ou utilise la molette pour t'approcher d'un meuble");
-        await (await import("/room.js")).showRoom(document.getElementById("world"), { engine, tier: params.get("tier") ?? undefined });
+        // Celle de la leçon 147, telle que sa page la décrit.
+        const lesson = await (await fetch("/exemples/lecons/147-une-piece-meublee.holo", { headers: { accept: "text/plain" } })).text();
+        const page = new DOMParser().parseFromString(engine.flat_view(lesson, "/exemples/lecons/"), "text/html");
+        const room = JSON.parse(page.querySelector(".holo-Room").dataset.room);
+        await (await import("/room.js")).showRoom(document.getElementById("world"), { engine, room, tier: params.get("tier") ?? undefined });
         window.__holoReady = true;
       } else await start_solid(document.getElementById("world"), params.get("solid"), params.get("tier") ?? undefined);
     } else await start_engine(document.getElementById("world"), await (await fetch(file, { headers: { accept: "text/plain" } })).text(), Number(params.get("zoom") ?? 0));
