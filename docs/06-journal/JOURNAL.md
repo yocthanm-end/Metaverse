@@ -6,6 +6,27 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-28 — `Visitor` : on entre dans la pièce et on y marche (leçon 148)
+
+- Contexte : la suite de la pièce meublée. Yocthan a voulu voir les mots d'abord, puis les a éprouvés par un exemple : une pièce reconstitue un crime, la victime y est, et moi j'arrive. Le visiteur est donc la personne devant l'écran ; un personnage est quelqu'un que l'auteur a mis là ; l'avatar est ce que le visiteur porte. Yocthan : garder ou changer d'apparence « ça doit être un élément du langage », et « pourquoi pas Avatar ». Puis : « Oui, construis Visitor avec avatar et la leçon 148 ».
+- Fait (`ADR-127`) :
+  - **`Visitor(at:, avatar:, view:)`** dans une `Room`. Dans la page, rien ne change ; toucher la pièce l'ouvre en grand, et on y marche.
+  - **Au doigt, à la souris et au clavier** : toucher le sol, le pouce à gauche, les flèches, glisser pour regarder, pincer ou rouler la molette, et une liste « Aller vers » pour qui ne voit pas la pièce.
+  - **On ne traverse ni mur ni meuble**, la caméra non plus. Le chemin contourne les meubles ; un avatar de 15 cm passe sous la table.
+  - **`own`** est un point lumineux, qui éclaire autour de lui ; un objet préparé peut le remplacer, au choix du visiteur.
+  - La leçon 148, le guide, les noms, le tableau (533 mots) dans le dépôt et en ligne.
+- Mesuré sur le PC : 60 images par seconde en marchant, en WebGPU (32 000 à 47 000 triangles, 115 à 126 Mo comptés) comme en WebGL 2 au palier léger (22 000 triangles, 75 Mo). Pas encore mesuré sur le téléphone.
+- Essais : sept essais Rust du visiteur ; dans Chrome, le nouvel essai `(Visitor)`, un contrôle par geste, et les neuf autres essais de la 3D ; la conformité.
+- Captures : [au téléphone](images/2026-12-28-lecon-148-telephone.jpg) (la page, l'entrée, le pouce, par ses yeux, en petite plante), [sur l'ordinateur](images/2026-12-28-lecon-148-ordinateur.jpg) (l'entrée, après un quart de tour, « Aller vers », par ses yeux devant l'étagère).
+- Erreurs commises, toutes corrigées avant la PR :
+  - La caméra se glissait dans l'étagère ouverte, entre deux planches : cinq regards ne suffisent pas à voir un montant fin. Elle vérifie maintenant aussi la place autour d'elle.
+  - Cette correction la faisait trembler d'un centimètre à chaque image contre un montant. La relecture l'a trouvé, pas les essais : le premier essai écrit pour le montrer passait quand même, parce qu'une table ne crée pas cette situation. Il a fallu refaire une étagère contre un mur.
+  - « Te voilà devant » était dit même si on avait repris la marche au pouce en chemin.
+  - Au premier jet, « Voir par mes yeux » ne partait pas : la boucle d'affichage se rendormait avant la première image.
+- Reste à faire : un corps humain dont les jambes bougent, les personnages de l'auteur (`Character`), une apparence qu'on garde d'un monde à l'autre ; mesurer les leçons 147 et 148 sur le Flip 5 quand Yocthan dit « test ».
+
+---
+
 ## 2026-12-27 — `Room` : une pièce meublée s'écrit en quelques lignes (leçon 147)
 
 - Contexte : le moteur savait dessiner la pièce, sans mot pour l'écrire. Claude a proposé les mots ; Yocthan : « Oui, construis Room avec sa leçon 147 ».

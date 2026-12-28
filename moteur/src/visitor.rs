@@ -461,23 +461,22 @@ impl Visitor {
                 let [_, right, up] = camera.rays(1.0).map(|side| side.map(|c| c * BERTH / (OPEN / 2.0).tan()));
                 let back = along(sub(camera.eye(), camera.target), [0.0, 1.0, 0.0], ABOVE);
                 let free = [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].into_iter().filter_map(|(a, b)| surface.wall(camera.target, along(along(back, right, a), up, b))).fold(f32::MAX, f32::min);
-                let free = (free * 0.94 - 0.04).max(0.02);
+                let mut free = (free * 0.94 - 0.04).clamp(0.02, self.behind);
+                let placed = |now: f32| Camera { target: along(camera.target, [0.0, 1.0, 0.0], ABOVE * now), distance: now, ..camera };
+                // Entre ces regards, il peut rester un montant tout contre l'œil : il s'arrête plus près de lui.
+                for _ in 0..16 {
+                    let short = free * BERTH - surface.gap(placed(free).eye()).unwrap_or(f32::MAX);
+                    if short <= 0.0 || free <= 0.02 {
+                        break;
+                    }
+                    free = (free - short.max(0.03)).max(0.02);
+                }
                 self.now += (self.behind - self.now) * (1.0 - (-dt / 0.25).exp());
                 if (self.behind - self.now).abs() < 2e-3 {
                     self.now = self.behind;
                 }
                 self.now = self.now.min(free);
-                let placed = |now: f32| Camera { target: along(camera.target, [0.0, 1.0, 0.0], ABOVE * now), distance: now, ..camera };
-                // Entre ces regards, il peut rester un montant tout contre elle : elle avance encore.
-                for _ in 0..8 {
-                    let short = self.now * BERTH - surface.gap(placed(self.now).eye()).unwrap_or(f32::MAX);
-                    if short <= 0.0 || self.now <= 0.02 {
-                        break;
-                    }
-                    self.now = (self.now - short.max(0.03)).max(0.02);
-                }
-                let camera = placed(self.now);
-                camera
+                placed(self.now)
             }
         };
         if let Some((from, part)) = self.travel.take() {
@@ -590,6 +589,33 @@ mod tests {
             (0..60).for_each(|_| visitor.advance(1.0 / 60.0, &mut camera, home(), &surface));
             assert!(!visitor.moving(), "il s'arrête");
         }
+    }
+
+    #[test]
+    fn the_camera_settles_wherever_he_stands() {
+        // Derrière lui, une étagère contre un mur : des montants de 3 cm, tous les 40 cm. La caméra ne se colle
+        // à aucun, se pose, et ne tremble pas.
+        let paint = Material::paint([0.5; 3]);
+        let board = |wide: f32, deep: f32| Mesh { vertices: cube(1.0, paint).vertices.iter().map(|v| crate::solid::Vertex { position: [v.position[0] * wide, v.position[1] * 2.4 + 1.2, v.position[2] * deep], ..*v }).collect(), indices: cube(1.0, paint).indices };
+        let shelf = (-5..6).fold(board(4.4, 0.03), |all, i| all.with(board(0.03, 0.3), [i as f32 * 0.4, 0.0, -0.15]));
+        let shelf = Mesh { vertices: shelf.vertices.iter().map(|v| crate::solid::Vertex { position: [v.position[0], v.position[1], v.position[2] + 1.1], ..*v }).collect(), indices: shelf.indices };
+        let surface = Surface::of(&shelf, &[shelf.triangles()]);
+        let mut close = 0;
+        for spot in 0..60 {
+            let mut visitor = Visitor::new(ground(&surface, TALL), [-1.0 + spot as f32 / 30.0, 0.0]);
+            let mut camera = home();
+            visitor.enter(Sight::Behind, camera, true);
+            (visitor.yaw, visitor.pitch) = (spot as f32 * 0.01 - 0.3, 0.1);
+            (0..200).for_each(|_| visitor.advance(1.0 / 60.0, &mut camera, home(), &surface));
+            assert!(camera.gap > 0.03, "à {} de l'étagère", camera.gap);
+            close += usize::from(visitor.now < visitor.behind);
+            let settled = camera;
+            for _ in 0..20 {
+                visitor.advance(1.0 / 60.0, &mut camera, home(), &surface);
+                assert_eq!(camera, settled, "elle tremble, vue de {:?}", visitor.at);
+            }
+        }
+        assert!(close > 10, "l'étagère n'a gêné la caméra que {close} fois");
     }
 
     #[test]
