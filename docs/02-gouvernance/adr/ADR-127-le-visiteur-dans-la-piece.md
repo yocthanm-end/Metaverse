@@ -60,7 +60,6 @@ Room(label: "My living room", width: 5m, depth: 4m, children: [
 - On est seul dans la pièce : ni personnage (`Character`), ni autres visiteurs.
 - Le sol est plat : on ne monte ni sur une marche, ni sur une table.
 - Mesuré sur le Flip 5 seulement (2026-12-28) : 59,4 à 59,5 images par seconde en marchant.
-- Vu de tout près, à la hauteur d'un très petit avatar, le reflet du soleil sur le parquet montre des petits carrés : ce sont ceux de l'image compressée.
 
 ## Preuves
 
@@ -68,7 +67,7 @@ Room(label: "My living room", width: 5m, depth: 4m, children: [
 |---|---|
 | Où l'on tient debout, le chemin autour de la table, le petit avatar qui passe dessous | `visitor::tests::the_ground_knows_the_walls_and_the_furniture`, `the_path_goes_around_the_table_and_a_tiny_visitor_goes_under` |
 | Ni lui ni la caméra n'entrent dans un mur ou un meuble, dans huit directions | `visitor::tests::walking_never_enters_the_furniture_nor_the_walls` |
-| Aller à l'endroit touché, s'arrêter devant un meuble et le regarder | `visitor::tests::a_touch_on_the_floor_brings_him_there` |
+| Aller à l'endroit touché, s'arrêter devant un meuble et le regarder ; plus loin d'un mur nu, pour ne pas voir que lui | `visitor::tests::a_touch_on_the_floor_brings_him_there` |
 | « Devant » est ce que montre l'écran, dans huit directions | `visitor::tests::forward_is_where_the_camera_looks` |
 | Quitter la pièce ; changer de taille | `visitor::tests::leaving_shows_the_whole_room_again` |
 | Ce que la page reçoit, et chaque refus avec sa raison | `room::tests::a_room_with_a_visitor_says_how_to_walk_in`, `a_room_refuses_with_its_reason` |

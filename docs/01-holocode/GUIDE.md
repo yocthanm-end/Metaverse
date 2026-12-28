@@ -2712,7 +2712,7 @@ Room { aspect-ratio: 4/3; }
 
 - **`at:`** est l'endroit où il arrive, avec les mesures des meubles : vers la droite, puis vers nous, depuis le milieu de la pièce. C'est le seul réglage obligatoire. Il y a un `Visitor` au plus dans une pièce.
 - **Entrer** : dans la page, rien ne change, on tourne la pièce et la page défile. On touche la pièce : elle s'ouvre en grand, et on y est. Échap ou la croix rend la page.
-- **Marcher** : on touche ou on clique le sol, et il y va en contournant les meubles. Ou bien le pouce à gauche, ou les touches ↑ et ↓. On glisse pour regarder ; au clavier, ← et →.
+- **Marcher** : on touche ou on clique le sol, et il y va en contournant les meubles. Toucher un meuble ou un mur l'amène devant. Ou bien le pouce à gauche, ou les touches ↑ et ↓. On glisse pour regarder ; au clavier, ← et →.
 - **On ne traverse rien**, ni un mur ni un meuble, et la vue non plus.
 - **`avatar:`** est son apparence.
   - Rien, ou `own` : chacun vient comme il est. Pour l'instant, c'est un point lumineux.

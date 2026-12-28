@@ -6,6 +6,8 @@ struct Lights {
     sun: mat4x4<f32>,
     // Entre deux lectures de l'ombre du soleil, en part de son image ; puis combien de lectures par côté.
     soft: vec4<f32>,
+    // La lumière que le sol et les murs renvoient (`Room::glow`), puis 1.
+    bounce: vec4<f32>,
     // Le visiteur (`Visitor`, ADR-127) : le milieu de son point lumineux, et la force de sa lumière ; le pied
     // de son avatar, et la moitié de sa largeur ; puis l'endroit où il va, et 1 tant qu'il y va. En x de
     // `body`, ce que mesure son point lumineux ; 0 quand on ne le voit pas.
@@ -91,15 +93,22 @@ fn under(world: vec3<f32>, first: f32) -> f32 {
     return 1.0 - 0.6 * exp(-0.7 * dot(away.xz, away.xz) - max(away.y, 0.0));
 }
 
+fn around(o: Output, sky_seen: f32, first: f32) -> Around {
+    // Le soleil ne fait qu'une lueur sur le parquet : plus serré, son reflet brûle, et montre les petits
+    // carrés d'une image compressée. La pièce a les premières cases de la table.
+    let smoothest = select(0.05, 0.5, first == 0.0);
+    return Around(sun_seen(o.world, normalize(o.normal)), sky_seen * under(o.world, first), smoothest, lights.lamp, lights.bounce);
+}
+
 @fragment
 fn fs_scene(o: Output, @location(6) sky_seen: f32, @location(7) @interpolate(flat) state: vec4<f32>) -> @location(0) vec4<f32> {
-    return lit(o, sun_seen(o.world, normalize(o.normal)), sky_seen * under(o.world, state.w), lights.lamp);
+    return lit(o, around(o, sky_seen, state.w));
 }
 
 // Le même partage des pixels que `fs_passing`, pour cet objet seul.
 @fragment
 fn fs_scene_passing(o: Output, @location(6) sky_seen: f32, @location(7) @interpolate(flat) state: vec4<f32>) -> @location(0) vec4<f32> {
-    let color = lit(o, sun_seen(o.world, normalize(o.normal)), sky_seen * under(o.world, state.w), lights.lamp);
+    let color = lit(o, around(o, sky_seen, state.w));
     if ((turn_of(o.clip) < state.y) == (state.z > 0.5)) { discard; }
     return color;
 }

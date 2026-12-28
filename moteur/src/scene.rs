@@ -138,6 +138,27 @@ impl Room {
         let [width, depth, height] = self.size;
         ([0.0, height * 0.42, 0.0], (width * width + depth * depth + height * height).sqrt() * 0.4)
     }
+    /// La lumière que le sol et les murs renvoient, chacun à sa couleur et selon sa surface : sans elle, un
+    /// mur à l'ombre ne recevrait que le bleu du ciel, et serait gris. Elle rebondit plusieurs fois avant de
+    /// s'échapper par le haut.
+    pub fn glow(&self) -> Vec3 {
+        use crate::sky::{on_matte, SUN, SUN_COLOR};
+        let [up, side] = [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]].map(on_matte);
+        // Les meubles cachent une partie du sol au soleil ; un seul mur sur deux le voit.
+        let [floor, wall] = [SUN[1] * 0.7, (SUN[0] + SUN[2]) / 4.0];
+        let [width, depth, height] = self.size;
+        let part = width * depth / (width * depth + 2.0 * (width + depth) * height);
+        [0, 1, 2].map(|i| {
+            let [on_floor, on_walls] = [self.floor.color[i] * part, self.walls.color[i] * (1.0 - part)];
+            let sun = SUN_COLOR[i] / std::f32::consts::PI;
+            let first = on_floor * (sun * floor + up[i]) + on_walls * (sun * wall + side[i]);
+            first / (1.0 - (on_floor + on_walls) * 0.8)
+        })
+    }
+    /// Cet endroit est sur un mur, ou sur sa plinthe.
+    pub fn on_wall(&self, at: Vec3) -> bool {
+        [(at[0], self.size[0]), (at[2], self.size[1])].into_iter().any(|(at, side)| side / 2.0 - at.abs() < SKIRTING[1] + 0.005)
+    }
     /// Où cet objet se pose. Il ne traverse pas un mur : il s'arrête contre lui. `on` : l'objet qui le porte,
     /// combien de triangles a sa forme la plus fine, et où il est ; on descend alors jusqu'à ce qu'on
     /// touche, ou jusqu'au sol s'il n'y a rien dessous.
@@ -251,6 +272,19 @@ mod tests {
     }
     fn room(tile: Option<f32>) -> Room {
         Room { size: [4.0, 3.0, 2.5], walls: Material::paint([0.7; 3]), floor: Material::paint([0.3, 0.2, 0.1]), tile }
+    }
+
+    #[test]
+    fn the_shade_of_a_room_takes_the_color_of_its_floor_and_walls() {
+        let paint = |hex: [u8; 3]| Material::paint(crate::solid::linear(hex));
+        let beige = Room { walls: paint([0xd8, 0xcf, 0xc2]), floor: paint([0x9a, 0x70, 0x48]), ..room(None) };
+        let [red, green, blue] = beige.glow();
+        assert!(red > green && green > blue && red > blue * 1.25, "elle est chaude : {red} {green} {blue}");
+        assert!((0.15..0.8).contains(&green), "ni nulle, ni plus forte que le ciel : {green}");
+        assert_eq!(Room { walls: paint([0; 3]), floor: paint([0; 3]), ..beige }.glow(), [0.0; 3], "tout noir, elle ne renvoie rien");
+        let [width, depth, height] = beige.size;
+        assert!(beige.on_wall([width / 2.0, 1.0, 0.0]) && beige.on_wall([0.0, height, 0.006 - depth / 2.0]));
+        assert!(!beige.on_wall([width / 2.0 - 0.1, 1.0, 0.0]) && !beige.on_wall([0.0; 3]));
     }
 
     #[test]

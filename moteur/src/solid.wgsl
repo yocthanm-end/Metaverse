@@ -149,7 +149,7 @@ fn embossed(o: Output, relief: vec2<f32>) -> vec3<f32> {
 // 2014). Les deux niveaux se partagent les pixels : ni trou, ni transparence à trier.
 @fragment
 fn fs_passing(o: Output) -> @location(0) vec4<f32> {
-    let color = lit(o, 1.0, 1.0, vec4<f32>(0.0));
+    let color = lit(o, alone());
     if ((turn_of(o.clip) < frame.middle.w) == (frame.right.w > 0.5)) { discard; }
     return color;
 }
@@ -160,7 +160,7 @@ fn turn_of(clip: vec4<f32>) -> f32 {
 
 @fragment
 fn fs(o: Output) -> @location(0) vec4<f32> {
-    return lit(o, 1.0, 1.0, vec4<f32>(0.0));
+    return lit(o, alone());
 }
 
 // La matière vue de tout près (`detail::grain`) : chaque point de ses images devient une bille à sa
@@ -226,9 +226,25 @@ fn grain(place: vec2<f32>) -> Grain {
     return g;
 }
 
-// `sun_seen`, `sky_seen` : la part de leur lumière que rien ne cache. `lamp` : où est le point lumineux d'un
-// visiteur (`Visitor`, ADR-127), et sa force ; 0 quand il n'y en a pas.
-fn lit(o: Output, sun_seen: f32, sky_seen: f32, lamp: vec4<f32>) -> vec4<f32> {
+// Ce qui entoure un objet, dans une scène.
+struct Around {
+    // La part de leur lumière que rien ne cache.
+    sun_seen: f32,
+    sky_seen: f32,
+    // Le reflet du soleil n'est jamais plus serré que cette rugosité.
+    smoothest: f32,
+    // Où est le point lumineux d'un visiteur (`Visitor`, ADR-127), et sa force ; 0 quand il n'y en a pas.
+    lamp: vec4<f32>,
+    // La lumière que le sol et les murs renvoient ; w vaut 1 dans une pièce.
+    bounce: vec4<f32>,
+};
+
+// Un objet seul. Sous 0,05, l'éclat du soleil serait plus petit qu'un pixel et scintillerait.
+fn alone() -> Around {
+    return Around(1.0, 1.0, 0.05, vec4<f32>(0.0), vec4<f32>(0.0));
+}
+
+fn lit(o: Output, around: Around) -> vec4<f32> {
     // Les parenthèses comptent : sans elles, WebGPU lit « < » comme le début d'un type.
     let has = select(vec3<bool>(false), (o.images.xyz < vec3<u32>(255u)), frame.sun_color.w > 0.5);
     // Lues même quand elles ne servent pas : une image ne se lit pas derrière une condition.
@@ -247,7 +263,6 @@ fn lit(o: Output, sun_seen: f32, sky_seen: f32, lamp: vec4<f32>) -> vec4<f32> {
     let halfway = normalize(to_sun + to_eye);
     let eye_angle = clamp(dot(n, to_eye), 0.001, 1.0);
     let sun_angle = max(dot(n, to_sun), 0.0);
-    // Sous 0,05, l'éclat du soleil serait plus petit qu'un pixel et scintillerait.
     let roughness = clamp(surface.y, 0.05, 1.0);
     let metal = surface.z;
     // Un métal n'a que des reflets, à sa couleur ; le reste reflète 4 % et montre sa couleur.
@@ -255,7 +270,8 @@ fn lit(o: Output, sun_seen: f32, sky_seen: f32, lamp: vec4<f32>) -> vec4<f32> {
     let mirror = mix(vec3<f32>(0.04), base, metal);
 
     // Le soleil : GGX, Smith et Schlick, les formules de glTF 2.0 (annexe B).
-    let a = roughness * roughness;
+    let sun_rough = max(roughness, around.smoothest);
+    let a = sun_rough * sun_rough;
     let a2 = a * a;
     let facing = max(dot(n, halfway), 0.0);
     let bump = facing * facing * (a2 - 1.0) + 1.0;
@@ -269,19 +285,25 @@ fn lit(o: Output, sun_seen: f32, sky_seen: f32, lamp: vec4<f32>) -> vec4<f32> {
     let level = roughness * f32(ROUGH - 1);
     let below = i32(floor(level));
     let reflected = reflect(-to_eye, n);
-    let reflection = mix(sky_layer(reflected, below), sky_layer(reflected, min(below + 1, ROUGH - 1)), fract(level));
+    let mirrored = mix(sky_layer(reflected, below), sky_layer(reflected, min(below + 1, ROUGH - 1)), fract(level));
+    // Dans une pièce, le ciel n'est qu'au-dessus : à hauteur d'horizon, il y a les autres murs.
+    let above = mix(1.0, 0.65 + 0.3 * n.y, around.bounce.w);
+    let reflection = mix(mirrored, around.bounce.rgb, around.bounce.w * (1.0 - smoothstep(0.1, 0.7, reflected.y)));
     // La part du reflet qui arrive à l'œil : l'approximation de Karis (Unreal, 2014), sans image de plus.
     let r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
     let k = min(r.x * r.x, exp2(-9.28 * eye_angle)) * r.x + r.y;
     let share = mirror * (-1.04 * k + r.z) + (1.04 * k + r.w);
     // Le ciel n'entre pas dans les creux que l'image de surface met à l'ombre.
-    let skylight = surface.x * (matte * (1.0 - share) * sky_layer(n, ROUGH) + share * reflection);
+    let skylight = surface.x * (matte * (1.0 - share) * sky_layer(n, ROUGH) * above + share * reflection);
 
-    let to_lamp = lamp.xyz - o.world;
+    // Le reste vient du sol et des murs, moins dans un recoin.
+    let bounced = matte * around.bounce.rgb * (surface.x * (1.0 - above) * (0.3 + 0.7 * around.sky_seen));
+
+    let to_lamp = around.lamp.xyz - o.world;
     let lamp_far = dot(to_lamp, to_lamp);
-    let lamplight = matte * vec3<f32>(1.0, 0.7, 0.38) * (lamp.w * max(dot(n, to_lamp), 0.0) * inverseSqrt(max(lamp_far, 1e-4)) / (lamp_far + 0.2));
+    let lamplight = matte * vec3<f32>(1.0, 0.7, 0.38) * (around.lamp.w * max(dot(n, to_lamp), 0.0) * inverseSqrt(max(lamp_far, 1e-4)) / (lamp_far + 0.2));
 
-    return shown(sunlight * sun_seen + skylight * sky_seen + lamplight);
+    return shown(sunlight * around.sun_seen + skylight * around.sky_seen + bounced + lamplight);
 }
 
 // Dans la matière (ADR-124) : l'œil a passé la surface. Autour de lui, des points à la couleur de

@@ -6,6 +6,22 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-28 — Les murs de la pièce, revus après l'essai de Yocthan sur le Flip 5
+
+- Contexte : « il y a certaines choses qui ne marchent pas. Les murs, notamment. » Les essais ont été refaits sur son téléphone, contre les quatre murs, d'un seul doigt.
+- Ce qui marchait : on s'arrête à 20 cm de chaque mur, on glisse le long, la caméra ne passe jamais derrière.
+- Ce qui n'allait pas, corrigé dans la PR 13 :
+  - **Les murs à l'ombre étaient gris**, et la plinthe bleue. Ils ne recevaient que la lumière du ciel. Dans une vraie pièce, le sol et les murs au soleil se renvoient de la lumière : la pièce la calcule d'après ses couleurs et ses mesures (`Room::glow`), et à hauteur d'horizon on ne voit plus le ciel mais les autres murs.
+  - **Le reflet du soleil brûlait sur le parquet** et montrait les petits carrés de l'image compressée. Il n'est plus qu'une lueur.
+  - **Toucher un mur nu amenait le nez dessus** : on s'arrête maintenant à un peu plus d'un mètre.
+- Essais : 425 essais Rust ; dans Chrome, les quatre `(3D`, `(Room)`, `(Visitor)` et les quatre `(Model)`. L'essai de la pièce regarde maintenant la couleur d'un mur à l'ombre.
+- Mesuré de nouveau sur le Flip 5 : 59,4 images par seconde en marchant par ses yeux, 59,6 de dos, aucune image au repos, 112 Mo comptés au palier haut. En tournant la tête, 50,8 : l'appareil a changé de palier pendant ces six secondes et chargé des images plus fines, c'est sans doute la cause. À remesurer.
+- Capture, sur le Flip 5, avant puis après, trois fois : [les murs](images/2026-12-28-murs-avant-apres.jpg).
+- Erreur commise : après les premières mesures, l'onglet laissé ouvert sur son téléphone était abîmé par les deux doigts simulés : sourd aux gestes, agrandi cinq fois sur un mur. C'est sans doute ce que Yocthan a vu d'abord. Désormais, un onglet touché à deux doigts simulés est fermé, et on lui laisse un onglet neuf, vérifié.
+- Pas vérifié : un vrai pincement. Android ne laisse pas l'ordinateur simuler deux vrais doigts.
+
+---
+
 ## 2026-12-28 — `Visitor` : on entre dans la pièce et on y marche (leçon 148)
 
 - Contexte : la suite de la pièce meublée. Yocthan a voulu voir les mots d'abord, puis les a éprouvés par un exemple : une pièce reconstitue un crime, la victime y est, et moi j'arrive. Le visiteur est donc la personne devant l'écran ; un personnage est quelqu'un que l'auteur a mis là ; l'avatar est ce que le visiteur porte. Yocthan : garder ou changer d'apparence « ça doit être un élément du langage », et « pourquoi pas Avatar ». Puis : « Oui, construis Visitor avec avatar et la leçon 148 ».
@@ -26,7 +42,7 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
   - Au premier jet, « Voir par mes yeux » ne partait pas : la boucle d'affichage se rendormait avant la première image.
   - Dos à un mur, pincer ne rapprochait pas la vue : le mur retenait déjà la caméra plus près que ce que le geste demandait. Vu sur le Flip 5.
   - La première PR était rouge en ligne : l'essai ne laissait pas assez de temps à une machine sans carte graphique, et ses deux doigts simulés cassaient l'essai suivant. C'est un défaut de Chrome piloté, déjà noté plus loin dans `browser-tests.mjs`. L'essai a maintenant son onglet et de petits écrans.
-- Reste à faire : un corps humain dont les jambes bougent, les personnages de l'auteur (`Character`), une apparence qu'on garde d'un monde à l'autre ; le reflet du soleil en petits carrés sur le parquet, vu à hauteur de plante.
+- Reste à faire : un corps humain dont les jambes bougent, les personnages de l'auteur (`Character`), une apparence qu'on garde d'un monde à l'autre.
 
 ---
 

@@ -84,6 +84,11 @@ fn blurred(n: Vec3, lobe: &[(Vec3, f32)]) -> Vec3 {
     sum.map(|c| c / weight)
 }
 
+/// Ce que le ciel donne à une surface mate, tournée par là.
+pub fn on_matte(n: Vec3) -> Vec3 {
+    blurred(n, &lobe(None))
+}
+
 /// L'image entière, couche après couche : quatre nombres par point (rouge, vert, bleu, 1).
 pub fn image() -> Vec<f32> {
     let mut out = Vec::with_capacity(LAYERS * WIDTH * HEIGHT * 4);

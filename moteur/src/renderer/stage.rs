@@ -32,6 +32,7 @@ const ROWS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![6 => Float32x4
 struct Lights {
     sun: [[f32; 4]; 4],
     soft: [f32; 4],
+    bounce: [f32; 4],
     guest: Guest,
 }
 
@@ -86,6 +87,8 @@ pub(super) struct Stage {
     bind_group: wgpu::BindGroup,
     /// La boule que voient les lumières.
     ball: (Vec3, f32),
+    /// La lumière que la pièce renvoie (`Room::glow`).
+    bounce: Vec3,
     side: u32,
     sun: wgpu::TextureView,
     /// La table qu'on lit, celle qu'on calcule, et où l'on en est.
@@ -131,9 +134,9 @@ fn vertices(device: &wgpu::Device, contents: &[Instance]) -> wgpu::Buffer {
 }
 
 impl Stage {
-    /// `ball` : la boule qui contient la pièce ; `spots` : ses sommets ; `soft` : l'appareil sait remplir la
+    /// `ball` : la boule qui contient la pièce ; `bounce` : la lumière qu'elle renvoie ; `spots` : ses sommets ; `soft` : l'appareil sait remplir la
     /// table du ciel ; sinon, il n'y a que l'ombre du soleil.
-    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, [frame, images]: [&wgpu::BindGroupLayout; 2], ball: (Vec3, f32), spots: Vec<[Vec3; 2]>, side: u32, soft: bool) -> Stage {
+    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, [frame, images]: [&wgpu::BindGroupLayout; 2], (ball, bounce): ((Vec3, f32), Vec3), spots: Vec<[Vec3; 2]>, side: u32, soft: bool) -> Stage {
         use wgpu::ShaderStages;
         let module = |label, source: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let shader = module("scène", [include_str!("../solid.wgsl"), include_str!("../scene.wgsl")].concat());
@@ -201,6 +204,7 @@ impl Stage {
             layout,
             bind_group,
             ball,
+            bounce,
             side,
             sun,
             front,
@@ -277,9 +281,9 @@ impl Stage {
         }
         let mut encoder = device.create_command_encoder(&Default::default());
         if std::mem::take(&mut self.stale) {
-            let (center, radius) = self.ball;
+            let ((center, radius), [red, green, blue]) = (self.ball, self.bounce);
             // Le bord d'une ombre s'étale sur un centimètre et demi environ, quelle que soit la finesse.
-            let lights = Lights { sun: from_light(sky::SUN, center, radius), soft: [1.3 / self.side as f32, if self.side > 1024 { 4.0 } else { 3.0 }, 0.0, 0.0], guest: Guest::default() };
+            let lights = Lights { sun: from_light(sky::SUN, center, radius), soft: [1.3 / self.side as f32, if self.side > 1024 { 4.0 } else { 3.0 }, 0.0, 0.0], bounce: [red, green, blue, 1.0], guest: Guest::default() };
             queue.write_buffer(&self.lights, 0, bytemuck::bytes_of(&lights));
             if self.soft {
                 let rows = (self.spots.len() as u32).div_ceil(ROW).max(1);

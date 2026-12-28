@@ -15,7 +15,7 @@ use crate::navigation::Navigation;
 use crate::renderer::{Guest, Inside, Look, Renderer};
 use crate::scene::{self, Piece, Room};
 use crate::solid::{Camera, Paint, Sides, Surface, Vec3};
-use crate::visitor::{Body, Ground, Sight, Visitor};
+use crate::visitor::{Body, Ground, Sight, Visitor, STEP_BACK, WALL_BACK};
 
 /// Au-delà, les pixels coûtent cher sur un téléphone pour un gain invisible.
 const DENSITY_MAX: f64 = 2.0;
@@ -361,7 +361,7 @@ pub async fn start_room(canvas: HtmlCanvasElement, width: f32, depth: f32, heigh
         view.room = Some(room);
         let side = images.as_ref().map_or(ROOM_SIDE, |images| images.side as f32);
         view.surface = std::mem::take(&mut view.surface).hollow().finer(side / ROOM_SIDE);
-        renderer.open_stage((view.camera.center, view.camera.radius), spots, view.guard.settings().shadows);
+        renderer.open_stage((view.camera.center, view.camera.radius), room.glow(), spots, view.guard.settings().shadows);
         let (center, radius) = room.ball();
         view.camera = crate::solid::Camera::around(center, radius);
         expect_images(view, renderer, images, None, None)
@@ -500,11 +500,12 @@ pub fn walk_closer(factor: f32) -> Result<(), JsValue> {
 pub fn walk_to(x: f32, y: f32) -> Result<(), JsValue> {
     with_state(|state| {
         let (at, aspect) = seen_at(&state.canvas, x, y);
-        let View { camera, surface, host: Some(host), .. } = state.solid.as_mut().ok_or_else(|| JsValue::from_str("pas de pièce"))? else { return Ok(()) };
+        let View { camera, surface, room: Some(room), host: Some(host), .. } = state.solid.as_mut().ok_or_else(|| JsValue::from_str("pas de pièce"))? else { return Ok(()) };
         let (eye, toward) = (camera.eye(), camera.toward(at, aspect));
         if let Some(far) = surface.hit(eye, toward) {
-            let [x, y, z] = crate::solid::along(eye, toward, far);
-            host.visitor.go([x, z], y > 0.05);
+            let at = crate::solid::along(eye, toward, far);
+            let back = if room.on_wall(at) { WALL_BACK } else { STEP_BACK };
+            host.visitor.go([at[0], at[2]], (at[1] > 0.05).then_some(back));
         }
         Ok(())
     })?;
@@ -516,7 +517,7 @@ pub fn walk_to(x: f32, y: f32) -> Result<(), JsValue> {
 pub fn walk_to_piece(place: usize) -> Result<(), JsValue> {
     with_view(|view, _, _| {
         if let (Some(host), Some(piece)) = (view.host.as_mut(), view.pieces.get(place)) {
-            host.visitor.go([piece.center[0], piece.center[2]], true);
+            host.visitor.go([piece.center[0], piece.center[2]], Some(STEP_BACK));
         }
         Ok(())
     })?;

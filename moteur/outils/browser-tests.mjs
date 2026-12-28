@@ -3601,15 +3601,16 @@ const tests = [
     // ADR-126. Les places sont celles de la leçon 147, vues d'une fenêtre de 1000 × 700.
     const faults = [];
     const seen = [];
-    // La clarté autour de ces points, en moyenne sur neuf pixels.
-    const lights = async (places) => {
+    // La couleur autour de ces points, en moyenne sur neuf pixels ; puis leur clarté.
+    const colors = async (places) => {
       const shot = (await b.send("Page.captureScreenshot", { format: "png" })).result.data;
       return p.value(`(async () => {
         const image = await createImageBitmap(await (await fetch("data:image/png;base64,${shot}")).blob());
         const pen = new OffscreenCanvas(image.width, image.height).getContext("2d"); pen.drawImage(image, 0, 0);
-        return ${JSON.stringify(places)}.map(([x, y]) => { const d = pen.getImageData(x - 1, y - 1, 3, 3).data; let sum = 0; for (let i = 0; i < 36; i++) if (i % 4 < 3) sum += d[i]; return Math.round(sum / 9); });
+        return ${JSON.stringify(places)}.map(([x, y]) => { const d = pen.getImageData(x - 1, y - 1, 3, 3).data; const sum = [0, 0, 0]; for (let i = 0; i < 36; i++) if (i % 4 < 3) sum[i % 4] += d[i] / 9; return sum; });
       })()`);
     };
+    const lights = async (places) => (await colors(places)).map((color) => Math.round(color[0] + color[1] + color[2]));
     const frames = () => p.value(`import("/pkg/holo_engine.js").then((m) => m.frames_drawn())`);
     if (!phone) await b.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
     try {
@@ -3628,6 +3629,9 @@ const tests = [
         await p.value(`import("/pkg/holo_engine.js").then((m) => m.turn_solid(Math.PI, 0))`);
         await pause(600);
         const [through] = await lights([[500, 480]]);
+        // Les murs de ce côté sont à l'ombre : ils gardent leur couleur chaude, ils ne deviennent pas gris.
+        const [[red, , blue]] = await colors([[560, 200]]);
+        if (!(red > blue * 1.1 && red > 110)) faults.push(`${query} : le mur à l'ombre est gris ou noir (rouge ${Math.round(red)}, bleu ${Math.round(blue)})`);
         if (!(through > 60 && through < 480)) faults.push(`${query}, de dos : un mur nous cache la pièce (${through})`);
         await p.value(`import("/pkg/holo_engine.js").then((m) => m.turn_solid(-Math.PI, 0))`);
         // S'approcher du vase, jusqu'au bout : tout près, jamais dedans.

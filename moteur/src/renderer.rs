@@ -382,11 +382,11 @@ impl Renderer {
         }
     }
 
-    /// Pose une pièce : l'objet déjà là en est les murs et le sol. `spots` : ses sommets (`scene::spots`) ;
-    /// `shadows` : le côté de l'image des ombres.
-    pub fn open_stage(&mut self, ball: (Vec3, f32), spots: Vec<[Vec3; 2]>, shadows: u32) {
+    /// Pose une pièce : l'objet déjà là en est les murs et le sol. `glow` : la lumière qu'elle renvoie
+    /// (`Room::glow`) ; `spots` : ses sommets (`scene::spots`) ; `shadows` : le côté de l'image des ombres.
+    pub fn open_stage(&mut self, ball: (Vec3, f32), glow: Vec3, spots: Vec<[Vec3; 2]>, shadows: u32) {
         if let Some(solids) = self.solids.as_mut() {
-            solids.stage = Some(Stage::new(&self.device, self.config.format, [&solids.lens_layout, &solids.images_layout], ball, spots, shadows, self.adds));
+            solids.stage = Some(Stage::new(&self.device, self.config.format, [&solids.lens_layout, &solids.images_layout], (ball, glow), spots, shadows, self.adds));
         }
     }
 
