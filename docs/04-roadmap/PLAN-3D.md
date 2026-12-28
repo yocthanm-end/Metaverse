@@ -48,7 +48,9 @@ Elles viennent d'une réflexion de Yocthan avec Claude, le 2026-10-09, jugée bo
 
 ## Après la chaise (pas dans ce planning)
 
-**Une pièce meublée** (2026-12-27, choix de Yocthan : « on part sur une pièce meublée et après on va voir le reste ») : le moteur dessine plusieurs objets dans la même image, avec l'ombre du soleil et celle du ciel, calculées une fois. Page d'essai : `/mondes/big-bang.holo?solid=room`. Les mots sont décidés et construits le même jour : `Room(width:, depth:, children: [ Model(…, at:, turn:, on:) ])`, `ADR-126`, leçon 147. Ensuite viennent les blocs à assembler, puis un personnage que la caméra suit.
+**Une pièce meublée** (2026-12-27, choix de Yocthan : « on part sur une pièce meublée et après on va voir le reste ») : le moteur dessine plusieurs objets dans la même image, avec l'ombre du soleil et celle du ciel, calculées une fois. Page d'essai : `/mondes/big-bang.holo?solid=room`. Les mots sont décidés et construits le même jour : `Room(width:, depth:, children: [ Model(…, at:, turn:, on:) ])`, `ADR-126`, leçon 147.
+
+**Le visiteur dans la pièce** (2026-12-28) : `Visitor(at:, avatar:, view:)`, `ADR-127`, leçon 148. On entre dans la pièce et on y marche, sans traverser ni mur ni meuble. Aujourd'hui, on est un point lumineux, ou un objet d'un seul bloc. Ensuite viennent un corps humain qui marche (il faut lire les squelettes, que `holo prepare` refuse), les personnages de l'auteur (`Character`), les blocs à assembler, puis plusieurs visiteurs ensemble.
 
 **À la fin de la 3D : l'IA dans le langage.** Yocthan, le 2026-10-09 : « à la fin de la 3D, on réfléchira à l'intégration de l'IA ». Il n'a jamais vu de langage qui l'inclue. Les contraintes déjà connues :
 
@@ -73,7 +75,7 @@ Elles viennent d'une réflexion de Yocthan avec Claude, le 2026-10-09, jugée bo
 
 L'idée d'un monde en fragments (quadtree sphérique, chargement des voisins, garde par seuils) a reçu sa réponse dans `docs/05-discussions/prompts/2026-10-09-claude-etat-du-projet-et-monde-en-fragments.md` : ses parties utiles rejoignent les étapes 8 et 9.
 
-Les ombres ; plusieurs objets et un budget de scène ; **`Part`** (les pièces d'un objet, ou les blocs d'un monde à la Roblox, mot gardé par `ADR-056`) ; un personnage et la vue qui le suit ; le jeu à plusieurs ; les splats sur PC.
+Les ombres ; plusieurs objets et un budget de scène ; **`Part`** (les pièces d'un objet, ou les blocs d'un monde à la Roblox, mot gardé par `ADR-056`) ; les personnages de l'auteur (`Character`) et un corps qui marche ; le jeu à plusieurs ; les splats sur PC.
 
 ## Ce qui peut faire échouer ce planning
 

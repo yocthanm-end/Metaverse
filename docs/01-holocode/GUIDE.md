@@ -2678,19 +2678,52 @@ Page(
 Room { aspect-ratio: 4/3; }
 ```
 
-- **La pièce** : `width:`, `depth:` et `height:` en mètres (`4.5m`) ou en centimètres (`450cm`), de 1 m à 50 m ; `height:` vaut 2,5 m si tu ne dis rien. `label:` est obligatoire, comme pour un `Model`. Elle ne contient que des `Model`, 40 au plus.
+- **La pièce** : `width:`, `depth:` et `height:` en mètres (`4.5m`) ou en centimètres (`450cm`), de 1 m à 50 m ; `height:` vaut 2,5 m si tu ne dis rien. `label:` est obligatoire, comme pour un `Model`. Elle contient des `Model`, 40 au plus, et un `Visitor` si on peut y entrer.
 - **Poser un meuble** : imagine la pièce vue d'en haut, comme sur un plan. `at: [1m, -1.5m]` va d'un mètre vers la droite et d'un mètre et demi vers le fond, depuis le milieu de la pièce. Une troisième longueur est la hauteur, pour ce qu'on accroche au mur : `at: [1m, -2m, 1.4m]`. Sans `at:`, le meuble est au milieu.
 - **Contre un mur** : un meuble ne le traverse pas, il s'arrête contre lui. Dans une pièce de 4 m de profondeur, `at: [0m, -2m]` colle le canapé au fond.
 - **`turn: 90deg`** le fait tourner sur place, dans le sens des aiguilles d'une montre.
 - **`on: Table`** pose un objet sur un autre, à la bonne hauteur, sans rien mesurer. `at:` part alors du milieu de la table, et l'objet tourne avec elle. Sur une étagère, la troisième longueur dit d'où il descend : `on: Shelf, at: [0m, 0m, 1.5m]` le pose sur la première planche sous 1,5 m.
 - **Le sol et les murs** : `floor:` est un sol préparé par `holo prepare`, dont les images se répètent à leur taille réelle, ou une couleur ; `walls:` est une couleur.
-- **Visiter** : les mêmes gestes que pour un objet seul, « en grand » compris. Le mur qui cacherait la vue s'efface. On s'approche de tout, on n'entre dans aucun meuble.
+- **Visiter** : les mêmes gestes que pour un objet seul, « en grand » compris. Le mur qui cacherait la vue s'efface. On s'approche de tout, on n'entre dans aucun meuble. Pour y marcher, ajoute un `Visitor` (section suivante).
 - **Les ombres se font seules** ; il n'y a ni lumière ni caméra à écrire.
 - **Les photos d'abord** : la page montre la photo et le nom de chaque meuble, puis la pièce prend leur place. Sans JavaScript, sans carte graphique, ou si un fichier manque, elles restent.
 - Le même meuble posé deux fois ne se télécharge qu'une.
 - Pas encore : une porte, une fenêtre, un meuble qui bouge ou qu'on touche.
 
 La leçon est `147-une-piece-meublee.holo`.
+
+## 6 tresexagies. Entrer dans la pièce : `Visitor`
+
+Le visiteur est la personne devant l'écran. Avec `Visitor`, elle entre dans la pièce et y marche (`ADR-127`).
+
+```holo
+Page(
+  title: "Living room",
+  children: [
+    Room(label: "My living room", width: 5m, depth: 4m, children: [
+      Visitor(at: [0m, 1m], avatar: [own, "detective.holo3d"], view: [behind, eyes]),
+      Model(source: "sofa.holo3d", label: "A black sofa", at: [0m, -2m]),
+      Model(source: "table.holo3d", label: "A coffee table"),
+    ]),
+  ],
+)
+Room { aspect-ratio: 4/3; }
+```
+
+- **`at:`** est l'endroit où il arrive, avec les mesures des meubles : vers la droite, puis vers nous, depuis le milieu de la pièce. C'est le seul réglage obligatoire. Il y a un `Visitor` au plus dans une pièce.
+- **Entrer** : dans la page, rien ne change, on tourne la pièce et la page défile. On touche la pièce : elle s'ouvre en grand, et on y est. Échap ou la croix rend la page.
+- **Marcher** : on touche ou on clique le sol, et il y va en contournant les meubles. Ou bien le pouce à gauche, ou les touches ↑ et ↓. On glisse pour regarder ; au clavier, ← et →.
+- **On ne traverse rien**, ni un mur ni un meuble, et la vue non plus.
+- **`avatar:`** est son apparence.
+  - Rien, ou `own` : chacun vient comme il est. Pour l'instant, c'est un point lumineux.
+  - `avatar: "detective.holo3d"` : tout le monde porte cet objet, fait par `holo prepare`, comme un meuble.
+  - `avatar: [own, "detective.holo3d"]` : un bouton laisse choisir, entre six au plus. Le premier est celui qu'on porte en arrivant.
+  - Sa taille compte : un avatar de 15 cm passe sous la table.
+- **`view:`** dit d'où il voit : `behind`, derrière lui (sans rien écrire) ; `eyes`, par ses yeux ; `[behind, eyes]`, les deux, avec un bouton.
+- **Sans voir la pièce**, ou au clavier seul : la liste « Aller vers » mène devant chaque meuble et dit quand on y est.
+- Pas encore : un corps dont les jambes bougent, une apparence qu'on garde d'un monde à l'autre, des personnages, d'autres visiteurs en même temps.
+
+La leçon est `148-entrer-dans-la-piece.holo`.
 
 ## 6 quinvicies. Des formulaires qui vérifient
 
@@ -3319,7 +3352,6 @@ Tout ce que le moteur sait faire doit avoir son mot dans le langage. Voici où l
 | Le « sinon » | `If(…, else: [ … ])` | fait |
 | Une seule fois, plus tard | `After(3s, effect: …)` | fait |
 | La date et l'heure du visiteur | `year`, `month`, `day`, `weekday`, `hour`, `minute` | fait |
-| L'approche d'un personnage, en profondeur | aucun | à faire |
 | Écrire une fois, répéter pour chaque élément | `Repeat(items: [ Item(…) ], children: [ … ])`, `item` | fait |
 | Une couleur nommée, le thème sombre, le téléphone | `--or`, `dark: { … }`, `phone: { … }` | fait |
 | Un filtre d'image : gris, saturation, luminosité, contraste, teinte, flou ; la page floue derrière une fenêtre | `grayscale`, `saturate`, `brightness`, `contrast`, `hue`, `blur` dans le style d'une image, d'une forme, d'un dessin ; `backdrop-blur` dans celui d'une `Dialog` | fait (`ADR-108`) |
@@ -3334,6 +3366,7 @@ Tout ce que le moteur sait faire doit avoir son mot dans le langage. Voici où l
 | Montrer un objet en 3D, qu'on tourne au doigt | `Model(source:, label:)` | fait (`ADR-123`) |
 | Laisser traverser la matière d'un objet, de partout ou par certains côtés | `Model(through: all)`, `through: [top, bottom]` | fait (`ADR-124`) |
 | Montrer une pièce meublée en 3D : plusieurs objets à leur place, avec leurs ombres | `Room(label:, width:, depth:, children: [ Model(at:, turn:, on:) ])` | fait (`ADR-126`) |
+| Entrer dans la pièce et y marcher, avec l'apparence qu'on veut | `Visitor(at:, avatar:, view:)` | fait (`ADR-127`) |
 | Chercher, filtrer, trier ; une page d'une liste | `computed: [ Filter(…, offset:, limit:, total:) ]` | fait (`ADR-062`, `ADR-084`) |
 | Un fichier de ses valeurs, exporté puis importé | `Transfer(file:, values:)`, `export`, `import` | fait (`ADR-093`) |
 | L'appareil : la position, le presse-papiers, la caméra, le microphone | `Device(kind:)`, `request`, `write`, `stop` | fait (`ADR-094`) |
@@ -3359,7 +3392,7 @@ Tout ce que le moteur sait faire doit avoir son mot dans le langage. Voici où l
 | La place qui reste | `grow:` dans `Row` ou `Column` | fait |
 | Un thème partagé par les pages | un fichier de styles seuls, `import "theme.holo"` | fait |
 | Réutiliser un morceau de fichier (les imports) | `import "commun.holo"`, `Component`, `Use` | fait |
-| Le personnage | aucun | à faire |
+| Les personnages que l'auteur met dans une pièce ; un corps qui marche | aucun | à faire |
 
 L'exemple le plus complet : [`exemples/boutique-comparee/boutique.holo`](../../exemples/boutique-comparee/boutique.holo).
 
