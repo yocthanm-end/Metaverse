@@ -2,7 +2,7 @@
 
 Pour la session qui prend la suite (le PC de Yocthan peut s'éteindre, faute de courant). Cette note est tenue à jour sur la dernière branche de la chaîne. Le détail est dans le [journal](JOURNAL.md).
 
-**Au 2026-12-27, au soir : les huit PR de la chaîne sont dans `main`**, à la demande de Yocthan (« fusionne les 8 »). Dépôt `yocthanm-end/Metaverse`.
+**Au 2026-12-28 : la pièce meublée est dans `main` (PR 11 et 12)** ; le visiteur qui y entre et y marche est dans la branche `langage/le-visiteur` (PR 13). Dépôt `yocthanm-end/Metaverse`.
 
 ## Où on en est
 
@@ -15,7 +15,10 @@ Pour la session qui prend la suite (le PC de Yocthan peut s'éteindre, faute de 
 Décidé par Yocthan le 2026-12-27 : finir ce qui est validé, puis avancer **petit à petit**, un point à la fois, dans cet ordre.
 
 1. **Le panier suit le visiteur** : fait (`ADR-125`), dans `main` (PR 10).
-2. **Du simple objet au monde** : **la pièce meublée** est faite. Le moteur est dans `main` (PR 11) ; les mots, `Room` et `at:`, `turn:`, `on:` dans ses `Model` (« Oui, construis `Room` avec sa leçon 147 »), sont dans la branche `langage/une-piece` (`ADR-126`, leçon 147). À faire : la mesurer sur le Flip 5 quand il dit « test ». Ensuite, à discuter avec lui avant de construire : des blocs à assembler, puis un personnage que la caméra suit.
+2. **Du simple objet au monde** : **la pièce meublée** est faite. Le moteur et les mots, `Room` et `at:`, `turn:`, `on:` dans ses `Model`, sont dans `main` (`ADR-126`, leçon 147).
+   - **On y entre et on y marche** : `Visitor(at:, avatar:, view:)` (« Oui, construis Visitor avec avatar et la leçon 148 », `ADR-127`), branche `langage/le-visiteur`. Le visiteur est un point lumineux, ou porte un objet d'un seul bloc.
+   - Mesurées sur le Flip 5 le 2026-12-28 : 59,5 images par seconde en tournant et en marchant (tableau dans `moteur/README.md`). Ses deux remarques, corrigées le jour même : « les murs » (gris à l'ombre, reflet brûlé), puis les commandes mélangées (deux ronds visibles, « Marcher » et « Regarder » ; **une commande, un bouton**). La PR 13 attend son accord avant d'être fusionnée. Si les ronds lui conviennent, les étendre à la pièce sans visiteur et à l'objet seul (leçons 145 à 147).
+   - Ensuite, à discuter avec lui avant de construire, un point à la fois : un corps humain qui marche (lui montrer des images d'abord ; `holo prepare` refuse encore les squelettes, `src/prepare.rs`) ; les personnages de l'auteur (`Character`, mot gardé) ; des blocs à assembler ; plusieurs visiteurs ensemble.
 3. **L'IA dans le langage** : la piste est dans [`PLAN-3D.md`](../04-roadmap/PLAN-3D.md), « Après la chaise ».
 4. **Le paiement, en dernier** (« on va faire le paiement en dernier » ; #252 de l'ancien dépôt, `yocthanmabeka/Oyo-Oyo` ; `ADR-120`, leçon 143). « Comme un vrai paiement » : une **phase d'essai** et une **phase en ligne**. Une prise universelle, aucun prestataire imposé, jamais un numéro de carte sur la page ni chez l'auteur. Le montant se calcule sur le serveur, jamais d'après une valeur gardée (`ADR-125`).
 

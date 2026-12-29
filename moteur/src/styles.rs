@@ -775,6 +775,8 @@ mod tests {
             include_str!("../../exemples/lecons/146-un-objet-traverse-de-partout.holo"),
             // Une pièce meublée : plusieurs objets, chacun à sa place (ADR-126).
             include_str!("../../exemples/lecons/147-une-piece-meublee.holo"),
+            // Le visiteur entre dans la pièce, avec l'apparence qu'il veut (ADR-127).
+            include_str!("../../exemples/lecons/148-entrer-dans-la-piece.holo"),
         ];
         for lesson in lessons {
             crate::check_page(lesson).unwrap();
@@ -820,6 +822,10 @@ mod tests {
         }
         // Une pièce meublée : ses mesures, son sol, ses murs, la place de chaque objet (ADR-126).
         for word in ["Room(", "depth: 3.4m", "floor: \"147-parquet.holo3d\"", "walls:", "at: [0.35m, -1.7m]", "turn: 90deg", "on: Table"] {
+            assert!(source.contains(word), "« {word} » manque dans l'exemple");
+        }
+        // Le visiteur dans la pièce : d'où il part, son apparence, d'où il regarde (ADR-127).
+        for word in ["Visitor(at: [", "avatar: [own, \"147-succulente.holo3d\"]", "view: [behind, eyes]"] {
             assert!(source.contains(word), "« {word} » manque dans l'exemple");
         }
         // Travailler un texte (ADR-103).

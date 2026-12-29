@@ -57,13 +57,22 @@ pub struct Piece {
     pub level: usize,
     /// Le niveau qui s'en va, et où en est le passage, de 0 à 1.
     pub leaving: Option<(usize, f32)>,
+    /// Il est dans la pièce, et y fait son ombre ; et on le dessine. Un avatar attend qu'on le porte, et
+    /// ne se voit pas quand on regarde par ses yeux (`visitor.rs`).
+    pub here: bool,
+    pub seen: bool,
+    /// Le milieu de l'objet, avant de le poser.
+    middle: Vec3,
 }
 
 impl Piece {
     pub fn new(place: Place, mesh: &Mesh, shapes: Vec<Shape>) -> Piece {
-        let (center, radius) = mesh.sphere();
+        let (middle, radius) = mesh.sphere();
         // En arrivant, le plus simple : `advance` prend le bon dès l'image suivante.
-        Piece { place, center: place.put(center), radius, level: shapes.len().saturating_sub(1), shapes, leaving: None }
+        Piece { place, center: place.put(middle), radius, level: shapes.len().saturating_sub(1), shapes, leaving: None, here: true, seen: true, middle }
+    }
+    pub fn carry(&mut self, place: Place) {
+        (self.place, self.center) = (place, place.put(self.middle));
     }
     /// Fait avancer le passage en cours, ou commence celui vers `wanted`.
     pub fn advance(&mut self, wanted: usize, part: f32) {
@@ -86,7 +95,7 @@ impl Piece {
 pub fn levels(pieces: &[Piece], pixels: impl Fn(&Piece) -> f32, triangles: usize) -> Vec<usize> {
     let sizes: Vec<f32> = pieces.iter().map(&pixels).collect();
     let mut levels: Vec<usize> = pieces.iter().zip(&sizes).map(|(piece, pixels)| detail::level(&piece.shapes, *pixels, usize::MAX, Some(piece.level))).collect();
-    let drawn = |levels: &[usize]| pieces.iter().zip(levels).filter_map(|(piece, level)| piece.shapes.get(*level)).map(|shape| shape.triangles).sum::<usize>();
+    let drawn = |levels: &[usize]| pieces.iter().zip(levels).filter(|(piece, _)| piece.seen).filter_map(|(piece, level)| piece.shapes.get(*level)).map(|shape| shape.triangles).sum::<usize>();
     while drawn(&levels) > triangles {
         // Rester où l'on est coûte un peu moins que changer : deux objets semblables n'échangent pas
         // leurs niveaux à chaque pas.
@@ -128,6 +137,23 @@ impl Room {
     pub fn ball(&self) -> (Vec3, f32) {
         let [width, depth, height] = self.size;
         ([0.0, height * 0.42, 0.0], (width * width + depth * depth + height * height).sqrt() * 0.4)
+    }
+    /// La lumière que le sol et les murs renvoient, chacun à sa couleur et selon sa surface : sans elle, un
+    /// mur à l'ombre ne recevrait que le bleu du ciel, et serait gris. Elle rebondit plusieurs fois avant de
+    /// s'échapper par le haut.
+    pub fn glow(&self) -> Vec3 {
+        use crate::sky::{on_matte, SUN, SUN_COLOR};
+        let [up, side] = [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]].map(on_matte);
+        // Les meubles cachent une partie du sol au soleil ; un seul mur sur deux le voit.
+        let [floor, wall] = [SUN[1] * 0.7, (SUN[0] + SUN[2]) / 4.0];
+        let [width, depth, height] = self.size;
+        let part = width * depth / (width * depth + 2.0 * (width + depth) * height);
+        [0, 1, 2].map(|i| {
+            let [on_floor, on_walls] = [self.floor.color[i] * part, self.walls.color[i] * (1.0 - part)];
+            let sun = SUN_COLOR[i] / std::f32::consts::PI;
+            let first = on_floor * (sun * floor + up[i]) + on_walls * (sun * wall + side[i]);
+            first / (1.0 - (on_floor + on_walls) * 0.8)
+        })
     }
     /// Où cet objet se pose. Il ne traverse pas un mur : il s'arrête contre lui. `on` : l'objet qui le porte,
     /// combien de triangles a sa forme la plus fine, et où il est ; on descend alors jusqu'à ce qu'on
@@ -242,6 +268,16 @@ mod tests {
     }
     fn room(tile: Option<f32>) -> Room {
         Room { size: [4.0, 3.0, 2.5], walls: Material::paint([0.7; 3]), floor: Material::paint([0.3, 0.2, 0.1]), tile }
+    }
+
+    #[test]
+    fn the_shade_of_a_room_takes_the_color_of_its_floor_and_walls() {
+        let paint = |hex: [u8; 3]| Material::paint(crate::solid::linear(hex));
+        let beige = Room { walls: paint([0xd8, 0xcf, 0xc2]), floor: paint([0x9a, 0x70, 0x48]), ..room(None) };
+        let [red, green, blue] = beige.glow();
+        assert!(red > green && green > blue && red > blue * 1.25, "elle est chaude : {red} {green} {blue}");
+        assert!((0.15..0.8).contains(&green), "ni nulle, ni plus forte que le ciel : {green}");
+        assert_eq!(Room { walls: paint([0; 3]), floor: paint([0; 3]), ..beige }.glow(), [0.0; 3], "tout noir, elle ne renvoie rien");
     }
 
     #[test]

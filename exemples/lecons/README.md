@@ -153,6 +153,7 @@ La référence complète reste le [guide](../../docs/01-holocode/GUIDE.md).
 | 145 | [Un objet en 3D](145-un-objet-en-3d.holo) | `Model(source: "145-chaise.holo3d", label: "…")` : une chaise qu'on tourne au doigt, à la souris ou au clavier, et dont on s'approche ; `holo prepare`, qui écrit l'objet, le même en léger et sa photo ; sans JavaScript ou sans carte graphique, la photo |
 | 146 | [Un objet en 3D qui peut être traversé de partout](146-un-objet-traverse-de-partout.holo) | `Model(…, through: all)` : on zoome jusqu'à entrer dans le bois, on voyage entre ses points et on ressort de l'autre côté ; `through: [top, bottom]` : seulement par ces côtés |
 | 147 | [Une pièce meublée](147-une-piece-meublee.holo) | `Room(label:, width:, depth:, children: [ Model(…) ])` : un petit salon, ses meubles et leurs ombres ; `at:`, la place sur un plan vu d'en haut ; `turn:` ; `on: Table`, un vase posé sans mesurer la table ; un mur arrête un meuble ; sans carte graphique, la photo de chacun |
+| 148 | [Entrer dans la pièce](148-entrer-dans-la-piece.holo) | `Visitor(at:)` : on touche la pièce, elle s'ouvre en grand et on y marche, au doigt, à la souris ou au clavier ; `avatar:`, son apparence, `own` ou un objet, au choix du visiteur ; `view:`, de dos ou par ses yeux ; on ne traverse ni les murs ni les meubles |
 
 Règle du projet : chaque notion ajoutée au langage reçoit sa leçon, dans la même pull request.
 

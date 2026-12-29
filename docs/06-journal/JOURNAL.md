@@ -6,6 +6,62 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-28 — Une commande, un bouton : marcher et regarder se séparent (leçon 148)
+
+- Contexte : Yocthan a essayé les gestes sur son téléphone. « Il y a le contrôle de l'environnement et aussi le contrôle du personnage. Ce sont deux actions différentes. […] Les deux mouvements, je les fais à un seul endroit. » Et la règle : « pour chaque environnement, il doit y avoir toujours un bouton de contrôle ».
+- La cause : rien ne se voyait. Un doigt à gauche de l'écran faisait marcher, un doigt à droite tournait la vue, un toucher envoyait le visiteur au sol.
+- Fait, dans la PR 13 (`ADR-127`, point 6) :
+  - **Deux ronds toujours visibles**, quatre flèches chacun : « Marcher » à gauche, « Regarder » à droite, avec − et +. On les tient ensemble, un pouce sur chacun.
+  - **Un geste dans la pièce ne fait plus jamais marcher** : il tourne la vue. Toucher le sol pour y aller est retiré, et avec lui l'arrêt devant un mur nu, ajouté une heure plus tôt.
+  - **« Aller vers » a son bouton** : la liste des meubles n'était montrée qu'au clavier et aux lecteurs d'écran.
+  - Les mêmes ronds à la souris. Chaque flèche est un vrai bouton, au clavier et avec un lecteur d'écran.
+- Essais : `(Visitor)` réécrit, un contrôle par commande : ce qui marche ne tourne pas, ce qui tourne ne marche pas, les deux pouces à la fois.
+- Capture : [les ronds](images/2026-12-28-lecon-148-ronds.jpg).
+- Erreur commise : la première version suivait les jeux de téléphone, où l'on devine ces gestes. Sur une page web, une zone invisible ne se devine pas.
+- L'essai en ligne a d'abord échoué : il appuyait sur « − » après la marche, et sur une machine lente le visiteur finissait dos à un mur, où la caméra n'a pas la place de reculer. Il appuie maintenant avant de marcher. Vérifié avec et sans carte graphique.
+- À étendre si les ronds lui conviennent : la pièce sans visiteur et l'objet seul (leçons 145 à 147) se commandent encore par gestes seulement.
+
+---
+
+## 2026-12-28 — Les murs de la pièce, revus après l'essai de Yocthan sur le Flip 5
+
+- Contexte : « il y a certaines choses qui ne marchent pas. Les murs, notamment. » Les essais ont été refaits sur son téléphone, contre les quatre murs, d'un seul doigt.
+- Ce qui marchait : on s'arrête à 20 cm de chaque mur, on glisse le long, la caméra ne passe jamais derrière.
+- Ce qui n'allait pas, corrigé dans la PR 13 :
+  - **Les murs à l'ombre étaient gris**, et la plinthe bleue. Ils ne recevaient que la lumière du ciel. Dans une vraie pièce, le sol et les murs au soleil se renvoient de la lumière : la pièce la calcule d'après ses couleurs et ses mesures (`Room::glow`), et à hauteur d'horizon on ne voit plus le ciel mais les autres murs.
+  - **Le reflet du soleil brûlait sur le parquet** et montrait les petits carrés de l'image compressée. Il n'est plus qu'une lueur.
+- Essais : 425 essais Rust ; dans Chrome, les quatre `(3D`, `(Room)`, `(Visitor)` et les quatre `(Model)`. L'essai de la pièce regarde maintenant la couleur d'un mur à l'ombre.
+- Mesuré de nouveau sur le Flip 5 : 59,4 images par seconde en marchant par ses yeux, 59,6 de dos, aucune image au repos, 112 Mo comptés au palier haut. En tournant la tête, 50,8 : l'appareil a changé de palier pendant ces six secondes et chargé des images plus fines, c'est sans doute la cause. À remesurer.
+- Capture, sur le Flip 5, avant puis après, trois fois : [les murs](images/2026-12-28-murs-avant-apres.jpg).
+- Erreur commise : après les premières mesures, l'onglet laissé ouvert sur son téléphone était abîmé par les deux doigts simulés : sourd aux gestes, agrandi cinq fois sur un mur. C'est sans doute ce que Yocthan a vu d'abord. Désormais, un onglet touché à deux doigts simulés est fermé, et on lui laisse un onglet neuf, vérifié.
+- Pas vérifié : un vrai pincement. Android ne laisse pas l'ordinateur simuler deux vrais doigts.
+
+---
+
+## 2026-12-28 — `Visitor` : on entre dans la pièce et on y marche (leçon 148)
+
+- Contexte : la suite de la pièce meublée. Yocthan a voulu voir les mots d'abord, puis les a éprouvés par un exemple : une pièce reconstitue un crime, la victime y est, et moi j'arrive. Le visiteur est donc la personne devant l'écran ; un personnage est quelqu'un que l'auteur a mis là ; l'avatar est ce que le visiteur porte. Yocthan : garder ou changer d'apparence « ça doit être un élément du langage », et « pourquoi pas Avatar ». Puis : « Oui, construis Visitor avec avatar et la leçon 148 ».
+- Fait (`ADR-127`) :
+  - **`Visitor(at:, avatar:, view:)`** dans une `Room`. Dans la page, rien ne change ; toucher la pièce l'ouvre en grand, et on y marche.
+  - **Au doigt, à la souris et au clavier** : toucher le sol, le pouce à gauche, les flèches, glisser pour regarder, pincer ou rouler la molette, et une liste « Aller vers » pour qui ne voit pas la pièce.
+  - **On ne traverse ni mur ni meuble**, la caméra non plus. Le chemin contourne les meubles ; un avatar de 15 cm passe sous la table.
+  - **`own`** est un point lumineux, qui éclaire autour de lui ; un objet préparé peut le remplacer, au choix du visiteur.
+  - La leçon 148, le guide, les noms, le tableau (533 mots) dans le dépôt et en ligne.
+- Mesuré sur le PC : 60 images par seconde en marchant, en WebGPU (32 000 à 47 000 triangles, 115 à 126 Mo comptés) comme en WebGL 2 au palier léger (22 000 triangles, 75 Mo).
+- Mesuré sur le Flip 5, quand Yocthan a dit que le téléphone était prêt : 59,4 à 59,6 images par seconde en tournant la pièce et en marchant, jusqu'à 53 600 triangles, 94 Mo comptés ; la pièce est là en 1,3 seconde. Capture : [sur le Flip 5](images/2026-12-28-lecon-148-flip5.jpg).
+- Essais : huit essais Rust du visiteur ; dans Chrome, le nouvel essai `(Visitor)`, un contrôle par geste, et les neuf autres essais de la 3D ; la conformité.
+- Captures : [au téléphone](images/2026-12-28-lecon-148-telephone.jpg) (la page, l'entrée, le pouce, par ses yeux, en petite plante), [sur l'ordinateur](images/2026-12-28-lecon-148-ordinateur.jpg) (l'entrée, après un quart de tour, « Aller vers », par ses yeux devant l'étagère).
+- Erreurs commises, toutes corrigées avant la PR :
+  - La caméra se glissait dans l'étagère ouverte, entre deux planches : cinq regards ne suffisent pas à voir un montant fin. Elle vérifie maintenant aussi la place autour d'elle.
+  - Cette correction la faisait trembler d'un centimètre à chaque image contre un montant. La relecture l'a trouvé, pas les essais : le premier essai écrit pour le montrer passait quand même, parce qu'une table ne crée pas cette situation. Il a fallu refaire une étagère contre un mur.
+  - « Te voilà devant » était dit même si on avait repris la marche au pouce en chemin.
+  - Au premier jet, « Voir par mes yeux » ne partait pas : la boucle d'affichage se rendormait avant la première image.
+  - Dos à un mur, pincer ne rapprochait pas la vue : le mur retenait déjà la caméra plus près que ce que le geste demandait. Vu sur le Flip 5.
+  - La première PR était rouge en ligne : l'essai ne laissait pas assez de temps à une machine sans carte graphique, et ses deux doigts simulés cassaient l'essai suivant. C'est un défaut de Chrome piloté, déjà noté plus loin dans `browser-tests.mjs`. L'essai a maintenant son onglet et de petits écrans.
+- Reste à faire : un corps humain dont les jambes bougent, les personnages de l'auteur (`Character`), une apparence qu'on garde d'un monde à l'autre.
+
+---
+
 ## 2026-12-27 — `Room` : une pièce meublée s'écrit en quelques lignes (leçon 147)
 
 - Contexte : le moteur savait dessiner la pièce, sans mot pour l'écrire. Claude a proposé les mots ; Yocthan : « Oui, construis Room avec sa leçon 147 ».

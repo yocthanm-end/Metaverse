@@ -1,7 +1,7 @@
 # HoloCode, et HTML, CSS, JavaScript : le grand tableau
 
-- Relevé de Claude, tenu à jour à chaque changement du langage (dernier : 2026-12-27). La même chose, à filtrer, sur la page en ligne tenue à jour pour Yocthan.
-- D’abord **tous les mots de HoloCode** (527 mots : 527 décidés, 0 à l’essai), puis **chaque élément de HTML, CSS et JavaScript** (135) et ce que HoloCode en a.
+- Relevé de Claude, tenu à jour à chaque changement du langage (dernier : 2026-12-28). La même chose, à filtrer, sur la page en ligne tenue à jour pour Yocthan.
+- D’abord **tous les mots de HoloCode** (533 mots : 533 décidés, 0 à l’essai), puis **chaque élément de HTML, CSS et JavaScript** (135) et ce que HoloCode en a.
 - **Existe ?** : le jugement de Claude, élément par élément (oui, en partie, non) ; ce n’est pas une mesure. Le tableau ne donne pas de pourcentage : aucune méthode reproductible ne mesure la part d’un élément du web qu’on obtient en HoloCode (consigne de Yocthan du 2026-10-07). Les comptes se refont en comptant les lignes.
 - Les refus sont expliqués dans [`proposals/Claude/pourquoi-ces-refus-2026-10/`](../../proposals/Claude/pourquoi-ces-refus-2026-10/README.md).
 
@@ -9,7 +9,7 @@
 
 | | Mesure | Détail |
 |---|---|---|
-| **HoloCode** | 527 mots | 527 décidés, 0 à l’essai |
+| **HoloCode** | 533 mots | 533 décidés, 0 à l’essai |
 | HTML | 62 éléments | 58 oui, 1 en partie, 0 non, 3 refusés |
 | CSS | 35 éléments | 32 oui, 1 en partie, 0 non, 2 refusés |
 | JavaScript | 38 éléments | 33 oui, 3 en partie, 0 non, 1 refusés, 1 sans objet |
@@ -68,6 +68,7 @@
 | `Embed` | La page d'un autre site dans la page, derrière une façade : rien ne part vers lui avant un toucher, enfermée ensuite | `iframe, et une façade écrite à la main` | Décidé (ADR-117) |
 | `Model` | Un objet en 3D dans la page : sa photo d'abord, puis l'objet, qu'on tourne et qu'on approche, au doigt, à la souris ou au clavier ; en grand au toucher | `<model-viewer>, ou three.js et son chargeur glTF` | Décidé (ADR-123) |
 | `Room` | Une pièce meublée en 3D : ses murs, son sol, et des Model à leur place, avec leurs ombres ; la photo de chacun d'abord | `three.js : une scène, une caméra, des lumières, un chargeur et une boucle` | Décidé (ADR-126) |
+| `Visitor` | La personne devant l'écran, dans une Room : elle entre et marche sans traverser ni mur ni meuble ; une seule par pièce | `three.js : une caméra, un contrôleur, des collisions et un chemin, en JavaScript` | Décidé (ADR-127) |
 
 ## Blocs : la disposition
 
@@ -420,6 +421,10 @@
 | `width, depth, height, floor, walls (dans Room)` | Les mesures de la pièce, en m ou en cm ; son sol, un fichier préparé ou une couleur ; la couleur de ses murs | — | Décidé (ADR-126) |
 | `at, turn (dans un Model d'une Room)` | Sa place sur un plan vu d'en haut, vers la droite puis vers nous, et sa hauteur ; de combien il tourne ; un mur l'arrête | `position.set(x, y, z), rotation.y` | Décidé (ADR-126) |
 | `on (dans un Model d'une Room)` | Le pose sur un autre objet, à la bonne hauteur, sans mesurer ; il tourne avec lui | — | Décidé (ADR-126) |
+| `at (dans Visitor)` | L'endroit du sol où il arrive, vers la droite puis vers nous, depuis le milieu de la pièce | — | Décidé (ADR-127) |
+| `avatar (dans Visitor)` | Son apparence : own (la sienne), un fichier .holo3d, ou une liste où il choisit ; la taille de l'objet compte | — | Décidé (ADR-127) |
+| `own (dans avatar)` | Chacun vient comme il est ; aujourd'hui, un point lumineux | — | Décidé (ADR-127) |
+| `view: behind, eyes (dans Visitor)` | D'où il voit la pièce : derrière lui, par ses yeux, ou les deux avec un bouton | `première et troisième personne, dans les jeux` | Décidé (ADR-127) |
 
 ## Paramètres : agir
 
@@ -763,7 +768,7 @@
 |---|---|---|---|---|---|
 | `Sound(volume:, loop:, fade:), Sound(volume: pluie), play, stop` | `Web Audio` | jouer, régler un son | Oui | Déjà là | Volume, boucle, arrêt (ADR-061) ; le 2026-10-10 (ADR-112), un fondu et un volume qui suit une valeur : plusieurs sons se mélangent. |
 | `Sketch(value:, label:), Shape, Drawing, Drawing(shapes:)` | `Canvas 2D` | dessiner librement | En partie | Déjà là | Depuis le 2026-12-26, le visiteur dessine lui-même, au doigt, à la souris, au stylet ou au clavier (`Sketch`, ADR-115). L'auteur déclare ses dessins (`Drawing`, ADR-086), et un module peut rendre une liste de deux cents formes vérifiées (ADR-088) ; le code qui dessine trait par trait reste refusé. |
-| `Model(source:, label:, through:), Room ; les mondes de points` | `WebGL, WebGPU` | la 3D | En partie | Oui, utile | Depuis le 2026-12-27, un objet plein, avec sa matière et ses images, sous un ciel calculé (ADR-123) : sa photo d'abord, puis on le tourne et on l'approche jusqu'à voir sa matière en points ; si l'auteur le permet, on la traverse (ADR-124). Une pièce meublée, plusieurs objets chacun à sa place, avec l'ombre du soleil et celle du ciel (Room, ADR-126). Pas encore d'objet qui bouge, ni de code de dessin. |
+| `Model(source:, label:, through:), Room, Visitor ; les mondes de points` | `WebGL, WebGPU` | la 3D | En partie | Oui, utile | Depuis le 2026-12-27, un objet plein, avec sa matière et ses images, sous un ciel calculé (ADR-123) : sa photo d'abord, puis on le tourne et on l'approche jusqu'à voir sa matière en points ; si l'auteur le permet, on la traverse (ADR-124). Une pièce meublée, plusieurs objets chacun à sa place, avec l'ombre du soleil et celle du ciel (Room, ADR-126). On y entre et on y marche (Visitor, ADR-127). Pas encore de corps animé, ni de code de dessin. |
 | `Device(kind: position \| camera \| microphone \| vibration), request, play, stop` | `géolocalisation, caméra, vibration` | l'appareil du visiteur | Oui | Déjà là | Ajouté le 2026-10-09 (ADR-094) : demandé sur le toucher d'un bouton, rien n'est envoyé, une capture s'arrête d'office ; la vibration le 2026-10-10 (ADR-110), d'un toucher ou d'une règle de jeu, un temps borné. |
 | `Device(kind: clipboard \| share), write, request` | `presse-papiers, partage` | copier, partager | Oui | Déjà là | Copier dans le presse-papiers, sur un toucher (ADR-094) ; partager la page par la feuille du téléphone, sinon l'adresse copiée (ADR-107, 2026-10-10). |
 | `Notification(title:, body:, after:, push:), show, stop, request, send` | `Notification` | prévenir le visiteur | Oui | Déjà là | Ajouté le 2026-10-09 (ADR-095) : une notification locale, sur permission. Depuis le 2026-12-26 (ADR-119), push: true prévient page fermée : envoyée par le serveur de l'auteur (holo serve), chiffrée de bout en bout, sans compte chez un prestataire. Sur iPhone et iPad, seulement pour une page ajoutée à l'écran d'accueil. |

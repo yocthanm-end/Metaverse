@@ -1,5 +1,6 @@
 // Une pièce meublée (`Room`, ADR-126) : la bâtir, poser chaque objet à sa place, puis l'habiller de ses
-// images, et suivre le garde des paliers. `web/model.js` s'occupe du reste, comme pour un objet seul.
+// images, et suivre le garde des paliers. `web/model.js` s'occupe du reste, comme pour un objet seul. Rend, si
+// la pièce se visite (`Visitor`, ADR-127), ce que `web/visitor.js` doit savoir d'elle.
 import { download, isModest } from "/model.js";
 
 // Une couleur de la page, quelle que soit sa forme, en #RRGGBB.
@@ -21,9 +22,11 @@ export async function showRoom(canvas, { engine, room, tier, signal }) {
     files.get(stem).catch(() => { /* celui qui l'attend le dira */ });
     return files.get(stem);
   };
-  const { size: [width, depth, height], walls, floor, tiles, things } = room;
+  const { size: [width, depth, height], walls, floor, tiles, things, visitor } = room;
   const tiling = tiles ? file(tiles) : undefined;
   for (const [stem] of things) file(stem);
+  for (const stem of visitor?.avatars ?? []) if (stem) file(stem);
+  if (visitor) import("/visitor.js").catch(() => { /* on le dira en entrant */ });
   const { dress } = await import("/basis/images.js");
   // Trois décodeurs à la fois : l'un ne fait pas attendre les autres, et l'appareil garde de quoi vivre.
   const decoders = [0, 1, 2].map(() => Promise.resolve());
@@ -40,8 +43,7 @@ export async function showRoom(canvas, { engine, room, tier, signal }) {
   };
   add(await engine.start_room(canvas, width, depth, height, hex(walls), hex(floor), await tiling, tier), engine.place_images, engine.await_images);
   const pieces = new Map();
-  const placed = [];
-  for (const [stem, right, front, up, degrees, on] of things) {
+  const piece = async (stem) => {
     if (!pieces.has(stem)) {
       const bytes = await file(stem);
       signal?.throwIfAborted();
@@ -50,7 +52,18 @@ export async function showRoom(canvas, { engine, room, tier, signal }) {
       files.delete(stem);
       add(images, (...ready) => engine.dress_piece(piece, ...ready), () => engine.await_piece(piece));
     }
-    placed.push(engine.put_piece(pieces.get(stem), right, front, up ?? undefined, degrees, on === null ? undefined : placed[on]));
+    return pieces.get(stem);
+  };
+  const placed = [];
+  for (const [stem, right, front, up, degrees, on] of things) {
+    placed.push(engine.put_piece(await piece(stem), right, front, up ?? undefined, degrees, on === null ? undefined : placed[on]));
+  }
+  // Un avatar est un objet comme un autre, que le visiteur porte ; `null` : il vient comme il est.
+  const avatars = [];
+  if (visitor) {
+    engine.place_visitor(...visitor.at);
+    for (const stem of visitor.avatars) avatars.push(stem ? engine.add_avatar(await piece(stem)) : undefined);
+    engine.choose_avatar(avatars[0]);
   }
   engine.room_furnished();
   // Le garde change de palier : les images de chaque objet changent de taille avec lui.
@@ -72,4 +85,5 @@ export async function showRoom(canvas, { engine, room, tier, signal }) {
   });
   await Promise.all(decoders);
   follow();
+  return visitor && { places: placed, avatars, views: visitor.views, avatar: 0, view: 0 };
 }

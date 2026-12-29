@@ -12,9 +12,10 @@ use web_sys::{HtmlCanvasElement, PointerEvent, WheelEvent};
 use crate::detail::{self, Guard, Shape};
 use crate::mosaic::Mosaic;
 use crate::navigation::Navigation;
-use crate::renderer::{Inside, Look, Renderer};
+use crate::renderer::{Guest, Inside, Look, Renderer};
 use crate::scene::{self, Piece, Room};
-use crate::solid::{Paint, Sides, Surface, Vec3};
+use crate::solid::{Camera, Paint, Sides, Surface, Vec3};
+use crate::visitor::{Body, Ground, Sight, Visitor};
 
 /// Au-delà, les pixels coûtent cher sur un téléphone pour un gain invisible.
 const DENSITY_MAX: f64 = 2.0;
@@ -52,6 +53,59 @@ struct View {
     room: Option<Room>,
     furniture: Vec<Furniture>,
     pieces: Vec<Piece>,
+    host: Option<Host>,
+}
+
+/// Une pièce qui se visite (`Visitor`, ADR-127) : le visiteur, les avatars qu'il peut porter, et celui qu'il
+/// porte ; rien, et il est un point lumineux.
+struct Host {
+    visitor: Visitor,
+    avatars: Vec<Avatar>,
+    worn: Option<usize>,
+    /// La vue de la page, qu'on retrouve en sortant.
+    home: Camera,
+}
+
+/// Un avatar : sa place parmi `pieces`, sa taille, et ce qui touche le sol, au milieu de son objet.
+struct Avatar {
+    piece: usize,
+    body: Body,
+    foot: Vec3,
+}
+
+/// La force du point lumineux ; la moitié de ce qu'il mesure, en mètres, et au plus par mètre de l'œil à lui.
+const LAMP: f32 = 0.9;
+const POINT: f32 = 0.1;
+const POINT_NEAR: f32 = 0.045;
+
+impl Host {
+    /// Pose l'avatar là où est le visiteur, sur ce qui se marche (un tapis), et dit ce que la carte graphique
+    /// montre de lui.
+    fn pose(&self, pieces: &mut [Piece], surface: &Surface, eye: Vec3) -> Guest {
+        let Host { visitor, avatars, worn, .. } = self;
+        let ground = |[x, z]: [f32; 2]| surface.hit([x, 0.05, z], [0.0, -1.0, 0.0]).map_or(0.0, |fall| 0.05 - fall);
+        let ([x, z], y) = (visitor.at, ground(visitor.at));
+        for (i, Avatar { piece, foot, .. }) in avatars.iter().enumerate() {
+            let piece = &mut pieces[*piece];
+            piece.here = *worn == Some(i);
+            piece.seen = piece.here && visitor.seen();
+            if piece.here {
+                let turned = scene::Place { at: [0.0; 3], turn: visitor.facing };
+                piece.carry(scene::Place { at: crate::solid::sub([x, y, z], turned.put(*foot)), ..turned });
+            }
+        }
+        let goal = visitor.goal().filter(|_| visitor.sight().is_some()).map_or([0.0; 4], |[x, z]| [x, ground([x, z]) + 0.01, z, 1.0]);
+        match worn {
+            Some(_) => Guest { foot: [x, y, z, visitor.body.wide], goal, ..Guest::default() },
+            None => {
+                let head = visitor.head();
+                let ([x, y, z], from) = (head, crate::solid::sub(eye, head));
+                // De tout près, il ne grandit plus ; et quand on arrive dans ses yeux, il a disparu.
+                let away = crate::solid::dot(from, from).sqrt() - if visitor.sight() == Some(Sight::Eyes) { 0.35 } else { 0.0 };
+                Guest { lamp: [x, y, z, LAMP], goal, body: [(away * POINT_NEAR).clamp(0.0, POINT), 0.0, 0.0, 0.0], ..Guest::default() }
+            }
+        }
+    }
 }
 
 /// Un objet de la pièce : sa forme, gardée jusqu'à ce que tout soit posé, et ses images.
@@ -108,10 +162,13 @@ impl View {
         if self.going_home {
             self.going_home = !self.camera.go_home(1.0 - (-dt / HOMEWARD).exp(), &self.surface);
         }
+        if let Some(host) = self.host.as_mut() {
+            host.visitor.advance(dt, &mut self.camera, host.home, &self.surface);
+        }
         if self.room.is_some() {
             let eye = self.camera.eye();
             let away = |piece: &Piece| { let from = crate::solid::sub(piece.center, eye); crate::solid::dot(from, from).sqrt() - piece.radius };
-            let pixels = |piece: &Piece| crate::solid::Camera::metre_at(away(piece).max(self.camera.gap), aspect) * height / 2.0;
+            let pixels = |piece: &Piece| self.camera.metre_at(away(piece).max(self.camera.gap), aspect) * height / 2.0;
             let wanted = scene::levels(&self.pieces, pixels, self.guard.settings().triangles * detail::SCENE);
             for (piece, wanted) in self.pieces.iter_mut().zip(wanted) {
                 piece.advance(wanted, dt / PASSAGE);
@@ -124,6 +181,10 @@ impl View {
                 self.leaving = Some((std::mem::replace(&mut self.level, wanted), 0.0));
             }
         }
+    }
+    /// On marche dans la pièce : les gestes sont pour le visiteur (`web/visitor.js`).
+    fn walking(&self) -> bool {
+        self.host.as_ref().is_some_and(|host| host.visitor.sight().is_some())
     }
     /// L'objet qui attendait est posé : on passe de l'un à l'autre en douceur.
     fn exchange(&mut self, aspect: f32, height: f32) {
@@ -144,8 +205,9 @@ impl View {
     /// `half` : la demi-hauteur de l'écran, en pixels de la page ; `density` : les pixels de l'écran par
     /// pixel de la page. Vrai si l'un des deux vient de changer.
     fn look_closer(&mut self, aspect: f32, half: f32, density: f32) -> [bool; 2] {
-        let images = if self.room.is_some() { Some(ROOM_SIDE) } else { self.images.map(|images| (images.side >> images.skip) as f32) };
-        let ahead = images.zip(self.camera.ahead(&self.surface)).map(|(images, (depth, side))| (side / images, crate::solid::Camera::metre_at(depth, aspect) * half));
+        // En marchant, on ne s'approche pas de la matière : elle ne se montre pas en points.
+        let images = if self.walking() { None } else if self.room.is_some() { Some(ROOM_SIDE) } else { self.images.map(|images| (images.side >> images.skip) as f32) };
+        let ahead = images.zip(self.camera.ahead(&self.surface)).map(|(images, (depth, side))| (side / images, self.camera.metre_at(depth, aspect) * half));
         let place = if let Some(metres) = self.camera.way_out(&self.surface) {
             // Deux chiffres suffisent à la page : elle n'est pas rappelée pour rien.
             let step = 10f32.powf(metres.max(1e-6).log10().floor() - 1.0);
@@ -176,7 +238,7 @@ struct State {
     solid: Option<View>,
     /// La vue de la mosaïque ou de l'objet à la dernière image, et depuis combien d'images elle n'a pas
     /// bougé : une vue immobile n'est pas redessinée.
-    last_view: Option<[f64; 9]>,
+    last_view: Option<[f64; 12]>,
     still_ones: u8,
     renderer: Renderer,
     canvas: HtmlCanvasElement,
@@ -299,7 +361,7 @@ pub async fn start_room(canvas: HtmlCanvasElement, width: f32, depth: f32, heigh
         view.room = Some(room);
         let side = images.as_ref().map_or(ROOM_SIDE, |images| images.side as f32);
         view.surface = std::mem::take(&mut view.surface).hollow().finer(side / ROOM_SIDE);
-        renderer.open_stage((view.camera.center, view.camera.radius), spots, view.guard.settings().shadows);
+        renderer.open_stage((view.camera.center, view.camera.radius), room.glow(), spots, view.guard.settings().shadows);
         let (center, radius) = room.ball();
         view.camera = crate::solid::Camera::around(center, radius);
         expect_images(view, renderer, images, None, None)
@@ -343,7 +405,7 @@ pub fn put_piece(piece: usize, right: f32, front: f32, up: Option<f32>, turn: f3
         let side = pictures.map_or(ROOM_SIDE, |images| (images.side >> images.skip) as f32);
         view.surface.join(Surface::of(&place.moved(mesh), &[finest(shapes)]).finer(side / ROOM_SIDE));
         view.pieces.push(Piece::new(place, mesh, shapes.clone()));
-        renderer.put_piece(piece, mesh, place);
+        renderer.put_piece(piece, Some(mesh), place);
         view.furniture[piece].placed.push(number);
         view.camera.clear(&view.surface);
         Ok(number)
@@ -359,6 +421,106 @@ pub fn room_furnished() -> Result<(), JsValue> {
         view.furniture.iter_mut().for_each(|object| object.mesh = Default::default());
         Ok(())
     })
+}
+
+/// Le visiteur arrive là (`Visitor`, ADR-127) : vers la droite, puis vers nous, en mètres. Tout est posé.
+#[wasm_bindgen]
+pub fn place_visitor(right: f32, front: f32) -> Result<(), JsValue> {
+    with_view(|view, _, _| {
+        let Some(room) = view.room.filter(|_| right.is_finite() && front.is_finite()) else { return Err(JsValue::from_str("pas de pièce à visiter")) };
+        view.host = Some(Host { visitor: Visitor::new(ground(&room, &view.surface, Body::LIGHT), [right, front]), avatars: Vec::new(), worn: None, home: view.camera });
+        Ok(())
+    })?;
+    redraw()
+}
+
+fn ground(room: &Room, surface: &Surface, body: Body) -> Ground {
+    Ground::of([room.size[0], room.size[1]], surface.things(), body.tall)
+}
+
+/// Un avatar que le visiteur peut porter : l'objet numéro `piece` (`add_piece`). Rend son numéro.
+#[wasm_bindgen]
+pub fn add_avatar(piece: usize) -> Result<usize, JsValue> {
+    with_view(|view, renderer, _| {
+        let (Some(host), Some(Furniture { mesh, shapes, .. })) = (view.host.as_mut(), view.furniture.get(piece).filter(|object| !object.mesh.vertices.is_empty())) else { return Err(JsValue::from_str("pas de visiteur, ou pas d'objet, pour cet avatar")) };
+        let ends = crate::solid::bounds(mesh.vertices.iter().map(|v| v.position));
+        let [low, high] = ends;
+        host.avatars.push(Avatar { piece: view.pieces.len(), body: Body::of(ends), foot: [(low[0] + high[0]) / 2.0, low[1], (low[2] + high[2]) / 2.0] });
+        let mut worn = Piece::new(scene::Place::default(), mesh, shapes.clone());
+        (worn.here, worn.seen) = (false, false);
+        renderer.put_piece(piece, None, worn.place);
+        view.pieces.push(worn);
+        Ok(host.avatars.len() - 1)
+    })
+}
+
+/// Le visiteur porte cet avatar ; sans numéro, il est un point lumineux.
+#[wasm_bindgen]
+pub fn choose_avatar(number: Option<usize>) -> Result<(), JsValue> {
+    with_view(|view, _, _| {
+        let (Some(room), Some(host)) = (view.room, view.host.as_mut()) else { return Err(JsValue::from_str("pas de visiteur")) };
+        let body = match number {
+            None => Body::LIGHT,
+            Some(number) => host.avatars.get(number).ok_or_else(|| JsValue::from_str("avatar inconnu"))?.body,
+        };
+        host.worn = number;
+        host.visitor.wear(body, ground(&room, &view.surface, body));
+        Ok(())
+    })?;
+    redraw()
+}
+
+/// Entre dans la pièce, ou change de vue : de dos, ou par ses yeux. `calm` : sans mouvement. `rest_solid`
+/// en sort.
+#[wasm_bindgen]
+pub fn enter_room(eyes: bool, calm: bool) -> Result<(), JsValue> {
+    with_visitor(|visitor, camera| visitor.enter(if eyes { Sight::Eyes } else { Sight::Behind }, camera, calm))
+}
+
+/// Le pouce, ou les flèches : vers la droite de l'écran, et devant ; de -1 à 1. 0 et 0 : il s'arrête.
+#[wasm_bindgen]
+pub fn walk_push(right: f32, forward: f32) -> Result<(), JsValue> {
+    with_visitor(|visitor, _| visitor.push([right, forward]))
+}
+
+/// Tourne la tête, en radians : comme un doigt qui glisse vers la droite et vers le bas.
+#[wasm_bindgen]
+pub fn walk_look(right: f32, down: f32) -> Result<(), JsValue> {
+    with_visitor(|visitor, _| visitor.look(right, down))
+}
+
+/// S'approche du visiteur, quand on le voit de dos (`factor` au-dessus de 1), ou s'en éloigne.
+#[wasm_bindgen]
+pub fn walk_closer(factor: f32) -> Result<(), JsValue> {
+    with_visitor(|visitor, _| visitor.approach(factor))
+}
+
+/// Le visiteur va devant l'objet numéro `place` (ce que `put_piece` a rendu).
+#[wasm_bindgen]
+pub fn walk_to_piece(place: usize) -> Result<(), JsValue> {
+    with_view(|view, _, _| {
+        if let (Some(host), Some(piece)) = (view.host.as_mut(), view.pieces.get(place)) {
+            host.visitor.go([piece.center[0], piece.center[2]]);
+        }
+        Ok(())
+    })?;
+    wake()
+}
+
+/// Il marche encore.
+#[wasm_bindgen]
+pub fn is_walking() -> bool {
+    with_view(|view, _, _| Ok(view.host.as_ref().is_some_and(|host| host.visitor.moving()))).unwrap_or(false)
+}
+
+fn with_visitor(f: impl FnOnce(&mut Visitor, Camera)) -> Result<(), JsValue> {
+    with_view(|view, _, _| {
+        if let Some(host) = view.host.as_mut() {
+            f(&mut host.visitor, view.camera);
+        }
+        Ok(())
+    })?;
+    wake()
 }
 
 /// Comme `await_images`, pour cet objet de la pièce.
@@ -622,7 +784,7 @@ async fn launch(canvas: HtmlCanvasElement, nav: Navigation, mosaic: Option<Mosai
         let guard = Guard::new(&tier).ok_or_else(|| JsValue::from_str("palier inconnu : high, normal ou light"))?;
         renderer.place_solid(&mesh, &shapes, through.any());
         let (center, radius) = mesh.sphere();
-        let mut view = View { camera: crate::solid::Camera { through, ..crate::solid::Camera::around(center, radius) }, surface: surface_of(&mesh, &shapes), turned_over: false, going_home: false, shapes, level: 0, leaving: None, fixed: level, guard, free, next: None, images: None, fine: None, close: false, place: Place::Away, skin: None, room: None, furniture: Vec::new(), pieces: Vec::new() };
+        let mut view = View { camera: crate::solid::Camera { through, ..crate::solid::Camera::around(center, radius) }, surface: surface_of(&mesh, &shapes), turned_over: false, going_home: false, shapes, level: 0, leaving: None, fixed: level, guard, free, next: None, images: None, fine: None, close: false, place: Place::Away, skin: None, room: None, furniture: Vec::new(), pieces: Vec::new(), host: None };
         view.harden();
         view.level = view.wanted(renderer.aspect(), canvas.height() as f32, None);
         Ok::<View, JsValue>(view)
@@ -735,7 +897,9 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
             let new_one = (ev.client_x() as f32, ev.client_y() as f32);
             let old = state.pointers[&id];
             let height = f64::from(state.canvas.client_height()).max(1.0) as f32;
-            if state.pointers.len() >= 2 {
+            if state.solid.as_ref().is_some_and(View::walking) {
+                // `web/visitor.js` s'en occupe.
+            } else if state.pointers.len() >= 2 {
                 // Pincer : le rapport des écartements donne le zoom.
                 let other = *state.pointers.iter().find(|(k, _)| **k != id).map(|(_, v)| v).unwrap();
                 let d_before = ((old.0 - other.0).powi(2) + (old.1 - other.1).powi(2)).sqrt().max(1.0);
@@ -809,6 +973,9 @@ fn wire(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Result<(), Js
         let mut state = e.borrow_mut();
         let (view_w, view_h) = view_size(&state.canvas);
         let state = &mut *state;
+        if state.solid.as_ref().is_some_and(View::walking) {
+            return;
+        }
         if let Some(View { camera, surface, going_home, .. }) = state.solid.as_mut() {
             // Un pincement sur un pavé tactile arrive avec Ctrl, par petits pas : on les grossit.
             let step = if ev.ctrl_key() && ev.delta_y().abs() < 50.0 { ev.delta_y() * 6.0 } else { ev.delta_y() };
@@ -928,10 +1095,18 @@ pub fn approach_solid(factor: f32) -> Result<(), JsValue> {
     wake()
 }
 
-/// Revient à l'objet entier, en douceur, sans changer le côté d'où on le regarde.
+/// Revient à l'objet entier, en douceur, sans changer le côté d'où on le regarde ; ou sort de la pièce qu'on
+/// visite. `calm` : sans mouvement.
 #[wasm_bindgen]
-pub fn rest_solid() -> Result<(), JsValue> {
-    with_view(|view, _, _| { view.going_home = true; Ok(()) })?;
+pub fn rest_solid(calm: Option<bool>) -> Result<(), JsValue> {
+    with_view(|view, _, _| {
+        match view.host.as_mut() {
+            Some(host) if host.visitor.sight().is_some() => host.visitor.leave(view.camera, calm.unwrap_or(false)),
+            Some(_) => {}
+            None => view.going_home = true,
+        }
+        Ok(())
+    })?;
     wake()
 }
 
@@ -1025,15 +1200,21 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
     // La lumière d'une scène se calcule en quelques images.
     let unlit = e.renderer.unlit();
     let view = match (&e.solid, &e.mosaic) {
-        (Some(View { camera: c, level, leaving, pieces, .. }), _) => {
+        (Some(View { camera: c, level, leaving, pieces, host, .. }), _) => {
             // Un passage en cours, celui de l'objet ou d'un objet de la pièce, demande une image de plus.
             let passage = leaving.iter().chain(pieces.iter().filter_map(|piece| piece.leaving.as_ref())).map(|(_, progress)| 2.0 - f64::from(*progress)).sum::<f64>() + 1000.0 * unlit as f64;
             let [x, y, z] = c.eye().map(f64::from);
-            Some([f64::from(c.yaw), f64::from(c.pitch), x, y, z, *level as f64, passage, view_w, view_h])
+            // Le visiteur bouge parfois sans la caméra : il tourne sur lui-même.
+            let [right, front, facing] = host.as_ref().map_or([0.0; 3], |Host { visitor, .. }| [f64::from(visitor.at[0]), f64::from(visitor.at[1]), f64::from(visitor.facing)]);
+            Some([f64::from(c.yaw), f64::from(c.pitch), x, y, z, *level as f64, passage, view_w, view_h, right, front, facing])
         }
-        (None, Some(m)) => Some([m.cx, m.cy, m.scale, m.yaw, m.pitch, view_w, view_h, 0.0, 0.0]),
+        (None, Some(m)) => Some([m.cx, m.cy, m.scale, m.yaw, m.pitch, view_w, view_h, 0.0, 0.0, 0.0, 0.0, 0.0]),
         (None, None) => None,
     };
+    if frame_duration == 0.0 && e.solid.as_ref().is_some_and(|view| view.host.is_some()) {
+        // Il vient de repartir, et n'a pas encore bougé.
+        e.still_ones = 0;
+    }
     if view.is_some() && view == e.last_view && !resized {
         e.still_ones = e.still_ones.saturating_add(1);
         if e.still_ones > 3 {
@@ -1054,9 +1235,10 @@ fn image(state: &Rc<RefCell<State>>, t: f64) -> Result<bool, JsValue> {
         (None, None) => e.nav.sprites(aspect),
     };
     let state = &mut *e;
+    let guest = state.solid.as_mut().and_then(|View { host, pieces, surface, camera, .. }| host.as_ref().map(|host| host.pose(pieces, surface, camera.eye()))).unwrap_or_default();
     let look = state.solid.as_ref().map(|view| {
         let size = view.camera.cone(aspect).1 * view_h as f32;
-        (&view.camera, Look { level: view.level, leaving: view.leaving, far: detail::far(if view.room.is_some() { f32::MAX } else { size }), half_height: view_h as f32 / 2.0, inside: view.skin.map(|skin| Inside { skin, apart: view.camera.radius * APART, beads: view.guard.settings().beads }), scene: view.room.map(|_| (view.pieces.clone(), view.guard.settings().shadows)) })
+        (&view.camera, Look { level: view.level, leaving: view.leaving, far: detail::far(if view.room.is_some() { f32::MAX } else { size }), half_height: view_h as f32 / 2.0, grain: !view.walking(), inside: view.skin.map(|skin| Inside { skin, apart: view.camera.radius * APART, beads: view.guard.settings().beads }), scene: view.room.map(|_| (view.pieces.clone(), view.guard.settings().shadows, guest)) })
     });
     state.nb_points = state.renderer.draw(&sprites, look.as_ref().map(|(camera, look)| (*camera, look)), (t / 1000.0) as f32)?;
     // Le garde des paliers juge les images qui se suivent, pendant un mouvement.
@@ -1129,7 +1311,7 @@ fn publish(e: &State, fps: f64) -> Result<(), JsValue> {
     place("seed", JsValue::from_str(&e.nav.current_seed().to_string()))?;
     place("drawn_points", JsValue::from_f64(e.nb_points as f64))?;
     let view = e.solid.as_ref();
-    let triangles = |view: &View| view.shapes[view.level].triangles + view.pieces.iter().map(|piece| piece.shapes[piece.level].triangles).sum::<usize>();
+    let triangles = |view: &View| view.shapes[view.level].triangles + view.pieces.iter().filter(|piece| piece.seen).map(|piece| piece.shapes[piece.level].triangles).sum::<usize>();
     place("triangles", JsValue::from_f64(view.map_or(0, triangles) as f64))?;
     if let Some(view) = view {
         // Le niveau de détail, et le palier : ce que le moteur a réglé pour cet appareil.
@@ -1144,6 +1326,13 @@ fn publish(e: &State, fps: f64) -> Result<(), JsValue> {
         place("way_out_mm", millimetres(if let Place::Inside(metres) = view.place { metres } else { 0.0 }))?;
         place("beyond", JsValue::from_bool(view.place == Place::Beyond))?;
         place("gap_mm", JsValue::from_f64(f64::from(view.camera.gap) * 1000.0))?;
+        if let Some(Host { visitor, worn, .. }) = &view.host {
+            // Où il est, de quel côté il regarde et de quel côté est la caméra ; sa vue ; son avatar.
+            let numbers = [visitor.at[0], visitor.at[1], visitor.facing, view.camera.yaw].map(|n| JsValue::from_f64(f64::from(n)));
+            place("visitor", numbers.iter().collect::<js_sys::Array>().into())?;
+            place("sight", visitor.sight().map_or(JsValue::UNDEFINED, |sight| JsValue::from_str(if sight == Sight::Eyes { "eyes" } else { "behind" })))?;
+            place("avatar", worn.map_or(JsValue::NULL, |worn| JsValue::from_f64(worn as f64)))?;
+        }
         place("memory_mb", JsValue::from_f64(((e.renderer.memory() + wasm_memory()) as f64 / 1048576.0).round()))?;
     }
     place("zoom", JsValue::from_f64((f64::from(e.nav.zoom) * 100.0).round() / 100.0))?;

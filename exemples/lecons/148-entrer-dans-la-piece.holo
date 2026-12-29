@@ -1,0 +1,57 @@
+// Leçon 148 — Entrer dans la pièce
+//
+// Ce qu'on apprend :
+//   Visitor(at: [0m, 1m]) : dans une Room, avec les meubles. C'est toi, ou la personne qui regarde la page.
+//   Touche la pièce : elle s'ouvre en grand, et tu y marches. at: est l'endroit où tu arrives.
+//   Tu ne traverses ni les murs ni les meubles, et la vue non plus.
+//
+//   avatar: est ton apparence.
+//     rien, ou own                          chacun vient comme il est : aujourd'hui, un point lumineux
+//     avatar: "enqueteur.holo3d"            tout le monde porte cet objet, fait par holo prepare
+//     avatar: [own, "enqueteur.holo3d"]     chacun choisit ; un bouton passe de l'un à l'autre
+//
+//   view: dit d'où tu vois la pièce.
+//     behind          derrière toi (c'est ce qui se passe si on ne dit rien)
+//     eyes            par tes yeux
+//     [behind, eyes]  les deux ; un bouton passe de l'une à l'autre
+//
+// Pour marcher :
+//   Le rond de gauche, « Marcher », ne bouge que toi. Tiens-le, au doigt ou à la souris.
+//   Le rond de droite, « Regarder », ne bouge que la vue ; − et + l'éloignent et la rapprochent.
+//   Glisser dans la pièce tourne aussi la vue. Cela ne te fait jamais marcher.
+//   Le bouton en forme d'épingle, « Aller vers », te mène devant le meuble que tu choisis.
+//   Au clavier : ↑ et ↓ pour marcher, ← et → pour tourner, + et − pour t'approcher.
+//
+// À essayer :
+//   Deviens la petite plante (le bouton en forme de chemise) et marche vers la table : tu passes dessous.
+//   Enlève view: et avatar: : leurs deux boutons disparaissent, tu restes un point lumineux vu de dos.
+//
+// (La pièce est celle de la leçon 147 ; les styles tout en bas servent à rendre la leçon lisible.)
+
+Page(
+  title: "Leçon 148 : entrer dans la pièce",
+  children: [
+    H1("Entrer dans la pièce"),
+    P("Touche la pièce : tu y entres. Le point lumineux, c'est toi."),
+    Room(label: "Un petit salon au parquet clair", width: 4.4m, depth: 3.4m, height: 2.6m, floor: "147-parquet.holo3d", walls: "#d8cfc2", children: [
+      Visitor(at: [-0.6m, 1.1m], avatar: [own, "147-succulente.holo3d"], view: [behind, eyes]),
+      Model(source: "147-canape.holo3d", label: "Un canapé en cuir noir", at: [0.35m, -1.7m]),
+      Model(name: Table, source: "147-table.holo3d", label: "Une table basse en bois et en béton", at: [0.35m, -0.2m], turn: 90deg),
+      Model(source: "145-chaise.holo3d", label: "Une chaise à bascule en bois sombre", at: [1.5m, 0.6m], turn: 122deg),
+      Model(name: Shelf, source: "147-etagere.holo3d", label: "Une grande étagère en bois usé", at: [-2.2m, -0.75m], turn: -90deg),
+      Model(source: "147-plante.holo3d", label: "Une plante dans un pot en terre", at: [1.8m, -1.3m]),
+      Model(source: "147-tableau.holo3d", label: "Un tableau de paysage dans un cadre doré", at: [0.35m, -1.7m, 1.3m]),
+      Model(source: "147-vase.holo3d", label: "Un vase blanc sur la table", on: Table, at: [-10cm, -40cm]),
+    ]),
+
+    Hr(),
+    Row(gap: 16px, align: between, children: [
+      A("← Leçon 147 : une pièce meublée", to: "147-une-piece-meublee.holo"),
+      A("Leçon 1 : une page →", to: "01-page.holo"),
+    ]),
+  ],
+)
+Page { background: #101020; color: white; font-family: Georgia, serif; padding: 24px 16px; }
+H1 { color: #E9B44C; font-size: 28px; }
+A { color: #8fd3ff; }
+Room { aspect-ratio: 4/3; }

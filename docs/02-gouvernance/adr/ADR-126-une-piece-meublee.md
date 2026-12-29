@@ -61,7 +61,7 @@ Room(label: "My living room", width: 5m, depth: 4m, height: 2.6m, floor: "oak.ho
 - Deux meubles peuvent se traverser si on les pose au même endroit.
 - Un appareil qui a commencé avec les fichiers légers les garde, même s'il suit bien.
 - `Room` ne va pas dans une page hors-ligne (`Offline`), comme `Model`.
-- Pas encore mesurée sur le Flip 5.
+- Mesurée sur le Flip 5 seulement (2026-12-28) : 59,5 images par seconde en la tournant.
 
 ## Preuves
 
