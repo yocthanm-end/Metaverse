@@ -2712,7 +2712,11 @@ Room { aspect-ratio: 4/3; }
 
 - **`at:`** est l'endroit où il arrive, avec les mesures des meubles : vers la droite, puis vers nous, depuis le milieu de la pièce. C'est le seul réglage obligatoire. Il y a un `Visitor` au plus dans une pièce.
 - **Entrer** : dans la page, rien ne change, on tourne la pièce et la page défile. On touche la pièce : elle s'ouvre en grand, et on y est. Échap ou la croix rend la page.
-- **Marcher** : on touche ou on clique le sol, et il y va en contournant les meubles. Toucher un meuble ou un mur l'amène devant. Ou bien le pouce à gauche, ou les touches ↑ et ↓. On glisse pour regarder ; au clavier, ← et →.
+- **Marcher et regarder sont deux commandes, chacune avec son bouton**, sur téléphone comme sur ordinateur.
+  - Le rond de gauche, « Marcher », ne bouge que le visiteur. Au clavier : ↑ et ↓.
+  - Le rond de droite, « Regarder », ne bouge que la vue ; − et + l'éloignent et la rapprochent. Au clavier : ← et →, − et +.
+  - Glisser dans la pièce tourne aussi la vue. Cela ne fait jamais marcher.
+  - « Aller vers » (l'épingle) le mène devant un meuble choisi dans une liste, en contournant les autres.
 - **On ne traverse rien**, ni un mur ni un meuble, et la vue non plus.
 - **`avatar:`** est son apparence.
   - Rien, ou `own` : chacun vient comme il est. Pour l'instant, c'est un point lumineux.
@@ -2720,7 +2724,7 @@ Room { aspect-ratio: 4/3; }
   - `avatar: [own, "detective.holo3d"]` : un bouton laisse choisir, entre six au plus. Le premier est celui qu'on porte en arrivant.
   - Sa taille compte : un avatar de 15 cm passe sous la table.
 - **`view:`** dit d'où il voit : `behind`, derrière lui (sans rien écrire) ; `eyes`, par ses yeux ; `[behind, eyes]`, les deux, avec un bouton.
-- **Sans voir la pièce**, ou au clavier seul : la liste « Aller vers » mène devant chaque meuble et dit quand on y est.
+- **Sans voir la pièce**, ou au clavier seul : chaque flèche est un vrai bouton, et « Aller vers » dit quand on est arrivé.
 - Pas encore : un corps dont les jambes bougent, une apparence qu'on garde d'un monde à l'autre, des personnages, d'autres visiteurs en même temps.
 
 La leçon est `148-entrer-dans-la-piece.holo`.

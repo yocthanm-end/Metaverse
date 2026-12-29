@@ -106,12 +106,12 @@ fn how_to_enter(french: bool) -> &'static str {
 }
 
 /// Ce que `web/visitor.js` dit au visiteur : le bouton qui ouvre, le mode d'emploi au doigt puis à la souris et
-/// au clavier, ses deux vues, ses avatars, et ce qu'entend celui qui ne voit pas la pièce.
+/// au clavier, ses deux ronds et leurs flèches (haut, droite, bas, gauche), ses deux vues, ses avatars, et ce qu'entend celui qui ne voit pas la pièce.
 fn visit_words(french: bool) -> &'static str {
     if french {
-        r#"{"enter":"Entrer dans la pièce","touch":"Touche le sol pour y aller. Ou : le pouce à gauche pour marcher, à droite pour regarder.","keys":"Clique sur le sol pour y aller, glisse pour regarder. Au clavier : ↑ ↓ pour marcher, ← → pour tourner.","behind":"Me voir de dos","eyes":"Voir par mes yeux","avatar":"Changer d'avatar","worn":"Avatar {} sur {}","point":"Un point lumineux","go":"Aller vers","there":"Te voilà devant : {}"}"#
+        r#"{"enter":"Entrer dans la pièce","touch":"Le rond de gauche te fait marcher. Celui de droite tourne la vue.","keys":"Le rond de gauche te fait marcher, celui de droite tourne la vue. Au clavier : ↑ ↓, et ← →.","walk":["Marcher","Avancer","Aller à droite","Reculer","Aller à gauche"],"look":["Regarder","Regarder en haut","Regarder à droite","Regarder en bas","Regarder à gauche"],"zoom":["Se rapprocher","S'éloigner"],"behind":"Me voir de dos","eyes":"Voir par mes yeux","avatar":"Changer d'avatar","worn":"Avatar {} sur {}","point":"Un point lumineux","go":"Aller vers","there":"Te voilà devant : {}"}"#
     } else {
-        r#"{"enter":"Walk into the room","touch":"Tap the floor to go there. Or: left thumb to walk, right thumb to look around.","keys":"Click the floor to go there, drag to look around. On a keyboard: ↑ ↓ to walk, ← → to turn.","behind":"See me from behind","eyes":"See through my eyes","avatar":"Change avatar","worn":"Avatar {} of {}","point":"A point of light","go":"Go to","there":"You are in front of: {}"}"#
+        r#"{"enter":"Walk into the room","touch":"The left pad makes you walk. The right one turns the view.","keys":"The left pad makes you walk, the right one turns the view. On a keyboard: ↑ ↓, and ← →.","walk":["Walk","Go forward","Go right","Go back","Go left"],"look":["Look","Look up","Look right","Look down","Look left"],"zoom":["Come closer","Move away"],"behind":"See me from behind","eyes":"See through my eyes","avatar":"Change avatar","worn":"Avatar {} of {}","point":"A point of light","go":"Go to","there":"You are in front of: {}"}"#
     }
 }
 
@@ -351,7 +351,10 @@ mod tests {
         assert!(english.contains("Tap the room to walk in") && english.contains("Walk into the room"));
         // Ses mots se lisent dans la page.
         for french in [true, false] {
-            assert!(serde_json::from_str::<serde_json::Value>(super::visit_words(french)).is_ok_and(|words| words.as_object().is_some_and(|words| words.len() == 10)));
+            let words = serde_json::from_str::<serde_json::Value>(super::visit_words(french)).unwrap();
+            assert_eq!(words.as_object().unwrap().len(), 13);
+            // Un rond : son nom, puis ses quatre flèches.
+            assert_eq!(["walk", "look", "zoom"].map(|name| words[name].as_array().unwrap().len()), [5, 5, 2]);
         }
     }
 }

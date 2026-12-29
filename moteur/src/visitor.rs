@@ -26,10 +26,8 @@ const OPEN: f32 = 1.05;
 const ABOVE: f32 = 0.13;
 /// Et il lui faut cette place autour d'elle, selon sa distance aussi : elle ne se glisse pas dans une étagère.
 const BERTH: f32 = 0.08;
-/// Devant un meuble, il s'arrête à cette part de sa taille avant de le toucher : on le voit mieux. Devant un
-/// mur nu, plus loin : de près, on ne verrait que lui.
-pub const STEP_BACK: f32 = 0.3;
-pub const WALL_BACK: f32 = 0.75;
+/// Devant un meuble, il s'arrête à cette part de sa taille avant de le toucher : on le voit mieux.
+const STEP_BACK: f32 = 0.3;
 /// Changer de vue, en secondes.
 const TRAVEL: f32 = 0.9;
 
@@ -352,20 +350,19 @@ impl Visitor {
             self.aim = None;
         }
     }
-    /// Il va là, ou au plus près. `back` : c'est un meuble ou un mur, il s'arrête à cette part de sa taille
-    /// (`STEP_BACK`, `WALL_BACK`), et le regarde.
-    pub fn go(&mut self, to: Spot, back: Option<f32>) {
+    /// Il va là. Si un meuble y est, il s'arrête devant, et le regarde.
+    pub fn go(&mut self, to: Spot) {
         self.path = self.ground.path(self.at, to, self.body.wide);
-        if let Some((end, back)) = self.path.first().copied().filter(|end| apart(*end, to) > 0.05).zip(back) {
+        if let Some(end) = self.path.first().copied().filter(|end| apart(*end, to) > 0.05) {
             let before = self.path.get(1).copied().unwrap_or(self.at);
-            let (long, back) = (apart(before, end), self.body.tall * back);
+            let (long, back) = (apart(before, end), self.body.tall * STEP_BACK);
             if long > back {
                 self.path[0] = [0, 1].map(|axis| end[axis] + (before[axis] - end[axis]) * back / long);
             } else {
                 self.path.remove(0);
             }
         }
-        self.aim = back.map(|_| to);
+        self.aim = Some(to);
     }
     /// Où il va, tant qu'il n'y est pas.
     pub fn goal(&self) -> Option<Spot> {
@@ -624,14 +621,14 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_on_the_floor_brings_him_there() {
+    fn he_goes_where_he_is_sent() {
         let (_, _, surface) = furnished();
         let mut visitor = Visitor::new(ground(&surface, TALL), [-1.5, 0.0]);
         // Il arrive tourné vers le milieu : ici, vers la droite.
         assert!((visitor.facing - PI / 2.0).abs() < 1e-4, "{}", visitor.facing);
         let mut camera = home();
         visitor.enter(Sight::Eyes, camera, false);
-        visitor.go([1.5, 0.0], None);
+        visitor.go([1.5, 0.0]);
         let mut frames = 0;
         while visitor.moving() && frames < 1000 {
             visitor.advance(1.0 / 60.0, &mut camera, home(), &surface);
@@ -641,23 +638,18 @@ mod tests {
         assert!((camera.eye()[1] - TALL * 0.94).abs() < 1e-3, "à hauteur d'yeux");
         assert_eq!(visitor.goal(), None);
         // Vers la table : il s'arrête devant, et la regarde.
-        visitor.go([0.0, 0.0], Some(STEP_BACK));
+        visitor.go([0.0, 0.0]);
         (0..300).for_each(|_| visitor.advance(1.0 / 60.0, &mut camera, home(), &surface));
         assert!((visitor.at[0] - 0.8 - TALL * STEP_BACK).abs() < 0.08, "{:?}", visitor.at);
         assert!(around(camera.yaw, PI / 2.0 + visitor.at[1] / visitor.at[0]).abs() < 0.3, "il regarde la table : {}", camera.yaw);
         // Il y est déjà : il se tourne, sans bouger.
         let (at, yaw) = (visitor.at, camera.yaw);
         visitor.look(2.0, 0.0);
-        visitor.go([0.0, 0.0], Some(STEP_BACK));
+        visitor.go([0.0, 0.0]);
         (0..300).for_each(|_| visitor.advance(1.0 / 60.0, &mut camera, home(), &surface));
         assert!(apart(at, visitor.at) < 0.1 && around(camera.yaw, yaw).abs() < 0.1 && !visitor.moving(), "{:?}, {} et non {yaw}", visitor.at, camera.yaw);
-        // Vers un mur nu : il s'arrête bien plus loin, on ne voit pas que lui.
-        let wall = visitor.ground.corner[1];
-        visitor.go([visitor.at[0], wall], Some(WALL_BACK));
-        (0..300).for_each(|_| visitor.advance(1.0 / 60.0, &mut camera, home(), &surface));
-        assert!((0.9..1.6).contains(&(visitor.at[1] - wall)), "{:?}, le mur à {wall}", visitor.at);
         // Le pouce reprend la main.
-        visitor.go([-1.5, 0.0], None);
+        visitor.go([-1.5, 0.0]);
         visitor.push([0.0, -1.0]);
         assert_eq!(visitor.goal(), None);
     }

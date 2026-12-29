@@ -6,6 +6,22 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 
 ---
 
+## 2026-12-28 — Une commande, un bouton : marcher et regarder se séparent (leçon 148)
+
+- Contexte : Yocthan a essayé les gestes sur son téléphone. « Il y a le contrôle de l'environnement et aussi le contrôle du personnage. Ce sont deux actions différentes. […] Les deux mouvements, je les fais à un seul endroit. » Et la règle : « pour chaque environnement, il doit y avoir toujours un bouton de contrôle ».
+- La cause : rien ne se voyait. Un doigt à gauche de l'écran faisait marcher, un doigt à droite tournait la vue, un toucher envoyait le visiteur au sol.
+- Fait, dans la PR 13 (`ADR-127`, point 6) :
+  - **Deux ronds toujours visibles**, quatre flèches chacun : « Marcher » à gauche, « Regarder » à droite, avec − et +. On les tient ensemble, un pouce sur chacun.
+  - **Un geste dans la pièce ne fait plus jamais marcher** : il tourne la vue. Toucher le sol pour y aller est retiré, et avec lui l'arrêt devant un mur nu, ajouté une heure plus tôt.
+  - **« Aller vers » a son bouton** : la liste des meubles n'était montrée qu'au clavier et aux lecteurs d'écran.
+  - Les mêmes ronds à la souris. Chaque flèche est un vrai bouton, au clavier et avec un lecteur d'écran.
+- Essais : `(Visitor)` réécrit, un contrôle par commande : ce qui marche ne tourne pas, ce qui tourne ne marche pas, les deux pouces à la fois.
+- Capture : [les ronds](images/2026-12-28-lecon-148-ronds.jpg).
+- Erreur commise : la première version suivait les jeux de téléphone, où l'on devine ces gestes. Sur une page web, une zone invisible ne se devine pas.
+- À étendre si les ronds lui conviennent : la pièce sans visiteur et l'objet seul (leçons 145 à 147) se commandent encore par gestes seulement.
+
+---
+
 ## 2026-12-28 — Les murs de la pièce, revus après l'essai de Yocthan sur le Flip 5
 
 - Contexte : « il y a certaines choses qui ne marchent pas. Les murs, notamment. » Les essais ont été refaits sur son téléphone, contre les quatre murs, d'un seul doigt.
@@ -13,7 +29,6 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 - Ce qui n'allait pas, corrigé dans la PR 13 :
   - **Les murs à l'ombre étaient gris**, et la plinthe bleue. Ils ne recevaient que la lumière du ciel. Dans une vraie pièce, le sol et les murs au soleil se renvoient de la lumière : la pièce la calcule d'après ses couleurs et ses mesures (`Room::glow`), et à hauteur d'horizon on ne voit plus le ciel mais les autres murs.
   - **Le reflet du soleil brûlait sur le parquet** et montrait les petits carrés de l'image compressée. Il n'est plus qu'une lueur.
-  - **Toucher un mur nu amenait le nez dessus** : on s'arrête maintenant à un peu plus d'un mètre.
 - Essais : 425 essais Rust ; dans Chrome, les quatre `(3D`, `(Room)`, `(Visitor)` et les quatre `(Model)`. L'essai de la pièce regarde maintenant la couleur d'un mur à l'ombre.
 - Mesuré de nouveau sur le Flip 5 : 59,4 images par seconde en marchant par ses yeux, 59,6 de dos, aucune image au repos, 112 Mo comptés au palier haut. En tournant la tête, 50,8 : l'appareil a changé de palier pendant ces six secondes et chargé des images plus fines, c'est sans doute la cause. À remesurer.
 - Capture, sur le Flip 5, avant puis après, trois fois : [les murs](images/2026-12-28-murs-avant-apres.jpg).

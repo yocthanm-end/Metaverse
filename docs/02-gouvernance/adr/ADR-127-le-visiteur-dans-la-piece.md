@@ -33,11 +33,13 @@ Room(label: "My living room", width: 5m, depth: 4m, children: [
    - `[own, "detective.holo3d"]` : le visiteur choisit, par un bouton. Le premier est celui qu'on porte en arrivant ; six au plus.
 4. **`view:`** dit d'où l'on voit : **`behind`**, derrière lui, si on ne dit rien ; **`eyes`**, par ses yeux ; `[behind, eyes]`, les deux, avec un bouton.
 5. **Dans la page, rien ne change.** On tourne la pièce, la page défile. Toucher la pièce l'ouvre en grand, et là on marche ; Échap ou la croix rend la page.
-6. **On marche de plusieurs façons, au choix**, sur téléphone comme sur ordinateur :
-   - toucher ou cliquer le sol : il y va, par le plus court chemin autour des meubles ;
-   - le pouce à gauche, ou les flèches ;
-   - glisser pour regarder ; pincer ou rouler la molette pour s'approcher ;
-   - la liste « Aller vers », pour qui ne voit pas la pièce ou n'a que le clavier : elle mène devant chaque meuble, et dit quand on y est.
+6. **Une commande, un bouton** (demandé par Yocthan le 2026-12-28), sur téléphone comme sur ordinateur :
+   - le rond de gauche, « Marcher », ne bouge que le visiteur ; au clavier, ↑ et ↓ ;
+   - le rond de droite, « Regarder », ne bouge que la vue, avec − et + pour l'éloigner et la rapprocher ; au clavier, ← et → ;
+   - glisser dans la pièce tourne la vue ; pincer ou rouler la molette la rapproche. **Un geste dans la pièce ne fait jamais marcher** ;
+   - « Aller vers » ouvre la liste des meubles : il va devant celui qu'on choisit, par le plus court chemin, et c'est dit quand il y est.
+
+   La première version mélangeait les deux : un doigt à gauche de l'écran faisait marcher, un doigt à droite tournait la vue, un toucher envoyait le visiteur au sol. Rien ne le montrait, et Yocthan, sur son téléphone : « les deux mouvements, je les fais à un seul endroit, c'est ça qui crée vraiment un problème ».
 7. **Il ne traverse ni un mur ni un meuble**, et la caméra non plus.
 8. **La taille de l'avatar compte.** Un avatar de quinze centimètres passe sous la table. Il ne reste pas coincé en changeant de taille : il se place au plus près.
 9. **Mouvement réduit** : la vue change sans voyage.
@@ -67,8 +69,8 @@ Room(label: "My living room", width: 5m, depth: 4m, children: [
 |---|---|
 | Où l'on tient debout, le chemin autour de la table, le petit avatar qui passe dessous | `visitor::tests::the_ground_knows_the_walls_and_the_furniture`, `the_path_goes_around_the_table_and_a_tiny_visitor_goes_under` |
 | Ni lui ni la caméra n'entrent dans un mur ou un meuble, dans huit directions | `visitor::tests::walking_never_enters_the_furniture_nor_the_walls` |
-| Aller à l'endroit touché, s'arrêter devant un meuble et le regarder ; plus loin d'un mur nu, pour ne pas voir que lui | `visitor::tests::a_touch_on_the_floor_brings_him_there` |
+| Aller devant un meuble, s'arrêter et le regarder | `visitor::tests::he_goes_where_he_is_sent` |
 | « Devant » est ce que montre l'écran, dans huit directions | `visitor::tests::forward_is_where_the_camera_looks` |
 | Quitter la pièce ; changer de taille | `visitor::tests::leaving_shows_the_whole_room_again` |
 | Ce que la page reçoit, et chaque refus avec sa raison | `room::tests::a_room_with_a_visitor_says_how_to_walk_in`, `a_room_refuses_with_its_reason` |
-| Chaque geste, au doigt puis à la souris et au clavier ; les boutons ; « Aller vers » ; axe ; le repos ; le mouvement réduit | dans Chrome : « entrer dans une pièce (Visitor) » |
+| Chaque rond ne bouge que sa part, au doigt, à la souris et au clavier, les deux pouces à la fois aussi ; un geste dans la pièce ne fait pas marcher ; les boutons ; « Aller vers » ; axe ; le repos ; le mouvement réduit | dans Chrome : « entrer dans une pièce (Visitor) » |

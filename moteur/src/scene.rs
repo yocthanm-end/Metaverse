@@ -155,10 +155,6 @@ impl Room {
             first / (1.0 - (on_floor + on_walls) * 0.8)
         })
     }
-    /// Cet endroit est sur un mur, ou sur sa plinthe.
-    pub fn on_wall(&self, at: Vec3) -> bool {
-        [(at[0], self.size[0]), (at[2], self.size[1])].into_iter().any(|(at, side)| side / 2.0 - at.abs() < SKIRTING[1] + 0.005)
-    }
     /// Où cet objet se pose. Il ne traverse pas un mur : il s'arrête contre lui. `on` : l'objet qui le porte,
     /// combien de triangles a sa forme la plus fine, et où il est ; on descend alors jusqu'à ce qu'on
     /// touche, ou jusqu'au sol s'il n'y a rien dessous.
@@ -282,9 +278,6 @@ mod tests {
         assert!(red > green && green > blue && red > blue * 1.25, "elle est chaude : {red} {green} {blue}");
         assert!((0.15..0.8).contains(&green), "ni nulle, ni plus forte que le ciel : {green}");
         assert_eq!(Room { walls: paint([0; 3]), floor: paint([0; 3]), ..beige }.glow(), [0.0; 3], "tout noir, elle ne renvoie rien");
-        let [width, depth, height] = beige.size;
-        assert!(beige.on_wall([width / 2.0, 1.0, 0.0]) && beige.on_wall([0.0, height, 0.006 - depth / 2.0]));
-        assert!(!beige.on_wall([width / 2.0 - 0.1, 1.0, 0.0]) && !beige.on_wall([0.0; 3]));
     }
 
     #[test]

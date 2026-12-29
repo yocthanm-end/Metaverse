@@ -16,14 +16,15 @@
 //     [behind, eyes]  les deux ; un bouton passe de l'une à l'autre
 //
 // Pour marcher :
-//   Au doigt : touche le sol, tu y vas. Ou le pouce à gauche pour marcher, à droite pour regarder.
-//   À la souris : clique sur le sol ; glisse pour regarder ; la molette t'approche.
+//   Le rond de gauche, « Marcher », ne bouge que toi. Tiens-le, au doigt ou à la souris.
+//   Le rond de droite, « Regarder », ne bouge que la vue ; − et + l'éloignent et la rapprochent.
+//   Glisser dans la pièce tourne aussi la vue. Cela ne te fait jamais marcher.
+//   Le bouton en forme d'épingle, « Aller vers », te mène devant le meuble que tu choisis.
 //   Au clavier : ↑ et ↓ pour marcher, ← et → pour tourner, + et − pour t'approcher.
-//   Avec un lecteur d'écran : la liste « Aller vers » mène à chaque meuble.
 //
 // À essayer :
-//   Deviens la petite plante (le bouton du haut) et touche le sol derrière la table : tu passes dessous.
-//   Enlève view: et avatar: : les boutons disparaissent, tu restes un point lumineux vu de dos.
+//   Deviens la petite plante (le bouton en forme de chemise) et marche vers la table : tu passes dessous.
+//   Enlève view: et avatar: : leurs deux boutons disparaissent, tu restes un point lumineux vu de dos.
 //
 // (La pièce est celle de la leçon 147 ; les styles tout en bas servent à rendre la leçon lisible.)
 

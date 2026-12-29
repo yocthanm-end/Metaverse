@@ -189,6 +189,9 @@ const ICONS = {
   open: "M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6", close: "M5 5l14 14M19 5L5 19",
   eyes: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9.2a2.8 2.8 0 1 0 .01 0z", behind: "M12 3.5a3.5 3.5 0 1 0 .01 0zM5 21c0-5 3-8 7-8s7 3 7 8",
   avatar: "M9 3L3 6l2 5 3-1v11h8V10l3 1 2-5-6-3c0 4-6 4-6 0z",
+  go: "M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21zM12 7.2a2.4 2.4 0 1 0 .01 0z",
+  walk: "M13 2.6a1.7 1.7 0 1 0 .01 0zM12.5 8.5l-1.5 6 3 3 1 4.5M11 14.5l-1.5 4L7 22M12.5 8.5l-4 2-1 3.5M12.5 8.5l2 3 3 1", look: "M3 7h11v10H3zM14 11l7-4v10l-7-4z",
+  arrow: "M7 14l5-5 5 5", closer: "M12 5v14M5 12h14", farther: "M5 12h14",
 };
 function button(icon, label, act) {
   const made = document.createElement("button");

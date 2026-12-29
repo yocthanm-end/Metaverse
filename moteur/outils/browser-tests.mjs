@@ -3761,12 +3761,12 @@ const tests = [
       served.stop();
     }
   }],
-  ["entrer dans une pièce (Visitor) : on touche le sol, le pouce, la souris, le clavier et la liste « Aller vers » ; jamais dans un mur ni dans un meuble ; de dos ou par ses yeux ; un avatar au choix ; Échap rend la page (serve)", async (p, browser) => {
+  ["entrer dans une pièce (Visitor) : un rond pour marcher, un autre pour regarder, au doigt, à la souris et au clavier ; un geste dans la pièce ne fait jamais marcher ; la liste « Aller vers » ; jamais dans un mur ni dans un meuble ; de dos ou par ses yeux ; un avatar au choix ; Échap rend la page (serve)", async (p, browser) => {
     // ADR-127, leçon 148, servie par holo serve : au doigt sur un téléphone, puis à la souris et au clavier.
     const lesson = "148-entrer-dans-la-piece.holo";
     const things = ["canape", "table", "etagere", "plante", "tableau", "vase", "succulente"].map((name) => `147-${name}`).concat("145-chaise");
     const served = await startHoloServe([lesson, ...[...things, "147-parquet"].flatMap((name) => [`${name}.holo3d`, `${name}.light.holo3d`]), ...things.map((name) => `${name}.jpg`)]);
-    // Un seul avatar, une seule vue : aucun bouton. La table est au milieu.
+    // Un seul avatar, une seule vue : seul « Aller vers » a un bouton. La table est au milieu.
     writeFileSync(join(served.folder, "seul.holo"), `Page(children: [ Room(label: "Une petite pièce", width: 3m, depth: 3m, floor: "white", children: [ Visitor(at: [0m, 1.2m], avatar: "147-succulente.holo3d"), Model(source: "147-table.holo3d", label: "Une table basse"), Model(source: "147-vase.holo3d", label: "Un vase", at: [1.1m, -1.1m]) ]) ])\nRoom { width: 400px; }\n`);
     // Un onglet à lui : après deux doigts simulés, Chrome ne transmet plus aucun doigt simulé à la page suivante du
     // même onglet, même vide (vérifié le 2026-12-28).
@@ -3833,14 +3833,17 @@ const tests = [
       if (!(await inside("behind"))) throw new Error("un toucher n'y fait pas entrer");
       let was = await rest();
       const how = `document.querySelector("dialog > .holo-model-how")`;
-      if (await q.value(`${how}.hidden || !${how}.textContent.startsWith("Touche le sol")`)) faults.push("le mode d'emploi ne se montre pas");
-      // 2. Toucher le sol : il y va, puis s'arrête.
-      await tap(164, 385);
-      if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.1))) faults.push("toucher le sol ne le mène nulle part");
+      if (await q.value(`${how}.hidden || !${how}.textContent.startsWith("Le rond de gauche")`)) faults.push("le mode d'emploi ne se montre pas");
+      // 2. Dans la pièce, un toucher ne fait rien ; glisser, même à gauche, tourne la vue sans le faire marcher.
+      await tap(164, 250);
       let now = await rest();
-      walls(now, [4.4, 3.4], "au toucher");
+      if (apart(now.visitor, was.visitor) > 0.001) faults.push(`toucher la pièce le fait marcher : ${was.visitor} puis ${now.visitor}`);
+      await touch("touchStart", [40, 240]);
+      for (let i = 1; i <= 8; i++) await touch("touchMove", [40 + i * 12, 240]);
+      await touch("touchEnd");
+      now = await rest();
+      if (Math.abs(now.visitor[3] - was.visitor[3]) < 0.2 || apart(now.visitor, was.visitor) > 0.001) faults.push(`glisser à gauche : ${was.visitor} puis ${now.visitor}`);
       if (!(await q.value(`${how}.hidden`))) faults.push("le mode d'emploi reste");
-      said.push(`${apart(now.visitor, was.visitor).toFixed(1)} m d'un toucher`);
       // Deux doigts qui s'écartent : on s'approche de lui, et la page ne grossit pas.
       await changed();
       await touch("touchStart", [190, 200], [225, 200]);
@@ -3849,27 +3852,42 @@ const tests = [
       await rest();
       await changed("deux doigts");
       if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer grossit la page");
-      // 3. Le pouce, à gauche : on marche tant qu'il est écarté ; l'anneau le montre.
+      // 3. Le rond de gauche : on marche tant qu'on le tient, et la vue ne tourne pas.
+      const [walk, look] = [await middle(".holo-visit-hand.walk > .holo-visit-pad"), await middle(".holo-visit-hand.look > .holo-visit-pad")];
       was = now;
-      await touch("touchStart", [70, 400]);
-      for (const down of [15, 30, 46]) await touch("touchMove", [70, 400 + down]);
-      if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.25))) faults.push("le pouce ne le fait pas marcher");
-      if (!(await q.value(`Boolean(document.querySelector(".holo-visit-ring"))`))) faults.push("pas d'anneau sous le pouce");
+      await touch("touchStart", walk);
+      for (const down of [15, 30, 46]) await touch("touchMove", [walk[0], walk[1] + down]);
+      if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.25))) faults.push("le rond de gauche ne le fait pas marcher");
       await touch("touchEnd");
       now = await rest();
-      walls(now, [4.4, 3.4], "au pouce");
-      if (await q.value(`Boolean(document.querySelector(".holo-visit-ring"))`)) faults.push("l'anneau reste");
-      // 4. Glisser à droite : on tourne la tête, sans bouger.
+      walls(now, [4.4, 3.4], "au rond");
+      if (Math.abs(now.visitor[3] - was.visitor[3]) > 0.001) faults.push(`marcher tourne la vue : ${was.visitor} puis ${now.visitor}`);
+      said.push(`${apart(now.visitor, was.visitor).toFixed(1)} m au rond`);
+      // 4. Celui de droite : la vue tourne, il ne bouge pas. Puis les deux pouces à la fois.
       was = now;
-      await touch("touchStart", [190, 200]);
-      for (let i = 1; i <= 8; i++) await touch("touchMove", [190 + i * 12, 200]);
+      await touch("touchStart", [look[0] + 44, look[1]]);
+      if (!(await hold(({ visitor }) => Math.abs(visitor[3] - was.visitor[3]) > 0.3))) faults.push("le rond de droite ne tourne pas la vue");
       await touch("touchEnd");
       now = await rest();
-      if (Math.abs(now.visitor[3] - was.visitor[3]) < 0.2 || apart(now.visitor, was.visitor) > 0.02) faults.push(`glisser à droite : ${was.visitor} puis ${now.visitor}`);
+      if (apart(now.visitor, was.visitor) > 0.001) faults.push(`regarder le fait marcher : ${was.visitor} puis ${now.visitor}`);
+      was = now;
+      await touch("touchStart", [walk[0], walk[1] - 44], [look[0] - 44, look[1]]);
+      if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.1 && Math.abs(visitor[3] - was.visitor[3]) > 0.2))) faults.push("les deux pouces à la fois");
+      await touch("touchEnd");
+      await rest();
+      // Une flèche, sans doigt posé : ce que fait un lecteur d'écran. Un petit pas.
+      was = await state();
+      await q.value(`document.querySelector(".holo-visit-hand.walk button[aria-label='Reculer']").click()`);
+      now = await rest();
+      if (!(apart(now.visitor, was.visitor) > 0.02 && apart(now.visitor, was.visitor) < 0.8)) faults.push(`un petit pas : ${apart(now.visitor, was.visitor)} m`);
       await changed();
+      await tap(...(await middle(".holo-visit-zoom button")));
+      await rest();
+      await changed("le bouton −");
       // 5. Le bouton de la vue : par ses yeux ; celui de l'avatar : la petite plante, puis de nouveau soi.
       await tap(...(await middle(tools)));
       if (!(await inside("eyes"))) faults.push("le bouton ne passe pas à ses yeux");
+      if (!(await q.value(`document.querySelector(".holo-visit-zoom").hidden`))) faults.push("par ses yeux, + et − ne servent à rien");
       await rest();
       await changed("par ses yeux");
       await tap(...(await middle(tools)));
@@ -3894,7 +3912,7 @@ const tests = [
       if (!(await outside())) faults.push("la croix ne rend pas la page");
       if (b.errors.length) faults.push(b.errors.join(" | "));
 
-      // 7. À la souris et au clavier, sans mouvement superflu ; un seul avatar, une seule vue : aucun bouton.
+      // 7. À la souris et au clavier, sans mouvement superflu ; un seul avatar, une seule vue : pas de bouton pour en changer.
       await b.send("Emulation.setTouchEmulationEnabled", { enabled: false });
       await b.send("Emulation.setDeviceMetricsOverride", { width: 600, height: 420, deviceScaleFactor: 1, mobile: false });
       await b.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -3906,7 +3924,7 @@ const tests = [
       const straight = (await state()).visitor;
       was = await rest();
       if (`${straight}` !== `${was.visitor}`) faults.push("mouvement réduit : la caméra voyage encore");
-      if (was.avatar !== 0 || (await q.value(`document.querySelectorAll("${tools}").length`))) faults.push(`un seul avatar : ${was.avatar}, ${await q.value(`document.querySelectorAll("${tools}").length`)} boutons`);
+      if (was.avatar !== 0 || (await q.value(`document.querySelectorAll("${tools}").length`)) !== 1) faults.push(`un seul avatar : ${was.avatar}, ${await q.value(`document.querySelectorAll("${tools}").length`)} boutons`);
       // En arrière, jusqu'au mur ; la caméra ne le traverse pas non plus.
       const start = was.visitor;
       if (!(await key("ArrowDown", ({ visitor }) => apart(visitor, start) > 0.05))) faults.push("↓ ne le fait pas reculer");
@@ -3924,26 +3942,30 @@ const tests = [
       await mouse("mouseReleased", 348, 180);
       now = await rest();
       if (Math.abs(now.visitor[3] - was.visitor[3]) < 0.2 || apart(now.visitor, was.visitor) > 0.02) faults.push(`la souris : ${was.visitor} puis ${now.visitor}`);
-      // Un clic sur le sol : il y va, loin du mur ; la molette l'approche.
+      // Le rond, à la souris : il s'éloigne du mur ; la molette l'approche.
       was = now;
-      await mouse("mousePressed", 300, 270);
-      await mouse("mouseReleased", 300, 270);
-      if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.4))) faults.push(`un clic sur le sol : ${was.visitor} puis ${(await state()).visitor}`);
+      const [x, y] = await middle(".holo-visit-hand.walk button[aria-label='Avancer']");
+      await mouse("mousePressed", x, y);
+      if (!(await hold(({ visitor }) => apart(visitor, was.visitor) > 0.1))) faults.push(`le rond à la souris : ${was.visitor} puis ${(await state()).visitor}`);
+      await mouse("mouseReleased", x, y);
       await rest();
       await changed();
       await b.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 300, y: 210, deltaX: 0, deltaY: -400 });
       await rest();
       await changed("la molette");
-      // 8. La liste « Aller vers », cachée jusqu'à ce que Tab y arrive : il va devant le meuble, et c'est dit.
+      // 8. « Aller vers », au clavier : son bouton ouvre la liste ; il va devant le meuble, et c'est dit.
       const list = `document.querySelector(".holo-visit-go")`;
-      if ((await q.value(`${list}.getBoundingClientRect().width`)) > 2) faults.push("la liste se montre sans raison");
-      for (let i = 0; i < 6 && !(await q.value(`${list}.contains(document.activeElement)`)); i++) await key("Tab");
-      if (!(await q.value(`${list}.contains(document.activeElement) && ${list}.getBoundingClientRect().width > 100`))) faults.push("Tab ne mène pas à la liste");
+      if (!(await q.value(`${list}.hidden`))) faults.push("la liste se montre sans raison");
+      await q.value(`document.querySelector("dialog canvas").focus()`);
+      for (let i = 0; i < 6 && !(await q.value(`document.activeElement.matches("${tools}")`)); i++) await key("Tab");
+      await key("Enter");
+      if (!(await q.value(`${list}.contains(document.activeElement) && ${list}.getBoundingClientRect().width > 100`))) faults.push("Tab et Entrée n'ouvrent pas la liste");
       await key("Tab");
       was = await state();
       await key("Enter");
       if (!(await q.until(`document.querySelector(".holo-visit-said").textContent === "Te voilà devant : Un vase"`, 60000))) faults.push(`arrivé, il est dit : ${await q.value(`document.querySelector(".holo-visit-said").textContent`)}`);
       now = await rest();
+      if (!(await q.value(`${list}.hidden`))) faults.push("la liste reste ouverte");
       walls(now, [3, 3], "devant le vase");
       if (apart(now.visitor, [1.1, -1.1]) > 0.6) faults.push(`devant le vase : ${now.visitor}`);
       said.push(`${apart(now.visitor, was.visitor).toFixed(1)} m jusqu'au vase, la caméra à ${Math.round(now.gap_mm)} mm du plus proche`);
