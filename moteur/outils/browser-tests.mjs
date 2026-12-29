@@ -3852,6 +3852,10 @@ const tests = [
       await rest();
       await changed("deux doigts");
       if ((await q.value("visualViewport.scale")) !== 1) faults.push("pincer grossit la page");
+      // Et le bouton − défait ce rapprochement ; ailleurs, dos à un mur, il n'aurait pas la place.
+      await tap(...(await middle(".holo-visit-zoom button")));
+      await rest();
+      await changed("le bouton −");
       // 3. Le rond de gauche : on marche tant qu'on le tient, et la vue ne tourne pas.
       const [walk, look] = [await middle(".holo-visit-hand.walk > .holo-visit-pad"), await middle(".holo-visit-hand.look > .holo-visit-pad")];
       was = now;
@@ -3881,9 +3885,6 @@ const tests = [
       now = await rest();
       if (!(apart(now.visitor, was.visitor) > 0.02 && apart(now.visitor, was.visitor) < 0.8)) faults.push(`un petit pas : ${apart(now.visitor, was.visitor)} m`);
       await changed();
-      await tap(...(await middle(".holo-visit-zoom button")));
-      await rest();
-      await changed("le bouton −");
       // 5. Le bouton de la vue : par ses yeux ; celui de l'avatar : la petite plante, puis de nouveau soi.
       await tap(...(await middle(tools)));
       if (!(await inside("eyes"))) faults.push("le bouton ne passe pas à ses yeux");

@@ -18,6 +18,7 @@ Pour l'état courant en un coup d'œil, voir [`AGENTS.md`](../../AGENTS.md) à l
 - Essais : `(Visitor)` réécrit, un contrôle par commande : ce qui marche ne tourne pas, ce qui tourne ne marche pas, les deux pouces à la fois.
 - Capture : [les ronds](images/2026-12-28-lecon-148-ronds.jpg).
 - Erreur commise : la première version suivait les jeux de téléphone, où l'on devine ces gestes. Sur une page web, une zone invisible ne se devine pas.
+- L'essai en ligne a d'abord échoué : il appuyait sur « − » après la marche, et sur une machine lente le visiteur finissait dos à un mur, où la caméra n'a pas la place de reculer. Il appuie maintenant avant de marcher. Vérifié avec et sans carte graphique.
 - À étendre si les ronds lui conviennent : la pièce sans visiteur et l'objet seul (leçons 145 à 147) se commandent encore par gestes seulement.
 
 ---
